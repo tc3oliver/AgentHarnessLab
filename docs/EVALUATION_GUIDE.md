@@ -8,7 +8,7 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 1. **An endpoint you may use.** Never point an evaluation at a shared production server: agents issue many long requests
    and change its cache and latency. Use dedicated GPUs, and check that they are free first.
    On mi325 no GPU is reserved for this project: pick an idle one
-   ([environment status](reports/RESEARCH_PROGRESS.md#environment-status-2026-11-30)).
+   ([environment status](reports/RESEARCH_PROGRESS.md#environment-status-2026-12-02)).
 2. Harbor in the version the config names: `uv sync --extra harbor` for 0.25.0, or any other environment through
    `runner.command`.
 3. Docker. Without [prebuilt images](HARNESS_IMAGES.md) every trial downloads and installs the harness.
