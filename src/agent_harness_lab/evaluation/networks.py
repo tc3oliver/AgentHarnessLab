@@ -46,10 +46,10 @@ def capacity(pool: Network) -> int:
     return int(2 ** (PREFIX - pool.prefixlen))
 
 
-def _run(command: list[str]) -> str:
+def _run(command: list[str], *, check: bool = True) -> str:
     try:
         done = subprocess.run(  # noqa: S603
-            command, capture_output=True, text=True, timeout=60, check=True, stdin=subprocess.DEVNULL
+            command, capture_output=True, text=True, timeout=60, check=check, stdin=subprocess.DEVNULL
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ConfigError(f"cannot run {command[0]!r}: {type(exc).__name__}") from exc
@@ -61,7 +61,13 @@ def taken() -> list[Network]:
     found: list[Network] = []
     ids = _run(["docker", "network", "ls", "--quiet", "--no-trunc"]).split()
     if ids:
-        for net in json.loads(_run(["docker", "network", "inspect", *ids])):
+        # A network removed between `ls` and `inspect` makes inspect exit 1 while it still prints the others.
+        out = _run(["docker", "network", "inspect", *ids], check=False)
+        try:
+            nets = json.loads(out) if out.strip() else []
+        except ValueError as exc:
+            raise ConfigError("cannot read `docker network inspect` output") from exc
+        for net in nets:
             for config in (net.get("IPAM") or {}).get("Config") or []:
                 if config.get("Subnet") and ":" not in config["Subnet"]:
                     found.append(ipaddress.IPv4Network(config["Subnet"], strict=False))
@@ -121,7 +127,9 @@ class SubnetPool:
         )
 
     def acquire(self) -> Lease:
-        self._busy = self._scan()
+        # A failed re-scan (docker busy or slow) keeps the previous snapshot instead of ending the run.
+        with suppress(ConfigError):
+            self._busy = self._scan()
         for step in range(len(self._slots)):
             index = (self._next + step) % len(self._slots)
             subnet = self._slots[index]

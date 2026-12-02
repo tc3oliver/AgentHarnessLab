@@ -40,6 +40,14 @@ _SETTLE_S = 5.0
 """Harbor may still rewrite a trial's trajectory (secret scrubbing) just after its result.json."""
 _STOP_S = 120.0
 _START_FAILED = "Docker compose command failed"
+_NETWORK_FAILURE = (
+    "pool overlaps",
+    "address pool",
+    "fully subnetted",
+    "failed to create network",
+    "network with name",
+)
+"""Only these mark the subnet as the cause; a failed image build or pull is an ordinary infra error."""
 _MAX_SILENT = 5
 """Consecutive jobs without a result or a sandbox before the run is given up as broken."""
 _PROBE_S = 60.0
@@ -291,7 +299,7 @@ class HarborRunner:
         last_probe = time.monotonic()
         # Without a prebuilt image Harbor builds a task's image in its first trial. Concurrent trials of one
         # task would all build it, so the others wait until that trial's sandbox is up (or it has ended).
-        building: dict[tuple[str, str, str], _Job] = {}
+        building: dict[tuple[str, str], _Job] = {}
         try:
             while queue or active:
                 while queue and len(active) < runner.n_concurrent:
@@ -305,24 +313,24 @@ class HarborRunner:
                     )
                     active.append(job)
                     if _gated(config, spec):
-                        building[key] = job
+                        building[spec.task.task_id, spec.dataset] = job
                 if building:
                     up = _running_names()
-                    for key, job in list(building.items()):
+                    for gate, job in list(building.items()):
                         if any(
-                            n.startswith(t.name.lower())
+                            n.startswith(_compose_name(t.name))
                             for t in job.job_dir.glob("*")
                             if t.is_dir()
                             for n in up
                         ):
-                            del building[key]
+                            del building[gate]
                 for job in list(active):
                     running = job.process.poll() is None
                     yield from job.collect(config, _SETTLE_S if running else 0)
                     if running:
                         continue
                     active.remove(job)
-                    building.pop((job.spec.harness.name, job.spec.task.task_id, job.spec.dataset), None)
+                    building.pop((job.spec.task.task_id, job.spec.dataset), None)
                     results = list(job.finish(config, pool))
                     silent = 0 if job.produced and not job.start_failed else silent + 1
                     if silent >= _MAX_SILENT:
@@ -419,9 +427,10 @@ class _Job:
             self.produced = True
             problem = trial.exception_info
             # Harbor does write a result when the sandbox cannot be started, e.g. for lack of an address.
+            message = problem.exception_message if problem is not None else ""
             self.start_failed = (
-                problem is not None
-                and problem.exception_message.startswith(_START_FAILED)
+                message.startswith(_START_FAILED)
+                and any(m in message.lower() for m in _NETWORK_FAILURE)
                 and not trial.agent_started
             )
             yield convert(config, self.spec, trial, result.parent, self.image)
@@ -443,8 +452,14 @@ def _gated(config: EvalConfig, spec: TrialSpec) -> bool:
     return _harbor(config).environment == "docker" and not _prebuilt(config, spec.harness.name)
 
 
-def _may_start(config: EvalConfig, spec: TrialSpec, building: Mapping[tuple[str, str, str], _Job]) -> bool:
-    return not _gated(config, spec) or (spec.harness.name, spec.task.task_id, spec.dataset) not in building
+def _may_start(config: EvalConfig, spec: TrialSpec, building: Mapping[tuple[str, str], _Job]) -> bool:
+    # Keyed by task, not harness: the image comes from the task's environment only.
+    return not _gated(config, spec) or (spec.task.task_id, spec.dataset) not in building
+
+
+def _compose_name(name: str) -> str:
+    """Harbor's compose project name for a trial directory (lower case, other characters as `-`)."""
+    return re.sub(r"[^a-z0-9_-]", "-", name.lower())
 
 
 def _running_names() -> list[str]:
@@ -555,10 +570,15 @@ def _group_alive(process: subprocess.Popen[Any]) -> bool:
 
 @contextmanager
 def _signals_ignored() -> Iterator[None]:
-    """Cleanup must not be cut short by a second Ctrl-C or SIGTERM."""
+    """Cleanup must not be cut short by Ctrl-C or SIGTERM; one that arrives is delivered afterwards."""
     numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    received: list[int] = []
+
+    def hold(number: int, _frame: Any) -> None:
+        received.append(number)
+
     try:
-        before = {n: signal.signal(n, signal.SIG_IGN) for n in numbers}
+        before = {n: signal.signal(n, hold) for n in numbers}
     except ValueError:  # not the main thread
         yield
         return
@@ -567,6 +587,8 @@ def _signals_ignored() -> Iterator[None]:
     finally:
         for number, handler in before.items():
             signal.signal(number, handler)
+        if received:
+            os.kill(os.getpid(), received[0])
 
 
 def _stop_all(jobs: Sequence[_Job]) -> None:

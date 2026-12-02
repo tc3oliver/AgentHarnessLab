@@ -148,3 +148,12 @@ def test_an_unusable_lock_directory_is_a_clear_error(tmp_path: Path) -> None:
     blocker.write_text("x")
     with pytest.raises(ConfigError, match="subnet lock directory"):
         SubnetPool(parse_pool("10.231.0.0/24"), [], blocker / "locks", scan=lambda: [])
+
+
+def test_a_failed_rescan_keeps_the_previous_snapshot(tmp_path: Path) -> None:
+    def broken() -> list[ipaddress.IPv4Network]:
+        raise ConfigError("docker busy")
+
+    busy = [ipaddress.IPv4Network("10.231.8.0/28")]
+    pool = SubnetPool(parse_pool("10.231.8.0/27"), busy, tmp_path, scan=broken)
+    assert pool.acquire().subnet == ipaddress.IPv4Network("10.231.8.16/28")

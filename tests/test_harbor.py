@@ -310,9 +310,13 @@ if mode == "crash":
 if mode in ("nostart", "nostart-first"):
     ov = job["environment"].get("extra_docker_compose")
     if mode == "nostart" or (ov and "10.231.8.0/28" in pathlib.Path(ov[0]).read_text()):
-        msg = "Docker compose command failed for x"
+        msg = "Docker compose command failed for x: Error response from daemon: Pool overlaps with other one"
         base["exception_info"] = dict(exception_type="RuntimeError", exception_message=msg)
         base.update(agent_execution=None, verifier_result=None)
+if mode == "nobuild":
+    msg = "Docker compose command failed for x: failed to solve: process did not complete successfully"
+    base["exception_info"] = dict(exception_type="RuntimeError", exception_message=msg)
+    base.update(agent_execution=None, verifier_result=None)
 if mode == "slow":
     ev = pathlib.Path(__file__).with_name("events")
     with ev.open("a") as f: f.write("+\\n")
@@ -908,6 +912,31 @@ def test_a_run_whose_sandboxes_never_start_stops(
 ) -> None:
     with pytest.raises(RunError, match="could not start 5 trials in a row"):
         docker_run(tasks, tmp_path, fake, monkeypatch, "nostart")
+
+
+def test_a_failed_image_build_is_an_infra_error_not_a_bad_subnet(
+    tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Build failures neither stop the run nor take subnets out of use.
+    run_dir = docker_run(tasks, tmp_path, fake, monkeypatch, "nobuild")
+    results = read_results(run_dir)
+    assert len(results) == 12 and {r.outcome.value for r in results} == {"infra_error"}
+
+
+def test_compose_names_follow_harbor() -> None:
+    assert harbor._compose_name("Task.v2__AbC") == "task-v2__abc"
+
+
+def test_a_signal_during_cleanup_is_delivered_afterwards() -> None:
+    got: list[int] = []
+    before = signal.signal(signal.SIGTERM, lambda n, _f: got.append(n))
+    try:
+        with harbor._signals_ignored():
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert got == []
+        assert got == [signal.SIGTERM]
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def test_every_job_is_stopped_at_once_and_its_subnet_kept_until_it_is_gone(
