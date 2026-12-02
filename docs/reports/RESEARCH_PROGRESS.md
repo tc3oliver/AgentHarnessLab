@@ -18,9 +18,10 @@ never committed.
 - **No GPU is reserved for this project any more.** The lab host (MI300X) died on 2026-11-26 and the team services moved
   to mi325, so its GPUs are shared. Before serving, pick an idle GPU (`rocm-smi --showuse --showmemuse`) and pass its
   render node as `RENDER`; `scripts/serve_vllm_rocm.sh` still refuses a GPU holding more than 1 GB. Current owners and
-  the index to render node table: `/home/oliver/projects/mct-ai-stack/vllm-services/CLAUDE.md`. Never use GPUs 0-3, 6
-  or 7 (production). As of 2026-12-02, one of GPUs 4 and 5 is used by meetingagent diarization (another team);
-  the other is idle.
+  the index to render node table: `/home/oliver/projects/mct-ai-stack/vllm-services/CLAUDE.md`. GPU numbers here are
+  amd-smi indices (amd-smi 4 and 5 are HIP 5 and 7, renderD168 and renderD184). GPUs 0-3 are production: never use
+  them. GPUs 6 and 7 run mct-ai-stack and another team's services: ask the host owner first. As of 2026-12-02 GPUs 4
+  and 5 are both free (the diarization worker moved to GPU 7 that day); check before every run.
 - **`docker0` (172.17.0.1) was missing on mi325 after the move and was recreated on 2026-12-02**; plain `docker run`
   and `BRIDGE=1` work again. If Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
 - **Left over from 2026-11-26:**
@@ -51,12 +52,13 @@ never committed.
 
 Both runs completed on GPU 5 (vLLM `agentlab-vllm`, AITER, LoRA `pi-adapted` loaded in every run). The paired analysis
 (`devbench/analysis/analyze.py runs/hard-r1 runs/hard-r1-adapter`) and its review were never done, because the session
-ended before the runs finished. Raw per-run summaries, from each `report.md`:
+ended before the results were analysed. Raw per-run summaries, from each `report.md` (solved counts are over all 30
+attempts, 10 tasks × 3; pass@1 counts first attempts only):
 - `devbench/runs/hard-r1` (code `bf71b2d`, 60/60 trials, 0 errors), base model:
-  - OpenCode: 23/30 solved, pass@1 80.0%
-  - Pi: 22/30 solved, pass@1 80.0%
-- `devbench/runs/hard-r1-adapter` (code `92aa996`, 30/30 trials, 0 errors), Pi with the adapter: 25/30 solved,
-  pass@1 70.0%, mean tool calls 13.1 (base Pi: 37.4).
+  - OpenCode: 23 of 30 attempts solved, pass@1 80.0%
+  - Pi: 22 of 30 attempts solved, pass@1 80.0%
+- `devbench/runs/hard-r1-adapter` (code `92aa996`, 30/30 trials, 0 errors), Pi with the adapter: 25 of 30 attempts
+  solved, pass@1 70.0%, mean tool calls 13.1 (base Pi: 37.4).
 - These are not conclusions until the paired statistics are run; pass@1 is not comparable across harnesses.
 
 ### 2026-11-26: Flash-Next feasibility probes (Phase D)
