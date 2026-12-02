@@ -34,7 +34,7 @@ gpxpy, pyparsing, python-docx and isodate 15 each, usaddress 8. Dask now appears
 
 **Time, budget and concurrency with the verifier container**
 - **Throughput: at most 90 trials per hour at 16 in flight.** The first draft's 150 per hour had no measurement behind it. On this GPU the devbench runs
-  gave: `hard-r2` (8 in flight, 200 trials from 02:27Z to 04:56Z) **80.7 per hour**, and `hard-r4` (16 in flight, 200 trials from 14:18Z to 16:31Z) **90.2
+  gave: `hard-r2` (n_concurrent 4 per config, but on the runner before PR #15, where it was not fully effective: vLLM saw a median 4 requests in flight; 200 trials from 02:27Z to 04:56Z) **80.7 per hour**, and `hard-r4` (16 in flight, 200 trials from 14:18Z to 16:31Z) **90.2
   per hour**, with median trials 2.6 to 3.3 times slower than `hard-r2` (284 s and 360 s against about 108 s; `devbench/cfg/hard-r4.PLAN.md`, "Result", and
   `devbench/logs/hard-r2*.time`, `hard-r4*.time`; the first draft's "about 100" for `hard-r2` was wrong). SWE trials have longer contexts than devbench's, and each
   now also starts a verifier container, so the plans assume **at most 90 per hour**.

@@ -45,7 +45,7 @@ pool instead of 30%, and the one extension by the next tasks in hash order is st
   is `reward` alone, `suspicious` and `forbidden` are for analysis (`forbidden` already makes `reward` 0 inside `verify.py`).
 
 **Time and budget.** The first draft assumed 150 trials or rollouts per hour at 16 in flight, with nothing measured behind it. On this GPU the devbench runs gave
-80.7 per hour (`hard-r2`, 8 in flight) and 90.2 per hour (`hard-r4`, 16 in flight, median trials 2.6 to 3.3 times slower; `devbench/cfg/hard-r4.PLAN.md`,
+80.7 per hour (`hard-r2`, a median 4 requests in flight on vLLM) and 90.2 per hour (`hard-r4`, 16 in flight, median trials 2.6 to 3.3 times slower; `devbench/cfg/hard-r4.PLAN.md`,
 `devbench/logs/hard-r2*.time`, `hard-r4*.time`), SWE contexts are longer and every trial now also starts a verifier container (about 20 s of verifier phase and 16 s of
 collect before it, in a trivial rollout of about 42 s measured twice in `rl/grpo-swe/probe-46s/`, a short probe). The plans therefore assume **at most 90 per hour**.
 S1 and S4 are 730 trials, 8.1 h each; S2 is 420 rollouts, 4.7 h; with S0 and S3 the total is an **estimate of 26 GPU-hours (25.9) with a hard cap of 32 GPU-hours on
