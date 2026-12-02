@@ -100,7 +100,9 @@ point, but their tasks leak the answer and need the network at trial time, so `p
      missing). Ids that pytest cannot select exactly (truncated parametrisation, non-ASCII) are matched by prefix or base name;
      where an oracle run recorded the exact nodeids they stand for (`expansions.json`, written into `tests/config.json` as
      `expanded`: 4 tasks so far) all of them must be present and PASSED. Without a record a missing parametrised case could be
-     covered by its siblings: 476 SWE-Gym and 386 SWE-smith tasks have such ids, `details.json` lists them under `unrecorded`;
+     covered by its siblings. The generated tasks with such ids and no record (473 SWE-Gym, 385 SWE-smith) carry
+     `"unrecorded_ids": true` in `tests/config.json`; they stay in the dataset and in evaluation, and `agentlab.training.selection pool`
+     skips them (see RL_GUIDE.md). **TODO:** record their nodeids with an oracle pass (`record_expansions.py`), regenerate, re-pin;
   6. writes `reward.json` last and atomically (temporary file, then rename) with exactly `{"reward", "forbidden",
      "suspicious"}`: `forbidden` 1 means the reward was forced to 0 by a protected path, `suspicious` 1 means a changed line of a
      handed-over file mentions `pytest`, `junit`, `atexit`, `os._exit`, `os.kill`, `sys.modules` or `/logs` (the reward is not
@@ -194,8 +196,8 @@ Five repositories (pandas, moto, mypy, dvc, conan) are in both sources at differ
 `agentlab split configs/datasets/<name>-train.yaml --validation-fraction 0.1 --seed 20261202 -o <file>` for each source (the
 seed is the date; the fraction and seed were fixed before looking at the result). Split files are in
 `/data3/users/oliver/experiments/agentlab/datasets/splits/` (not committed, SWE-smith's holds 37,014 ids):
-`swegym-train-seed20261202-f0.1.json` `sha256:ed855cff20968034e32507cc165d6601eb63247cca32e4b4cdba507132badbef`,
-`swesmith-py-train-seed20261202-f0.1.json` `sha256:78a4774c03ab7e0416793d2dd76c1bc332ffcce9a17abd176f57a42477ae6d64`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
+`swegym-train-seed20261202-f0.1.json` `sha256:59a6573ad1c0e3bc154352b904e298962f94e5627eb6586a7dcb33da95b1c4ef`,
+`swesmith-py-train-seed20261202-f0.1.json` `sha256:3154031449539ca15c72101117b3289b1242d7e40a223deffeabfb87ba532eae`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
 the 10% asked for, because whole repositories are assigned. devbench remains a separate validation tier. Applying a split file when loading is
 still Planned (issue 004).
 

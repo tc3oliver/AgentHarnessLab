@@ -283,7 +283,8 @@ def expansions_for(instance_id: str) -> dict[str, list[str]] | None:
     path = HERE / "expansions.json"
     if not path.exists():
         return None
-    data = json.loads(path.read_text(encoding="utf-8")).get(instance_id)
+    # recorded under the task directory name: lower case, dots turned into dashes
+    data = json.loads(path.read_text(encoding="utf-8")).get(instance_id.lower().replace(".", "-"))
     return data if isinstance(data, dict) else None
 
 
@@ -310,7 +311,14 @@ def write_task(
     (task / "tests" / "test.sh").chmod(0o755)
     shutil.copyfile(HERE / "verify.py", task / "tests" / "verify.py")
     expanded = expansions_for(config["instance_id"])
-    config = dict(config, restore=sorted(restore), **({"expanded": expanded} if expanded else {}))
+    inexact = any(_verifier().problematic(i) for i in config["FAIL_TO_PASS"] + config["PASS_TO_PASS"])
+    unrecorded = inexact and not expanded
+    config = dict(
+        config,
+        restore=sorted(restore),
+        **({"expanded": expanded} if expanded else {}),
+        **({"unrecorded_ids": True} if unrecorded else {}),
+    )
     (task / "tests" / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
     for rel, data in restore.items():
         target = task / "tests" / "restore" / rel

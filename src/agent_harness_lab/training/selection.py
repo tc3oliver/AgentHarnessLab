@@ -26,7 +26,13 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from agent_harness_lab.core.config import DatasetConfig, HarnessConfig, canonical_hash, load_dataset_config
+from agent_harness_lab.core.config import (
+    DatasetConfig,
+    HarnessConfig,
+    LocalSource,
+    canonical_hash,
+    load_dataset_config,
+)
 from agent_harness_lab.dataset.loaders import LocalDataset
 from agent_harness_lab.dataset.splits import SplitFile
 from agent_harness_lab.errors import ConfigError
@@ -151,6 +157,27 @@ def choose(
     return chosen
 
 
+def unrecorded_ids(config: DatasetConfig, task_ids: Iterable[str]) -> frozenset[str]:
+    """Tasks whose ids pytest cannot select exactly and whose exact nodeids no oracle run has recorded.
+
+    The verifier then matches those ids by prefix, so a parametrised case that goes missing is covered by its
+    siblings: harmless for evaluation, exploitable under optimisation. `prepare.py` of the SWE datasets marks
+    such a task with `"unrecorded_ids": true` in `tests/config.json`; other sources have no mark.
+    """
+    if not isinstance(config.source, LocalSource):
+        return frozenset()
+    root = Path(config.source.path)
+    found = set()
+    for task_id in task_ids:
+        try:
+            data = json.loads((root / task_id / "tests" / "config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("unrecorded_ids") is True:
+            found.add(task_id)
+    return frozenset(found)
+
+
 def sample(
     kind: Literal["eval", "pool"],
     config: DatasetConfig,
@@ -161,15 +188,23 @@ def sample(
     per_repo: int | None,
     max_repos: int | None = None,
     exclude: frozenset[str] = frozenset(),
+    include_unrecorded: bool = False,
 ) -> Selection:
     check_split(config, split)
     half = split.train if part == "train" else split.validation
+    skipped = frozenset() if kind == "eval" or include_unrecorded else unrecorded_ids(config, half.task_ids)
+    exclude = exclude | skipped
     chosen = choose(
         half.task_ids, half.repositories, seed=seed, per_repo=per_repo, max_repos=max_repos, exclude=exclude
     )
     if not chosen:
         raise ConfigError("the rule selects no task")
-    rule = {"per_repo": per_repo, "max_repos": max_repos, "excluded": len(exclude)}
+    rule = {
+        "per_repo": per_repo,
+        "max_repos": max_repos,
+        "excluded": len(exclude),
+        "unrecorded_ids_skipped": len(skipped),
+    }
     return _selection(kind, config, split, part, seed, rule, chosen)
 
 
@@ -340,6 +375,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--per-repo", type=int, default=0, help="0 takes every task of each repository")
         p.add_argument("--max-repos", type=int, default=0, help="0 takes every repository")
         p.add_argument("--exclude", type=Path, help="selection files whose tasks are left out")
+        if name == "pool":
+            p.add_argument(
+                "--include-unrecorded",
+                action="store_true",
+                help="also draw tasks whose inexact test ids have no recorded nodeids (default: skip them)",
+            )
         p.add_argument("--out", type=Path, required=True, help="selection file")
         if name == "eval":
             p.add_argument(
@@ -385,6 +426,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 per_repo=args.per_repo or None,
                 max_repos=args.max_repos or None,
                 exclude=exclude,
+                include_unrecorded=getattr(args, "include_unrecorded", False),
             )
             selection.write(args.out)
             repos = len(set(selection.repositories.values()))

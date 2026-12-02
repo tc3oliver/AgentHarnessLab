@@ -325,3 +325,36 @@ def test_stage_hosts_default_is_replaced_not_extended(
     assert json.loads((tmp_path / "d/index.json").read_text())["hosts"] == ["ahl-inference-fwd"]
     assert json.loads((tmp_path / "e/index.json").read_text())["hosts"] == ["10.0.0.5"]
     assert sel.main([*base, "--out", str(tmp_path / "f"), "--allow-validation"]) == 0
+
+
+def test_a_pool_skips_tasks_whose_inexact_ids_have_no_recorded_nodeids(
+    source: tuple[DatasetConfig, SplitFile],
+) -> None:
+    config, split = source
+    root = Path(config.source.path)  # type: ignore[union-attr]
+    marked = {task_id("acme/alpha", 0), task_id("acme/alpha", 1)}
+    for name in marked:
+        (root / name / "tests" / "config.json").write_text(json.dumps({"unrecorded_ids": True}))
+    (root / task_id("acme/alpha", 2) / "tests" / "config.json").write_text(
+        json.dumps({"unrecorded_ids": False, "expanded": {"t[x": ["t[x1]"]}})
+    )
+    (root / task_id("acme/alpha", 3) / "tests" / "config.json").write_text("not json")
+    assert sel.unrecorded_ids(config, split.train.task_ids) == marked
+
+    pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
+    assert not marked & set(pool.task_ids) and pool.rule["unrecorded_ids_skipped"] == 2
+    assert len(pool.task_ids) == len(split.train.task_ids) - 2
+    everything = sel.sample("pool", config, split, "train", seed=3, per_repo=None, include_unrecorded=True)
+    assert marked <= set(everything.task_ids) and everything.rule["unrecorded_ids_skipped"] == 0
+    evaluation = sel.sample("eval", config, split, "train", seed=3, per_repo=None)
+    assert marked <= set(
+        evaluation.task_ids
+    )  # evaluation keeps them: prefix matching matters under optimisation
+
+
+def test_only_a_local_source_can_carry_the_mark(source: tuple[DatasetConfig, SplitFile]) -> None:
+    config, split = source
+    remote = config.model_copy(
+        update={"source": {"type": "git", "url": "https://example.org/x.git", "commit": "a" * 40}}
+    )
+    assert sel.unrecorded_ids(remote, split.train.task_ids) == frozenset()

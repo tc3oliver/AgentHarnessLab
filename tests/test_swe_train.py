@@ -580,3 +580,39 @@ def test_a_reference_patch_that_touches_a_protected_path_is_left_out() -> None:
     assert not touches(
         "diff --git a/pkg/__pycache__/x.pyc b/pkg/__pycache__/x.pyc\n"
     )  # a cache is not protected
+
+
+def test_a_task_with_inexact_ids_and_no_recorded_nodeids_is_marked(tmp_path: Path) -> None:
+    module = prepare()
+
+    def written(name: str, ids: list[str], instance: str = "x__y-1") -> dict[str, object]:
+        module.write_task(
+            tmp_path,
+            name,
+            toml="",
+            problem="p",
+            dockerfile="FROM x\n",
+            config={"instance_id": instance, "FAIL_TO_PASS": ids, "PASS_TO_PASS": []},
+            restore={},
+            solution_name="s.diff",
+            solution="",
+            solve="",
+        )
+        loaded: dict[str, object] = json.loads((tmp_path / name / "tests" / "config.json").read_text())
+        return loaded
+
+    assert "unrecorded_ids" not in written("exact", ["a.py::t[1]"])
+    assert written("truncated", ["a.py::t[long param"])["unrecorded_ids"] is True
+    assert written("unicode", ["a.py::t[é]"])["unrecorded_ids"] is True
+
+
+def test_recorded_nodeids_are_found_under_the_directory_name_of_a_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = prepare()
+    fake = tmp_path / "expansions.json"
+    fake.write_text(json.dumps({"project-monai__monai-2952": {"a": ["a1"]}, "x__y-1-2-3": {"b": ["b1"]}}))
+    monkeypatch.setattr(module, "HERE", tmp_path)
+    assert module.expansions_for("Project-MONAI__MONAI-2952") == {"a": ["a1"]}
+    assert module.expansions_for("x__y.1.2.3") == {"b": ["b1"]}
+    assert module.expansions_for("other__task-1") is None
