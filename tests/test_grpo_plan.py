@@ -275,6 +275,30 @@ def test_a_session_closed_during_a_blocked_wait_is_not_blamed(tmp_path: Path) ->
     assert errors and not ledger.recent and not (tmp_path / "S").exists()
 
 
+def test_a_closed_session_whose_wait_returns_is_not_blamed(tmp_path: Path) -> None:
+    """The real session's wait returns 1 after a close; TRL then closes it again."""
+    import threading
+
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), window=2, limit=0.2)
+    release = threading.Event()
+
+    class Returns(FakeSession):
+        def wait_for_completion(self, timeout_s: float | None = None) -> int:
+            release.wait(5)
+            return 1
+
+    factory = FakeFactory([])
+    factory.create = lambda *a, **k: Returns("ok")  # type: ignore[method-assign]
+    session = grpo.ledgered(lambda: factory, ledger).create("p")
+    waiter = threading.Thread(target=session.wait_for_completion)
+    waiter.start()
+    session.close()
+    release.set()
+    waiter.join()
+    session.close()
+    assert not ledger.recent and not (tmp_path / "S").exists()
+
+
 def test_the_session_has_every_member_of_the_trainable_protocol(tmp_path: Path) -> None:
     """TRL checks `isinstance(session, TrainableSession)`; since Python 3.12 that ignores `__getattr__`."""
     session = grpo.LedgeredSession(FakeSession("ok"), grpo.RewardLedger(str(tmp_path / "S")))

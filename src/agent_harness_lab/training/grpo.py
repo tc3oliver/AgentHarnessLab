@@ -236,7 +236,8 @@ class LedgeredSession:
             if not self._closed:
                 self._record(False)
             raise
-        self._waited = True
+        # OpenEnv's wait returns 1 instead of raising when the trainer closed the session under it.
+        self._waited = not self._closed
         return code  # not a verdict: `verify` decides
 
     def verify(self, *args: Any, **kwargs: Any) -> Any:
