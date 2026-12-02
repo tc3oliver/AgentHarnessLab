@@ -712,3 +712,153 @@ def test_a_dropped_change_to_a_source_file_that_holds_graded_tests_is_counted(
     assert clean["ignored_protected_source"] == 0
     conventional = grade(tmp_path / "c", monkeypatch, {"src.py": FIXED, "tests/x.py": "x = 1\n"})
     assert conventional["ignored_protected_source"] == 0  # a test file is not a source file
+
+
+def make_repo(root: Path) -> Path:
+    repo = root / "testbed"
+    (repo / "pkg" / "sub").mkdir(parents=True)
+    (repo / "pkg" / "__init__.py").write_text("")
+    (repo / "pkg" / "core.py").write_text("x = 1\n")
+    (repo / "pkg" / "sub" / "__init__.py").write_text("")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "__init__.py").write_text("")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "__init__.py").write_text("")
+    (repo / "single.py").write_text("y = 1\n")
+    (repo / "setup.py").write_text("")
+    return repo
+
+
+def test_top_packages_are_the_importable_directories_and_modules_not_tests_or_docs(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = make_repo(tmp_path)
+    found = vendored.top_packages(str(repo))
+    assert sorted(found) == ["pkg", "single"]
+    assert found["pkg"] == ["pkg/__init__.py", "pkg/core.py", "pkg/sub/__init__.py"]
+    (repo / "src" / "lib").mkdir(parents=True)
+    (repo / "src" / "lib" / "__init__.py").write_text("")
+    assert "lib" in vendored.top_packages(str(repo))
+    assert "other" not in vendored.top_packages(str(repo), hints=["other/x.py"])
+
+
+def test_a_copy_of_the_package_outside_the_repository_is_flagged_unless_it_is_an_installed_copy(
+    tmp_path: Path,
+) -> None:
+    vendored = load("vendored_copy")
+    repo = make_repo(tmp_path)
+    lib = tmp_path / "usr" / "lib" / "python3" / "dist-packages"
+    for where in (
+        lib / "pkg",  # installed copy of the repository itself: deleted per task by the Dockerfile
+        lib / "pip" / "_vendor" / "pkg",  # vendored by another package
+        tmp_path / "opt" / "stdlib" / "pkg",  # elsewhere
+    ):
+        where.mkdir(parents=True)
+        (where / "core.py").write_text("x = 2\n")
+        (where / "__init__.py").write_text("")
+    (lib / "pip" / "_vendor" / "pkg" / "other.py").write_text("z = 1\n")  # not a file of the package
+    (tmp_path / "opt" / "single").mkdir(parents=True)  # one shared file name is not a copy
+    for name in ("dir", "pkg"):
+        (tmp_path / "opt" / "single" / name).mkdir()
+    (tmp_path / "opt" / "single" / "pkg" / "core.py").write_text("")
+    (tmp_path / "opt" / "unrelated" / "pkg").mkdir(parents=True)  # same name, no common file
+    (tmp_path / "opt" / "unrelated" / "pkg" / "unlike.py").write_text("")
+    packages, copies = vendored.scan(str(repo), root=str(tmp_path))
+    assert "pkg" in packages
+    kinds = {c["path"].replace(str(tmp_path), ""): (c["kind"], vendored.is_copy(c)) for c in copies}
+    assert kinds == {
+        "/usr/lib/python3/dist-packages/pkg": ("installed", False),
+        "/usr/lib/python3/dist-packages/pip/_vendor/pkg": ("vendored", True),
+        "/opt/stdlib/pkg": ("other", True),
+        "/opt/single/pkg": ("other", False),  # one shared name is not a copy
+    }
+    assert not vendored.enough_files(1, 3) and vendored.enough_files(2, 3) and vendored.enough_files(1, 1)
+    assert (
+        not vendored.enough_files(3, 249) and vendored.enough_files(2, 8) and not vendored.enough_files(2, 9)
+    )
+    reasons = vendored.flagged(copies, [])
+    assert len(reasons) == 2 and not any("installed copy" in r for r in reasons)
+    assert vendored.flagged([c for c in copies if c["kind"] == "installed"], []) == []
+    assert vendored.flagged([], ["another copy of the fixed source already contains the fix: /x"])
+    # A vendored directory sharing a file other than __init__.py is a copy; sharing only __init__.py is not.
+    vendor = {"kind": "vendored", "matched": 1, "of": 40, "shared": 1, "similarity": None}
+    assert vendored.is_copy(vendor) and not vendored.is_copy({**vendor, "shared": 0})
+
+
+def test_a_module_of_the_same_name_is_a_copy_only_if_it_shares_the_code(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = tmp_path / "testbed"
+    repo.mkdir()
+    (repo / "records.py").write_text(
+        "def one():\n    return 'alpha beta'\n\ndef two():\n    return 'gamma'\n"
+    )
+    (repo / "__main__.py").write_text("print('x')\n")
+    assert sorted(vendored.top_packages(str(repo))) == ["records"]  # __main__ is not a package name
+    same = tmp_path / "pkgs" / "records.py"
+    same.parent.mkdir()
+    same.write_text((repo / "records.py").read_text() + "\nextra = 1\n")
+    unrelated = tmp_path / "other" / "records.py"
+    unrelated.parent.mkdir()
+    unrelated.write_text("class Record:\n    pass\n")
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    verdict = {c["path"].replace(str(tmp_path), ""): vendored.is_copy(c) for c in copies}
+    assert verdict == {"/pkgs/records.py": True, "/other/records.py": False}
+    import zipfile
+
+    wheel = tmp_path / "x-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("a/_vendor/records.py", (repo / "records.py").read_text())
+        archive.writestr("b/records.py", "class Record:\n    pass\n")
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    members = [c["path"].split(":")[1] for c in copies if c["kind"] in ("vendored", "archive")]
+    assert members == [
+        "a/_vendor/records.py"
+    ]  # the module of the same name that shares no code is not a copy
+
+
+def test_the_standard_library_twin_of_a_package_is_a_copy(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = tmp_path / "testbed"
+    (repo / "tomli").mkdir(parents=True)
+    (repo / "tomli" / "__init__.py").write_text("")
+    (repo / "tomli" / "_parser.py").write_text("a = 1\n")
+    (repo / "tomli" / "_re.py").write_text("")
+    twin = tmp_path / "usr" / "lib" / "python3.12" / "tomllib"
+    twin.mkdir(parents=True)
+    (twin / "_parser.py").write_text("a = 1\n")
+    (twin / "__init__.py").write_text("")
+    elsewhere = tmp_path / "opt" / "tomllib"  # not below the standard library layout is still a twin by name
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "_parser.py").write_text("a = 2\n")
+    (elsewhere / "_re.py").write_text("")  # identical to the repository's, _parser.py differs
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    by_path = {c["path"].replace(str(tmp_path), ""): c for c in copies}
+    assert by_path["/usr/lib/python3.12/tomllib"]["kind"] == "stdlib"
+    assert by_path["/usr/lib/python3.12/tomllib"]["same"] == 3 - 1 and by_path["/opt/tomllib"]["same"] == 1
+    assert vendored.copy_kind("/x/site-packages/tomllib", "tomli") == "installed"
+    assert vendored.copy_kind("/x/site-packages/pip/_vendor/tomli", "tomli") == "vendored"
+    assert vendored.copy_kind("/x/site-packages/other/tomllib", "tomli") == "other"
+
+
+def test_archive_members_are_matched_by_the_path_below_the_package() -> None:
+    vendored = load("vendored_copy")
+    rels = ["pkg/core.py", "pkg/sub/__init__.py"]
+    names = [
+        "pip/_vendor/pkg/core.py",
+        "pip/_vendor/pkg/sub/__init__.py",
+        "pip/_vendor/pkg/other.py",
+        "pkg/core.txt",
+    ]
+    assert vendored.archive_matches(names, rels) == names[:2]
+    assert vendored.archive_matches(["pkg_resources/_vendor/pyparsing.py"], ["pyparsing.py"]) == [
+        "pkg_resources/_vendor/pyparsing.py"
+    ]
+    assert vendored.archive_matches(["xpkg/core.py"], rels) == []
+
+
+def test_the_recorded_vendored_copy_exclusions_name_a_reason_for_every_repository() -> None:
+    recorded = json.loads((DIR / "vendored_copies.json").read_text())
+    assert set(recorded) == {"swegym", "swesmith-py"}
+    for repos in recorded.values():
+        for repo, entry in repos.items():
+            assert "/" in repo and entry["reasons"] and entry["task"]
+    assert "pyparsing/pyparsing" in recorded["swesmith-py"]

@@ -26,6 +26,7 @@ trial time, the images work with `agentlab images` (prebuilt harness images), an
   (removed); `ignore_p2p` lists pass-to-pass tests that fail in the sandbox with the reference solution (dropped). See
   docs/DATASETS.md for how it was derived; rerun `calibrate.py` after new oracle runs and review the diff.
 - `leak_check.py`, `run_leak_check.py`: the answer-leak check (below). `make_adversarial.py`: hostile variants of tasks.
+- `vendored_copy.py`, `run_vendored_check.py`, `vendored_copies.json`: per repository, a copy of the package under test elsewhere in the image (vendored in pip or setuptools, a standard library twin, an archive); the flagged repositories are left out of the eval and pool selections (docs/DATASETS.md).
 - `record_expansions.py`, `expansions.json`: nodeids that truncated or non-ASCII ids stand for, recorded from oracle runs (`expanded` in `tests/config.json`).
 
 ## Rebuild

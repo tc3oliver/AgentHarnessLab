@@ -194,9 +194,13 @@ def sample(
     max_repos: int | None = None,
     exclude: frozenset[str] = frozenset(),
     include_unrecorded: bool = False,
+    exclude_repositories: Iterable[str] = (),
 ) -> Selection:
     check_split(config, split)
     half = split.train if part == "train" else split.validation
+    left_out = sorted(exclude_repositories)
+    if left_out:
+        exclude = exclude | {t for t in half.task_ids if repository_of(t, half.repositories) in left_out}
     skipped = frozenset() if kind == "eval" or include_unrecorded else unrecorded_ids(config, half.task_ids)
     exclude = exclude | skipped
     chosen = choose(
@@ -204,12 +208,14 @@ def sample(
     )
     if not chosen:
         raise ConfigError("the rule selects no task")
-    rule = {
+    rule: dict[str, Any] = {
         "per_repo": per_repo,
         "max_repos": max_repos,
         "excluded": len(exclude),
         "unrecorded_ids_skipped": len(skipped),
     }
+    if left_out:  # recorded only when used, so selections without it keep their hash
+        rule["excluded_repositories"] = left_out
     return _selection(kind, config, split, part, seed, rule, chosen)
 
 
@@ -250,7 +256,7 @@ def band(
     }
     if not kept:
         raise ConfigError("no task is solved sometimes but not always")
-    rule = {
+    rule: dict[str, Any] = {
         "pool": pool.hash,
         "min_graded": min_graded,
         "pool_tasks": len(pool.task_ids),
@@ -380,6 +386,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--per-repo", type=int, default=0, help="0 takes every task of each repository")
         p.add_argument("--max-repos", type=int, default=0, help="0 takes every repository")
         p.add_argument("--exclude", type=Path, help="selection files whose tasks are left out")
+        p.add_argument(
+            "--exclude-repos",
+            type=Path,
+            help="JSON {KEY: {owner/name: ...}} of repositories left out (swe-train/vendored_copies.json)",
+        )
+        p.add_argument("--exclude-repos-key", help="KEY of --exclude-repos (swegym or swesmith-py)")
         if name == "pool":
             p.add_argument(
                 "--include-unrecorded",
@@ -422,6 +434,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             exclude = frozenset(
                 t for f in ((args.exclude and [args.exclude]) or []) for t in Selection.read(f).task_ids
             )
+            if bool(args.exclude_repos) != bool(args.exclude_repos_key):
+                raise ConfigError("--exclude-repos and --exclude-repos-key go together")
+            repos_out = (
+                json.loads(args.exclude_repos.read_text(encoding="utf-8"))[args.exclude_repos_key]
+                if args.exclude_repos
+                else ()
+            )
             selection = sample(
                 args.command,
                 config,
@@ -432,6 +451,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_repos=args.max_repos or None,
                 exclude=exclude,
                 include_unrecorded=getattr(args, "include_unrecorded", False),
+                exclude_repositories=repos_out,
             )
             selection.write(args.out)
             repos = len(set(selection.repositories.values()))

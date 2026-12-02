@@ -204,6 +204,18 @@ seed is the date; the fraction and seed were fixed before looking at the result)
 the 10% asked for, because whole repositories are assigned. devbench remains a separate validation tier. Applying a split file when loading is
 still Planned (issue 004).
 
+**Vendored copies of the package under test (`configs/datasets/swe-train/vendored_copies.json`, made by `run_vendored_check.py`).** In SWE-smith-py the
+reference fix is the upstream code, so any other copy of the repository's package in the image gives it away: `pip/_vendor` holds pyparsing, pygments, tomli and
+tenacity, `setuptools/_vendor` holds typeguard and more, the standard library has `tomllib`, and `ensurepip/_bundled` carries the same in wheels. The check builds the
+image of one sample task per repository (the first by `sha256("20261202:<task id>")`), and with no network finds every copy of each top-level package of `/testbed`
+outside it, whatever its version: a same-named directory, a module, or a member of a wheel, egg, zip or tarball; the standard library twins (`tomli` and `tomllib`);
+and the fixed lines of the sample task anywhere else (`leak_check.py`). An installed copy of the repository itself directly in `site-packages` is not a leak: the
+Dockerfile deletes the installed copies of the files a task's fix changes. A directory counts as a copy if it holds two files of the package and a quarter of them (or
+shares a file other than `__init__.py` when it sits in a `_vendor` directory); a module of the same name must share half its lines. Result: SWE-Gym 0 of 9 repositories
+flagged; SWE-smith-py **8 of 106**: `agronholm/typeguard`, `davidhalter/parso` and `pudo/dataset` (an `.egg` copy the Dockerfile's delete does not reach),
+`hukkin/tomli`, `jd/tenacity`, `mahmoud/boltons`, `pygments/pygments`, `pyparsing/pyparsing`. They stay in the dataset (its hash and the split files are unchanged) but
+`agentlab.training.selection eval|pool --exclude-repos vendored_copies.json --exclude-repos-key swesmith-py` leaves them out, and records the list in the selection's rule.
+
 **Leakage audit, real revisions.** `agentlab audit --train swegym-train --train swesmith-py-train --eval devbench --eval devbench-hard --eval terminal-bench-2.1`
 (TB 2.1 loaded with `path: tasks`; its shipped config has no `path` and finds no tasks): no shared content, instruction, repository or canary; 0 train tasks without
 a repository; 89 TB tasks without one. SWE-bench Pro was checked by repository name only (its config cannot be loaded as Harbor tasks).
