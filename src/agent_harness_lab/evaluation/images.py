@@ -8,6 +8,7 @@ so a changed task, harness version or recipe never picks up a stale image. What 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -133,12 +134,18 @@ def check_network(task: TaskRef) -> None:
 
 
 def stage_task(
-    task: TaskRef, target: Path, *, image: str | None = None, inference_only: bool = False
+    task: TaskRef,
+    target: Path,
+    *,
+    image: str | None = None,
+    inference_only: bool = False,
+    allowed_hosts: Sequence[str] = (),
 ) -> Path:
     """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
 
-    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too); the
-    allowed hosts come from the job's environment config.
+    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too). The
+    allowed hosts come from the job's environment config, or from `allowed_hosts`, which writes them into the
+    task for callers that have no job config (OpenEnv builds its own).
     """
     if inference_only:
         check_network(task)
@@ -153,6 +160,10 @@ def stage_task(
     if inference_only:
         text = _add(text, tomllib.loads(text), "environment", 'network_mode = "allowlist"')
         env["network_mode"] = "allowlist"
+        if allowed_hosts:
+            hosts = json.dumps(list(allowed_hosts))
+            text = _add(text, tomllib.loads(text), "environment", f"allowed_hosts = {hosts}")
+            env["allowed_hosts"] = list(allowed_hosts)
     if tomllib.loads(text) != {**before, **({"environment": env} if env else {})}:
         raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
     path.write_text(text, encoding="utf-8")

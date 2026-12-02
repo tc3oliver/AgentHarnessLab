@@ -1,0 +1,201 @@
+# Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
+
+Pre-registered 2026-12-02, before any run. Status: **planned, not run**. Code: `scripts/rl/`,
+`src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
+`/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`. The baseline this is compared with:
+[swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Hypothesis
+
+H: a LoRA trained with GRPO on Pi rollouts of SWE training tasks raises Pi's solve rate on the held-out SWE-Gym
+validation tasks (stratum A of the baseline: 145 dask/dask tasks) above the base model's.
+
+This is the first run that is meant to improve the model. The pilot (rungs 1-5) proved the plumbing on 12 smoke tasks and
+showed no learning, by design.
+
+## Hardware and budget
+
+GPU amd-smi 4 (renderD168, HIP 5) for the trainer, GPU amd-smi 5 (renderD184, HIP 7) for vLLM. Nothing else; GPUs 0-3, 6
+and 7 are never used. Check both are idle before every stage (`~/HOST.md`, `amd-smi`).
+
+Stage sizes are in trials; the times assume **150 trials or rollouts per hour with 16 in flight**. That is an assumption
+(`hard-r2` did about 100 per hour with 8 in flight on shorter tasks), to be replaced by the measurement of the baseline's gate
+G0. The GPU is shared with other people's work and with `hard-r4`, so no stage runs at the 64 in flight of the first draft,
+and the stages run one after another: S1 and S2 never overlap.
+
+| Stage | Size | GPUs | Wall | GPU-hours |
+|---|---|---|---|---|
+| S0 smoke: 3 training steps on 8 band tasks; step time, rollout length, memory | 3 steps | 4 + 5 | 0.5 h | 1.0 |
+| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 776 trials | 5 | 5.2 h | 5.2 |
+| S2 screening of the pool (3 attempts) | 480 rollouts | 5 | 3.2 h | 3.2 |
+| S3 training (2 h wall limit, stops itself 15 min earlier) | | 4 + 5 | 2 h | 4.0 |
+| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 776 trials | 5 | 5.2 h | 5.2 |
+| **Total** | | | | **18.6** |
+
+**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours**, with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
+chosen knowing that. Kept for reference, the smaller option:
+- **Reduced plan, 12.8 GPU-hours:** S1 base only on A twice (290 trials, 1.9 h); S2 on the SWE-Gym half of the pool only (100 tasks, 300
+  rollouts, 2.0 h); S0 and S3 as above; S4 on A only (580 trials, 3.9 h). Drops the adapter question (H1 of the baseline plan),
+  stratum B and the SWE-smith tasks from training.
+If measured throughput is below the assumption, the cut order of the baseline plan applies first, and S3 is never shortened to
+pay for an earlier stage.
+
+## Data
+
+Training tasks come only from the **train** part of the repository split (`datasets/splits/*-seed20261202-f0.1.json`), which
+shares no repository with the validation carve-out (docs/DATASETS.md): SWE-Gym train has 10 repositories (2,293 tasks),
+SWE-smith-py train 117 (43,432 tasks). Task #13's RL-safe images are required (no answer in the git history; prebuilt
+images; `inference_only`).
+
+1. **Pool** (rule fixed now, by hash, not by outcome), `training.selection pool`, seed 20261202:
+   - SWE-Gym: 10 tasks of each of the 10 repositories = 100 tasks (`selections/pool-swegym.json`, `sha256:8e39a93e…`);
+   - SWE-smith-py: 1 task of each of 60 repositories (the 60 first in the hash order of repository names) = 60 tasks
+     (`pool-swesmith.json`, `sha256:fd1f17dd…`).
+   160 tasks, 70 repositories, no more than 10 per repository. Fixed by construction so that no repository, and none
+   of the 2,293 + 43,432, can dominate.
+2. **Screening** (S2): the base model, 3 attempts per pool task, 480 rollouts, 16 in flight at most, through the same OpenEnv server, harness
+   and sandbox policy as training (`scripts/rl/screen_swe.py`, `purpose=eval`, temperature 1.0, full vocabulary, the
+   training sampling). `agentlab eval` is not used: it rejects train splits, correctly.
+3. **Band** (S2 → S3), rule fixed now: keep a task if it was solved at least once and not every time among its ≥ 3 graded
+   attempts (`training.selection band`). Only these give GRPO groups whose rewards differ. Selecting training tasks by
+   outcome is allowed because they are training data; the validation tasks are never screened.
+4. **Gate:** fewer than **48** band tasks → do not train. Extend the pool once, by the next tasks in hash order
+   (`--exclude` the first pool; same rule), screen those, and look again; if still below 48, stop and report. The
+   number is a floor chosen so that a 2 h run does not go over the same tasks many times; it assumes a step rate that S0
+   measures, and it is not derived from a result.
+
+## What is trained
+
+| | |
+|---|---|
+| Model | Qwen3.8-27B `37561816e66b`, bf16, a **new** LoRA (not continued from `pi-adapted`) |
+| LoRA | rank 32, alpha 64, dropout 0.0 (PEFT default), targets q,k,v,o,gate,up,down by name (as the reference adapter; `all-linear` matches the vision tower and vLLM rejects it) |
+| Why rank 32 | vLLM is started with `--max-lora-rank 32` for `pi-adapted`; the same server then loads the new adapter without a restart |
+| Trainer | TRL 1.19.0 `HarnessAsyncGRPOTrainer`, image `agentlab-trainer:trl1.19.0-openenv0.14.0` |
+| Rollouts | Pi 1.5.2 from the prebuilt task image, through an OpenEnv 0.14.0 server on the Docker bridge with token capture; Harbor 0.27.0 (see below) |
+| Group | `num_generations` 8 rollouts per task |
+| Sampling | temperature 1.0, `top_p` 1, `top_k` off (the trainer needs the full-vocabulary policy), thinking off, 4,096 tokens per model turn |
+| Limits per rollout | 40 model calls, 1,200 s agent time, context ≤ 65,536 tokens (vLLM `--max-model-len 65536` for S3) |
+| Optimiser | AdamW, learning rate **1e-5**, constant, grad-norm clip 1.0 (TRL default), `max_staleness` 1 |
+| Concurrency | `max_concurrent_rollouts` **16** (as the 16 in flight the stage times above assume; S0 checks that vLLM and the sandboxes keep up, see its gate) |
+| Steps | `max_steps` 40 as a ceiling; the 2 h wall limit normally ends the run first |
+| Checkpoints | every 2 steps (`save_steps 2`), LoRA only; the run also saves `final/` and `log_history.json` when it stops |
+| Seed | 0 |
+
+Reasons, with their status:
+- **Learning rate 1e-5** is a judgement, not a result: the pilot's 1e-6 is a conservative plumbing value, and 1e-5 to 5e-5 is the
+  usual range for LoRA RL. It is not tuned (no budget for it). The stop conditions below catch a divergence. If the
+  run diverges, a second run at 3e-6 is a new plan, not an edit of this one.
+- **Model calls per rollout: 40.** The packed rollout grows with the square of the turns, and OpenEnv warns above 250,000 trainable
+  tokens. S0 measures forwarded tokens per rollout; if the median is above 60,000 or any rollout is above 250,000, the limit
+  goes down (30) before S3. S0 may only lower it, never raise it.
+- **Context 65,536:** the longest sequence the trainer was shown to fit on one GPU (pilot rung 2).
+- **A step is not a fixed number of rollouts** in TRL's async trainer (the pilot's steps trained 51-68 rollouts from 15-30
+  groups); S0 measures minutes per step and rollouts per step, and the plan's step count is then a forecast, not a promise.
+
+## Reward
+
+The task's own verifier, 0 or 1 (`training.grpo.verifier_reward`), nothing else. No tool-call or length bonus (the pilot's
+0.3 efficiency term existed to break ties on saturated smoke tasks; here the band tasks have no ties, and a length term would
+train for short runs, not correct ones). A rollout with no verdict (sandbox or verifier failure) is dropped, never scored 0.
+Advantages are TRL's group-relative ones.
+
+## Safeguards (kept from the pilot, plus one)
+
+- Wall limit enforced inside the container (`timeout -s TERM -k 60` as the entrypoint, `--init`) **and** by a host watchdog that
+  runs `docker stop` at limit + 300 s (`scripts/rl/run_grpo_swe.sh`). `timeout` around `docker run` alone is not a limit.
+- `--security-opt no-new-privileges`, `HF_HUB_OFFLINE=1`, read-only mounts (model, scripts, source, tasks), only the output
+  directory writable, memory cap, no secrets in arguments. vLLM without `VLLM_SERVER_DEV_MODE` (the dev routes are
+  unauthenticated); the trainer script stubs `server_info`/`pause`/`resume` as in the pilot.
+- **The trainer container is on the host network** because vLLM listens on loopback (the sandbox-facing proxy refuses
+  LoRA admin paths). It needs no outbound access, but this does not enforce that; moving vLLM to an internal network is not done.
+- **What a sandbox can reach.** OpenEnv 0.14.0 resolves Harbor 0.25.0, which has no network policy, so its venv uses
+  `harbor==0.27.0` (checked: `build_trial_config` and `Trial.create` work). The server applies the evaluation runner's network to **every
+  rollout** (PR #16: a one-port forwarder `ahl-inference-fwd` to the capture proxy as the only allowed host, the agent's URL rewritten to
+  it, a /28 of `trial_subnets` per rollout); tasks are staged with `[environment] network_mode = "allowlist"`, `allowed_hosts =
+  ["ahl-inference-fwd"]` and without their `solution/`; `serve_openenv.py` makes OpenEnv use the harness installed in the prebuilt image
+  (`skip_install`), because nothing can be installed under the allowlist.
+- **Measured** with OpenEnv's own functions and an oracle agent (docs/RL_GUIDE.md has the table), agent and verifier phase: pypi.org and
+  github.com fail; the proxy's port through the forwarder answers; host listeners on 172.17.0.1, on 0.0.0.0 and on 127.0.0.1 answer nothing,
+  with an honest or a forged Host; a forged Host to the forwarder's own port number reaches the capture proxy only. The env server (:8200)
+  listens on 127.0.0.1 only (task API, rollouts with any `llm_url`, the task browser that reads staged `tests/`); the trainer and the screener
+  run on the host network and reach it there. The probe must pass before S2 and S3. **Not verified end to end:** a full Pi rollout
+  through this server; S0 is the first.
+
+## Evaluation
+
+Validation is never used for training or for choosing the task pool.
+- **Primary:** the **final checkpoint** (`out/<name>/final`, else the last saved step) on stratum A, with the baseline's
+  configuration (same 145 tasks, 2 attempts, sampling 0.8 / top_k 20, Pi 1.5.2, `inference_only`), served as a LoRA module on
+  the S1 server. **A fresh base run goes alongside it** (S4): the same tasks, the same server build, at the same time and with the
+  same concurrency (8 each), and the comparison is against that run, not against S1's base, whose load and time differ. S1's base is
+  for feasibility (H3) and the adapter question only.
+- Choosing a checkpoint by its validation score would use validation for selection with no data left to confirm it, so the final
+  checkpoint is the one that counts. A middle checkpoint (the one nearest half of the steps trained) is evaluated on stratum A only,
+  with the same fresh base, and reported as exploratory.
+- Stratum B (98 SWE-smith validation tasks) for the final checkpoint as a guardrail, not as a criterion.
+
+## Success criteria
+
+- **Success:** paired by task over stratum A, final checkpoint minus base, bootstrap 95% CI over tasks (10,000 resamples):
+  **lower bound > 0**. Same rule as `hard-r2`. If not met, the report says "no improvement shown", with the interval.
+- **Guardrail (reported, not gating):** stratum B paired difference; a CI entirely below −0.05 is called a regression.
+- Descriptive: training reward and solve rate by step, tokens per solved task, tool calls, timeouts.
+- **Not claimed even on success:** transfer to other harnesses or benchmarks; that RL, not the extra Pi-specific exposure, did
+  it (no control run).
+
+## Stop conditions
+
+During S3 (`PlanStop` after every log and step, `training.grpo.stop_reason` and `RewardLedger`; the wall limit is the hard stop):
+- loss or grad norm NaN or infinite;
+- grad norm above 50 for 3 steps in a row;
+- importance-sampling ratio (max) above 20 for 2 steps in a row;
+- every group's rewards equal (`frac_zero_std_groups` = 1) for 3 steps in a row;
+- more than 20% of the last 50 rollouts without a verdict: stop, fix, restart as a new run. Counted by the session factory, so that every
+  outcome reaches the ledger, not only those TRL scores: a session that cannot be created, a rollout call that fails or exits non-zero,
+  no reward from the server, a rollout whose capture is rejected (a timed out agent is still graded, so it is a verdict). The ledger writes
+  `STOP_INFRA` (it runs in TRL's rollout worker) and the trainer's callback sees the file; 40% of sandboxes failing to start trips it
+  after 50 rollouts (unit-tested with a fake factory);
+- median `rollout/duration_s` over the last 3 logged steps above 0.25 times the per-rollout limit (300 s of 1,200 s): the endpoint or the
+  sandboxes are saturated at 16 in flight;
+- **time:** `max(15 min, 1.2 times the longest step so far)` before the 2 h wall limit the run stops itself, saves `final/` and writes
+  `log_history.json`, so that a step that starts at that point still ends before the wall; the container's `timeout` (SIGTERM at the limit, then
+  SIGKILL after 60 s) and the host watchdog stay as the hard stops. On SIGTERM the handler writes `log_history.json` and then saves the
+  adapter to `final/` (some hundreds of MB, well inside the 60 s; it runs in the main thread, so it may include a half-finished step, and if
+  saving fails the adapter is the last checkpoint, at most 2 steps old);
+- the egress probe succeeds, any production GPU is affected, or GPU 4 or 5 is claimed by another user.
+  The last checkpoint at the stop is kept and described as it is.
+Before S3: S0 must show a finite loss and a vLLM-served adapter after step 1, the sandbox allowlist, the stated token limits, and that 16 in flight is
+sustainable: agent timeouts at most 3% of the rollouts, `rollout/vllm_queued_requests` above 0 in no more than 10% of the logged steps, and the median
+`rollout/duration_s` below the stop threshold (a quarter of the 1,200 s limit). S0 may lower `max_concurrent_rollouts`, never raise it.
+Whether TRL's async trainer honours `should_training_stop` and `should_save` is untested until S0; the container limits cover it if it does not.
+
+## Open points (not settled by reading code)
+
+- **Where the adapters go.** TRL publishes the adapter to disk and calls vLLM's `/v1/load_lora_adapter` with a path, so vLLM must see the trainer's
+  output directory at the same path. `run_grpo_swe.sh` mounts `$EXP/out` at `/adapters`; vLLM must be started with
+  `LORA_DIR=$EXP/out BRIDGE=0 scripts/serve_vllm_rocm.sh ... --enable-lora --max-lora-rank 32 --max-loras 4 --max-model-len 65536`
+  (`BRIDGE=0`: the key must not be reachable from sandboxes). Same layout as the pilot; untested with this script until S0.
+- **Which key.** The OpenEnv server reads the endpoint key from `OPENENV_LLM_API_KEY` (`openenv/harbor/runner.py`); `serve_openenv.sh` sets it from
+  the same file as `AGENTLAB_API_KEY`. Without it the server's probe of vLLM gets a 401 (seen once, with another server on
+  127.0.0.1:8110). The trainer and the factory use `AGENTLAB_API_KEY`.
+- **Versions.** The trainer image has `trl 1.19.0` and `openenv 0.14.0`, and the mounted `OpenEnv/envs` checkout is tag `v0.14.0`; the
+  server venv has `openenv 0.14.0` and `harbor 0.27.0` (one `fastmcp` conflict reported by `uv pip check`). Checked by version
+  numbers, not by running a rollout.
+
+## Artifacts (not in git)
+
+`rl/grpo-swe/`: `selections/` (hashed task lists), `staged-*` (staged task directories), `out/<name>/` (checkpoints, `log_history.json`,
+`STOPPED` with the reason if a condition fired), `screen/` (screening `results.jsonl`), `logs/` (trainer, OpenEnv server, vLLM),
+the evaluation run directories and the analysis. Adapters are not committed. Hash and path of the final adapter are written
+into the log entry.
+
+## Order of work once task #13 has landed
+
+1. Build prebuilt images for the 243 validation tasks and the 160 pool tasks (`agentlab images`).
+2. Serve vLLM on GPU 5 (AITER, `--enable-lora --max-lora-rank 32`, the monitoring proxy). Run G0 of the baseline and the egress probe.
+3. S1: both baseline configs (8 in flight each). Then, not at the same time, S2: the OpenEnv server with the staged pool
+   (`serve_openenv.sh`), `MODE=screen run_grpo_swe.sh`; `training.selection band` → `selections/band.json`; check the 48-task gate.
+4. S0: stage the band (`stage`), smoke-train 3 steps, read `log_history.json`; check the 40-call limit against the measured rollout sizes.
+5. S3: restart vLLM with `--max-model-len 65536` and `LORA_DIR`; `run_grpo_swe.sh`; watch the stop conditions.
+6. S4: restart vLLM with the S1 settings (131072 context) and the checkpoint as a LoRA module, run the baseline config for it and for the base together (8 in flight each), analyse, write the log entry.

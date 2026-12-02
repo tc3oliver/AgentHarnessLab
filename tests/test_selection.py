@@ -1,0 +1,327 @@
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+import yaml
+from conftest import make_task
+
+from agent_harness_lab.core.config import DatasetConfig, canonical_hash
+from agent_harness_lab.dataset.loaders import LocalDataset, tasks_hash
+from agent_harness_lab.dataset.splits import SplitBody, SplitFile, SplitPart
+from agent_harness_lab.errors import ConfigError
+from agent_harness_lab.training import selection as sel
+
+REPOS = {"acme/alpha": 6, "acme/beta.js": 4, "Zed/Gamma": 5, "acme/delta": 3}
+"""Repository to number of tasks. Ids look like the real ones: owner__name-N, dots turned into dashes."""
+VALIDATION = {"Zed/Gamma", "acme/delta"}
+
+
+def task_id(repo: str, n: int) -> str:
+    return f"{repo.replace('/', '__').replace('.', '-')}-{n}"
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> tuple[DatasetConfig, SplitFile]:
+    root = tmp_path / "data"
+    ids: dict[str, list[str]] = {"train": [], "validation": []}
+    for repo, count in REPOS.items():
+        for n in range(count):
+            make_task(root, task_id(repo, n), repository=repo, body=f"{repo} {n}")
+            ids["validation" if repo in VALIDATION else "train"].append(task_id(repo, n))
+    config = DatasetConfig.model_validate(
+        {"name": "toy-train", "source": {"type": "local", "path": str(root)}, "split": "train"}
+    )
+    pin = tasks_hash(LocalDataset().load(config).tasks)
+    config = config.model_copy(update={"tasks_hash": pin})
+    body = SplitBody(
+        dataset="toy-train",
+        revision=pin,
+        tasks_hash=pin,
+        seed=1,
+        validation_fraction=0.5,
+        train=SplitPart(task_ids=ids["train"], repositories=sorted(set(REPOS) - VALIDATION)),
+        validation=SplitPart(task_ids=ids["validation"], repositories=sorted(VALIDATION)),
+    )
+    split = SplitFile(**body.model_dump(), hash="sha256:" + canonical_hash(body.model_dump(mode="json")))
+    return config, split
+
+
+def test_repository_of_handles_case_dots_and_prefixes() -> None:
+    repos = ["acme/alpha", "acme/alpha-extra", "Zed/Gamma", "acme/beta.js"]
+    assert sel.repository_of("acme__alpha-3", repos) == "acme/alpha"
+    assert sel.repository_of("acme__alpha-extra-3", repos) == "acme/alpha-extra"
+    assert sel.repository_of("zed__gamma-9", repos) == "Zed/Gamma"
+    assert sel.repository_of("acme__beta-js-1", repos) == "acme/beta.js"
+    with pytest.raises(ConfigError, match="matches none"):
+        sel.repository_of("other__thing-1", repos)
+
+
+def test_choose_is_deterministic_and_stable_when_tasks_are_added() -> None:
+    repos = ["acme/alpha"]
+    ids = [task_id("acme/alpha", n) for n in range(20)]
+    first = sel.choose(ids[:10], repos, seed=5, per_repo=3)
+    assert first == sel.choose(list(reversed(ids[:10])), repos, seed=5, per_repo=3)
+    assert len(first) == 3
+    # A task added later can only displace a chosen one if it sorts before it: the rest keeps its order.
+    more = sel.choose(ids, repos, seed=5, per_repo=3)
+    assert set(more) <= set(ids) and len(more) == 3
+    assert sel.choose(ids, repos, seed=6, per_repo=3) != more
+
+
+def test_choose_caps_repositories_and_tasks_and_honours_exclusions() -> None:
+    repos = list(REPOS)
+    ids = [task_id(r, n) for r, c in REPOS.items() for n in range(c)]
+    everything = sel.choose(ids, repos, seed=1, per_repo=None)
+    assert set(everything) == set(ids)
+    capped = sel.choose(ids, repos, seed=1, per_repo=2)
+    assert sorted(capped.values()).count("acme/alpha") == 2 and len(capped) == 8
+    two = sel.choose(ids, repos, seed=1, per_repo=1, max_repos=2)
+    assert len(two) == 2 and len(set(two.values())) == 2
+    assert not set(two) & set(sel.choose(ids, repos, seed=1, per_repo=1, max_repos=2, exclude=frozenset(two)))
+
+
+def test_sample_checks_the_split_against_the_config(source: tuple[DatasetConfig, SplitFile]) -> None:
+    config, split = source
+    chosen = sel.sample("eval", config, split, "validation", seed=3, per_repo=None)
+    assert len(chosen.task_ids) == 8 and set(chosen.repositories.values()) == VALIDATION
+    assert chosen.dataset_tasks_hash == config.tasks_hash and chosen.split_file_hash == split.hash
+    with pytest.raises(ConfigError, match="task list"):
+        sel.sample(
+            "eval",
+            config.model_copy(update={"tasks_hash": "sha256:" + "0" * 64}),
+            split,
+            "train",
+            seed=3,
+            per_repo=1,
+        )
+    with pytest.raises(ConfigError, match="not 'other'"):
+        sel.sample("eval", config.model_copy(update={"name": "other"}), split, "train", seed=3, per_repo=1)
+
+
+def test_a_selection_cannot_be_edited(tmp_path: Path, source: tuple[DatasetConfig, SplitFile]) -> None:
+    config, split = source
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=2)
+    path = tmp_path / "s.json"
+    chosen.write(path)
+    assert sel.Selection.read(path) == chosen
+    data = json.loads(path.read_text())
+    data["task_ids"].reverse()
+    path.write_text(json.dumps(data))
+    with pytest.raises(ConfigError, match="hash does not match"):
+        sel.Selection.read(path)
+
+
+def rows(rates: dict[str, tuple[int, int]], infra: dict[str, int] | None = None) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for task, (solved, graded) in rates.items():
+        out += [{"task_id": task, "outcome": "solved"}] * solved
+        out += [{"task_id": task, "outcome": "failed"}] * (graded - solved)
+        out += [{"task_id": task, "outcome": "infra_error"}] * (infra or {}).get(task, 0)
+    return out
+
+
+def test_band_keeps_tasks_solved_sometimes_but_not_always(source: tuple[DatasetConfig, SplitFile]) -> None:
+    config, split = source
+    pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
+    a, b, c, d, e, *_ = pool.task_ids
+    results = rows({a: (0, 4), b: (4, 4), c: (2, 4), d: (1, 4), e: (1, 3)}, infra={d: 2})
+    band = sel.band(pool, config, split, results, min_graded=4)
+    assert band.task_ids == [t for t in pool.task_ids if t in {c, d}]
+    assert band.rule["rates"] == {c: [2, 4], d: [1, 4]} and band.rule["pool"] == pool.hash
+    assert sel.solve_rates(results)[d] == (1, 4)  # infrastructure errors are not attempts
+    with pytest.raises(ConfigError, match="sometimes but not always"):
+        sel.band(pool, config, split, rows({a: (0, 4), b: (4, 4)}), min_graded=4)
+    val = sel.sample("eval", config, split, "validation", seed=3, per_repo=None)
+    with pytest.raises(ConfigError, match="train part"):
+        sel.band(val, config, split, results, min_graded=4)
+
+
+def test_dataset_config_of_a_selection_pins_its_tasks(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    chosen = sel.sample("eval", config, split, "validation", seed=3, per_repo=2)
+    out = tmp_path / "val.yaml"
+    pin = sel.write_dataset_config(config, chosen, out)
+    document = yaml.safe_load(out.read_text())
+    assert document["name"] == "toy-val-eval" and document["split"] == "validation"
+    assert document["tasks_hash"] == pin and sorted(document["task_names"]) == sorted(chosen.task_ids)
+    loaded = LocalDataset().load(DatasetConfig.model_validate(document))
+    assert tasks_hash(loaded.tasks) == pin and len(loaded.tasks) == 4
+
+
+def test_a_task_whose_toml_names_another_repository_is_refused(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    chosen = sel.sample("eval", config, split, "validation", seed=3, per_repo=None)
+    victim = Path(config.source.path) / chosen.task_ids[0]  # type: ignore[union-attr]
+    (victim / "task.toml").write_text('[metadata]\nrepository = "someone/else"\n')
+    with pytest.raises(ConfigError, match="another repository"):
+        sel.write_dataset_config(config, chosen, tmp_path / "x.yaml")
+
+
+def test_stage_writes_the_allowlist_in_selection_order(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=2)
+    out = tmp_path / "staged"
+    names = sel.stage([(config, chosen)], out, hosts=["172.17.0.1"])
+    assert names == [f"{i:04d}__{t}" for i, t in enumerate(chosen.task_ids)] == sorted(names)
+    index = json.loads((out / "index.json").read_text())
+    assert (
+        index["tasks"] == names and index["selections"] == [chosen.hash] and index["hosts"] == ["172.17.0.1"]
+    )
+    for name in names:
+        environment = tomllib.loads((out / name / "task.toml").read_text())["environment"]
+        assert environment == {"network_mode": "allowlist", "allowed_hosts": ["172.17.0.1"]}
+        assert (out / name / "tests" / "test.sh").is_file() and (out / name / "instruction.md").is_file()
+    with pytest.raises(FileExistsError):
+        sel.stage([(config, chosen)], out, hosts=["172.17.0.1"])
+
+
+def test_stage_refuses_a_task_with_its_own_network_policy(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=1)
+    victim = Path(config.source.path) / chosen.task_ids[0]  # type: ignore[union-attr]
+    with (victim / "task.toml").open("a") as file:
+        file.write('[environment]\nnetwork_mode = "public"\n')
+    with pytest.raises(ConfigError, match="own network policy"):
+        sel.stage([(config, chosen)], tmp_path / "staged", hosts=["172.17.0.1"])
+
+
+def test_command_line_end_to_end(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, split = source
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    common = ["--dataset", str(dataset), "--split-file", str(split_file), "--seed", "9"]
+    assert sel.main(["pool", *common, "--per-repo", "2", "--out", str(tmp_path / "pool.json")]) == 0
+    assert (
+        sel.main(
+            ["eval", *common, "--out", str(tmp_path / "e.json"), "--out-dataset", str(tmp_path / "e.yaml")]
+        )
+        == 0
+    )
+    assert "tasks_hash sha256:" in capsys.readouterr().out
+    results = tmp_path / "r.jsonl"
+    pool = sel.Selection.read(tmp_path / "pool.json")
+    results.write_text("\n".join(json.dumps(r) for r in rows({pool.task_ids[0]: (2, 4)})))
+    assert (
+        sel.main(
+            [
+                "band",
+                "--dataset",
+                str(dataset),
+                "--split-file",
+                str(split_file),
+                "--pool",
+                str(tmp_path / "pool.json"),
+                "--results",
+                str(results),
+                "--out",
+                str(tmp_path / "band.json"),
+            ]
+        )
+        == 0
+    )
+    assert (
+        sel.main(
+            [
+                "stage",
+                "--dataset",
+                str(dataset),
+                "--selection",
+                str(tmp_path / "band.json"),
+                "--out",
+                str(tmp_path / "st"),
+            ]
+        )
+        == 0
+    )
+    other = tmp_path / "bad.json"
+    other.write_text("{}")
+    assert (
+        sel.main(
+            ["stage", "--dataset", str(dataset), "--selection", str(other), "--out", str(tmp_path / "st2")]
+        )
+        == 1
+    )
+
+
+def test_two_selections_go_into_one_directory_and_may_not_overlap(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    one = sel.sample("pool", config, split, "train", seed=3, per_repo=1)
+    two = sel.sample("pool", config, split, "train", seed=3, per_repo=1, exclude=frozenset(one.task_ids))
+    names = sel.stage([(config, one), (config, two)], tmp_path / "both", hosts=["172.17.0.1"])
+    assert [n.split("__", 1)[1] for n in names] == one.task_ids + two.task_ids
+    assert names[len(one.task_ids)].startswith(f"{len(one.task_ids):04d}__")
+    with pytest.raises(ConfigError, match="two of the selections"):
+        sel.stage([(config, one), (config, one)], tmp_path / "dup", hosts=["172.17.0.1"])
+
+
+def test_stage_refuses_validation_selections_unless_asked(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    val = sel.sample("eval", config, split, "validation", seed=3, per_repo=1)
+    with pytest.raises(ConfigError, match="--allow-validation"):
+        sel.stage([(config, val)], tmp_path / "a", hosts=["172.17.0.1"])
+    assert not (tmp_path / "a").exists()  # refused before anything was written
+    names = sel.stage([(config, val)], tmp_path / "b", hosts=["172.17.0.1"], allow_validation=True)
+    assert len(names) == len(val.task_ids)
+
+
+def test_stage_checks_the_dataset_pin_and_leaves_out_the_solution(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=1)
+    for task_id in chosen.task_ids:
+        (Path(config.source.path) / task_id / "solution").mkdir()  # type: ignore[union-attr]
+        (Path(config.source.path) / task_id / "solution" / "solve.sh").write_text("the answer\n")
+    other = config.model_copy(update={"tasks_hash": "sha256:" + "1" * 64})
+    with pytest.raises(ConfigError, match="not of dataset"):
+        sel.stage([(other, chosen)], tmp_path / "x", hosts=["172.17.0.1"])
+    renamed = config.model_copy(update={"name": "another-train"})
+    with pytest.raises(ConfigError, match="not of dataset"):
+        sel.stage([(renamed, chosen)], tmp_path / "y", hosts=["172.17.0.1"])
+    out = tmp_path / "staged"
+    sel.stage([(config, chosen)], out, hosts=["172.17.0.1"])
+    for path in out.glob("0*__*"):
+        assert not (path / "solution").exists() and (path / "tests" / "test.sh").is_file()
+        assert "the answer" not in "".join(p.read_text() for p in path.rglob("*") if p.is_file())
+
+
+def test_band_refuses_a_pool_from_another_split_file(source: tuple[DatasetConfig, SplitFile]) -> None:
+    config, split = source
+    pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
+    other_body = split.model_copy(update={"seed": 2}).model_dump(exclude={"hash"})
+    other = SplitFile(**other_body, hash="sha256:" + canonical_hash(json.loads(json.dumps(other_body))))
+    with pytest.raises(ConfigError, match="another split file"):
+        sel.band(pool, config, other, rows({pool.task_ids[0]: (2, 4)}), min_graded=4)
+
+
+def test_stage_hosts_default_is_replaced_not_extended(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=1)
+    chosen.write(tmp_path / "p.json")
+    base = ["stage", "--dataset", str(dataset), "--selection", str(tmp_path / "p.json")]
+    assert sel.main([*base, "--out", str(tmp_path / "d")]) == 0
+    assert sel.main([*base, "--host", "10.0.0.5", "--out", str(tmp_path / "e")]) == 0
+    assert json.loads((tmp_path / "d/index.json").read_text())["hosts"] == ["ahl-inference-fwd"]
+    assert json.loads((tmp_path / "e/index.json").read_text())["hosts"] == ["10.0.0.5"]
+    assert sel.main([*base, "--out", str(tmp_path / "f"), "--allow-validation"]) == 0

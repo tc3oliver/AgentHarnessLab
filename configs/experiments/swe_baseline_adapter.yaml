@@ -1,0 +1,38 @@
+# Stratum A (SWE-Gym validation, dask, two attempts) of the SWE validation sample, Pi, adapter (LoRA pi-adapted). Pre-registered in docs/plans/swe-baseline-eval.md.
+# Run base and adapter at the same time against one server, n_concurrent 8 each (16 in flight; the GPU is shared, see the plan). Needs: prebuilt images
+# for the sample's tasks (agentlab images), Harbor 0.27.0 (set runner.command to its executable), the monitoring proxy
+# on :8100 in front of vLLM on :8110, GPU amd-smi 5 only.
+kind: eval
+name: swe-baseline-adapter
+seed: 0
+n_attempts: 2
+model: {include: ../models/qwen3.8-27b-pi-adapted.yaml}
+inference:
+  backend: vllm
+  base_url: http://127.0.0.1:8100/v1
+  agent_base_url: http://172.17.0.1:8100/v1
+  api_key_env: AGENTLAB_API_KEY
+  served_model: pi-adapted
+  sampling: {temperature: 0.8, top_p: 1.0, top_k: 20, enable_thinking: false}
+  server_args:
+    image: vllm/vllm-openai-rocm@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
+    language-model-only: true
+    max-model-len: 131072
+    gpu-memory-utilization: 0.85
+    enable-prefix-caching: true
+    mamba-cache-mode: align
+    tool-call-parser: qwen3_xml
+    reasoning-parser: qwen3
+    default-chat-template-kwargs: '{"enable_thinking": false}'
+    override-generation-config: '{"temperature": 0.8, "top_p": 1.0}'
+    attention-backend: ROCM_AITER_UNIFIED_ATTN
+    enable-lora: true
+    max-lora-rank: 32
+    lora-modules: pi-adapted=harness-hub/Qwen3.8-27B-pi-adapted
+    monitoring-proxy: agent_harness_lab.monitoring.proxy on :8100, engine on :8110
+harnesses:
+  - {include: ../harnesses/pi-reference.yaml, timeout_s: 1800}
+datasets:
+  - {include: ../datasets/swegym-val-eval.yaml}
+runner: {type: harbor, version: 0.27.0, n_concurrent: 8, prebuilt: true}
+hardware: {vendor: amd}

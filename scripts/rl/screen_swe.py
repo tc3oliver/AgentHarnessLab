@@ -1,0 +1,81 @@
+"""Screening rollouts: the base policy on the training pool, four attempts per task, no training.
+
+Runs through the same OpenEnv server, sandbox policy and harness as `grpo_swe.py`, with `purpose="eval"`, so it
+needs no GPU and no TRL; the trainer image has what it needs. It exists because `agentlab eval` refuses train
+splits. Writes results.jsonl rows (`task_id`, `attempt`, `outcome`, `reward`) that `training.selection band`
+reads. A rollout the server could not grade is `infra_error` and does not count.
+
+Usage: screen_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
+"""
+
+import json
+import os
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
+
+from agent_harness_lab.training.grpo import Run1, screening_row
+from harbor_env.harness import HarborSessionFactory
+
+RUN = Run1()
+
+
+def main() -> None:
+    server, split, out, attempts, workers = (
+        sys.argv[1],
+        sys.argv[2],
+        sys.argv[3],
+        int(sys.argv[4]),
+        int(sys.argv[5]),
+    )
+    factory = partial(
+        HarborSessionFactory,
+        server,
+        split=split,
+        harness="pi",
+        sandbox="docker",
+        llm_url=os.environ["ROLLOUT_LLM_URL"],
+        model=RUN.model,
+        api_key=os.environ["AGENTLAB_API_KEY"],
+        agent_timeout_sec=RUN.agent_timeout_sec,
+        agent_step_limit=RUN.agent_step_limit,
+        reward_key="reward",
+        purpose="eval",
+        eval_sampling={"temperature": RUN.temperature, "top_p": 1.0, "top_k": -1},
+    )
+    meta = factory()
+    names = json.load(open(os.path.join(os.environ["STAGED_INDEX_DIR"], "index.json")))["tasks"]
+    tasks = meta.tasks()
+    if len(tasks) != len(names):
+        sys.exit(f"the server lists {len(tasks)} tasks, the staged index {len(names)}")
+    lock = threading.Lock()
+    done = set()
+    if os.path.exists(out):
+        done = {(r["task_id"], r["attempt"]) for r in map(json.loads, open(out))}
+
+    def one(index: int, attempt: int) -> dict:
+        task_id = names[index].split("__", 1)[1]
+        session = factory().create(tasks[index]["instruction"])
+        try:
+            code = session.wait_for_completion()
+            return screening_row(task_id, attempt, code, session.verify([]).env_reward)
+        finally:
+            session.close()
+
+    jobs = [
+        (i, a)
+        for a in range(1, attempts + 1)
+        for i in range(len(names))
+        if (names[i].split("__", 1)[1], a) not in done
+    ]
+    with ThreadPoolExecutor(workers) as pool, open(out, "a") as sink:
+        for future in as_completed([pool.submit(one, i, a) for i, a in jobs]):
+            row = future.result()
+            with lock:
+                sink.write(json.dumps(row) + "\n")
+                sink.flush()
+
+
+if __name__ == "__main__":
+    main()

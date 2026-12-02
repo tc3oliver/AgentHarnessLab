@@ -346,3 +346,19 @@ def test_separate_verifier_environment_is_refused_when_restricted(tmp_path: Path
     ref = task(tmp_path, toml=toml)
     with pytest.raises(ConfigError, match="separate verifier"):
         images.check_network(ref)
+
+
+def test_staging_can_write_the_allowed_hosts_into_the_task(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml="[environment]\ncpus = 1\n")
+    copy = images.stage_task(
+        ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True, allowed_hosts=["172.17.0.1"]
+    )
+    new = tomllib.loads((copy / "task.toml").read_text())
+    assert new["environment"] == {
+        "cpus": 1,
+        "docker_image": "sha256:abc",
+        "network_mode": "allowlist",
+        "allowed_hosts": ["172.17.0.1"],
+    }
+    plain = images.stage_task(ref, tmp_path / "out" / "u", inference_only=True)
+    assert "allowed_hosts" not in tomllib.loads((plain / "task.toml").read_text())["environment"]
