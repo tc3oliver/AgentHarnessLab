@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -165,25 +166,81 @@ def test_a_plain_task_keeps_one_subnet_and_its_own_directory(tmp_path: Path) -> 
     assert trial_dir == task and "networks" in yaml.safe_load(overlay.read_text())
 
 
-def test_the_decision_to_score_a_failed_verifier_as_zero() -> None:
+def test_a_verifier_that_started_and_failed_is_scored_zero_whatever_error_came_first() -> None:
     from types import SimpleNamespace
 
-    from agent_harness_lab.training.openenv_net import NOT_VERIFIED, VERIFIER_FAILURES, zero_failed_verifier
+    from agent_harness_lab.training.openenv_net import NOT_VERIFIED, VERIFIER_ERRORS, zero_failed_verifier
 
-    def result(kind: str | None, verifier: object = None) -> SimpleNamespace:
-        info = SimpleNamespace(exception_type=kind) if kind else None
-        return SimpleNamespace(exception_info=info, verifier_result=verifier)
+    def result(kind: str | None, *, started: bool = True, verifier: object = None, message: str = "") -> Any:
+        info = SimpleNamespace(exception_type=kind, exception_message=message) if kind else None
+        timing = SimpleNamespace(started_at="t") if started else None
+        return SimpleNamespace(exception_info=info, verifier_result=verifier, verifier=timing)
 
     made = lambda rewards: rewards  # noqa: E731
-    for kind in sorted(VERIFIER_FAILURES):
+    zero = {"reward": 0.0, "verifier_failed": 1.0}  # a verdict, not None: not dropped
+    # The verifier's own errors go, and so does the agent's error that Harbor kept as the first exception
+    # (the agent timed out, then the verifier hung): the state decides, not the exception.
+    for kind in sorted(VERIFIER_ERRORS):
         r = result(kind)
-        assert zero_failed_verifier(r, lambda rewards: rewards) and r.exception_info is None
-        assert r.verifier_result == {"reward": 0.0, "verifier_failed": 1.0}  # not None: not dropped
-    for kind in ("EnvironmentStartTimeoutError", "AgentTimeoutError", "AddTestsDirError", None):
-        r = result(kind)  # the verifier never ran, or the agent failed before grading: still unscored
-        assert not zero_failed_verifier(r, made) and r.verifier_result is None
+        assert zero_failed_verifier(r, made) and r.exception_info is None and r.verifier_result == zero
+    for kind in (
+        "AgentTimeoutError",
+        "NonZeroAgentExitCodeError",
+        "ContextWindowExceededError",
+        "ApiError",
+        None,
+    ):
+        r = result(kind)
+        assert zero_failed_verifier(r, made) and r.verifier_result == zero
+        assert (r.exception_info is None) == (
+            kind is None
+        )  # an agent's error stays, as for any graded rollout
+    # Not scored: the verifier phase never began, the verifier container could not be started, or it graded.
+    assert not zero_failed_verifier(result("AgentAuthenticationError", started=False), made)
+    assert not zero_failed_verifier(result("EnvironmentStartTimeoutError"), made)
+    assert not zero_failed_verifier(result("RuntimeError", message="Docker compose command failed: up"), made)
     graded = result("RewardFileEmptyError", verifier={"reward": 1.0})
     assert not zero_failed_verifier(graded, made) and graded.verifier_result == {"reward": 1.0}
     from agent_harness_lab.evaluation.harbor import _NOT_VERIFIED
 
     assert NOT_VERIFIED == _NOT_VERIFIED  # the server's copy is the runner's
+
+
+def test_a_failed_preparation_leaves_no_overlay_and_no_partial_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_harness_lab.training import openenv_net
+
+    task = staged(tmp_path)
+    nets = TrialNetworks(pool(tmp_path), tmp_path / "ov")
+
+    def broken(source: Path, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "half").write_text("x")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(openenv_net, "_link_tree", broken)
+    with pytest.raises(OSError, match="disk full"):
+        nets.prepare_trial("t1", URL, task)
+    assert (
+        nets.held() == 0
+        and not (tmp_path / "ov" / "t1.yaml").exists()
+        and not (tmp_path / "ov" / "tasks" / "t1").exists()
+    )
+    monkeypatch.undo()
+    nets.prepare_trial("t2", URL, task)  # and both leases are back: four slots, two taken now
+    nets.prepare_trial("t3", URL, task)
+
+
+def test_the_scan_is_made_once_per_interval() -> None:
+    now = [0.0]
+    calls: list[int] = []
+
+    def scan() -> list[int]:
+        calls.append(1)
+        return [len(calls)]
+
+    get = networks.cached(scan, ttl_s=15.0, clock=lambda: now[0])
+    assert get() == [1] and get() == [1] and len(calls) == 1
+    now[0] = 15.0
+    assert get() == [2] and len(calls) == 2

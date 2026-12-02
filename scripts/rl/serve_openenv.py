@@ -69,6 +69,9 @@ from harbor.trial.trial import Trial
 from agent_harness_lab.evaluation import networks
 from agent_harness_lab.training.openenv_net import NOT_VERIFIED, TrialNetworks, zero_failed_verifier
 
+# Next to the staged tasks, so that a rollout's copy of a task is made of hard links (same file system).
+STAGED = Path(sys.argv[1]).resolve()
+DEFAULT_OVERLAYS = STAGED.with_name(STAGED.name + ".trials")
 _build = rollout.build_trial_config
 _run_trial = rollout._run_trial
 _nets: TrialNetworks | None = None
@@ -78,10 +81,11 @@ def trial_networks() -> TrialNetworks:
     """Built on first use: the pool looks at the host's networks, and the server has not started before that."""
     global _nets
     if _nets is None:
+        scan = networks.cached(networks.taken)  # one scan per 15 s, not one per rollout on the event loop
         pool = networks.SubnetPool(
-            networks.parse_pool(os.environ.get("TRIAL_SUBNETS", "10.231.0.0/16")), networks.taken()
+            networks.parse_pool(os.environ.get("TRIAL_SUBNETS", "10.231.0.0/16")), scan(), scan=scan
         )
-        _nets = TrialNetworks(pool, Path(os.environ.get("OVERLAY_DIR", "/tmp/agentlab-openenv-overlays")))  # noqa: S108
+        _nets = TrialNetworks(pool, Path(os.environ.get("OVERLAY_DIR", str(DEFAULT_OVERLAYS))))
     return _nets
 
 

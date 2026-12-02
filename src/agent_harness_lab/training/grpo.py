@@ -248,12 +248,24 @@ class LedgeredSession:
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
 
-    def _record(self, verdict: bool) -> None:
+    def _finish(self, status: str, verdict: bool | None, **row: Any) -> bool:
+        """The one outcome of this rollout, counted by the ledger (`verdict` None: not counted, the trainer is
+        stopping) and logged with a `status`. Later calls do nothing."""
         with self._lock:
             if self._recorded:
-                return
+                return False
             self._recorded = True
-        self._ledger.record(verdict)
+        if verdict is not None:
+            self._ledger.record(verdict, verifier_failed=bool(row.get("verifier_failed")))
+        self._ledger.log(
+            {
+                "status": status,
+                "task_index": getattr(self._session, "_task_index", None),
+                "exit_code": self._exit_code,
+                **row,
+            }
+        )
+        return True
 
     def wait_for_completion(self, *args: Any, **kwargs: Any) -> int:
         try:
@@ -261,9 +273,9 @@ class LedgeredSession:
         except TimeoutError:
             self._waited = True  # graded all the same
             raise
-        except BaseException:
+        except BaseException as exc:
             if not self._closed:
-                self._record(False)
+                self._finish("wait_failed", False, error=type(exc).__name__)
             raise
         # OpenEnv's wait returns 1 instead of raising when the trainer closed the session under it.
         self._waited = not self._closed
@@ -273,28 +285,24 @@ class LedgeredSession:
     def verify(self, *args: Any, **kwargs: Any) -> Any:
         result = self._session.verify(*args, **kwargs)
         reward = getattr(result, "env_reward", None)
+        # Only what the server read from the verifier's reward file, nothing from the agent's transcript.
         rewards = getattr(getattr(self._session, "result", None), "rewards", None) or {}
-        failed = bool(rewards.get("verifier_failed"))
-        with self._lock:
-            first, self._recorded = not self._recorded, True
-        if first:
-            self._ledger.record(reward is not None, verifier_failed=failed)
-            self._ledger.log(
-                {
-                    "task_index": getattr(self._session, "_task_index", None),
-                    "reward": reward,
-                    "forbidden": rewards.get("forbidden"),
-                    "suspicious": rewards.get("suspicious"),
-                    "verifier_failed": failed,
-                    "exit_code": self._exit_code,
-                }
-            )
+        self._finish(
+            "graded" if reward is not None else "no_reward",
+            reward is not None,
+            reward=reward,
+            forbidden=rewards.get("forbidden"),
+            suspicious=rewards.get("suspicious"),
+            verifier_failed=bool(rewards.get("verifier_failed")),
+        )
         return result
 
     def close(self) -> None:
         self._closed = True
         if self._waited:
-            self._record(False)  # finished without reaching `verify`; a no-op after it
+            self._finish("no_verify", False)  # finished without reaching `verify`: the capture was refused
+        else:
+            self._finish("closed", None)  # closed before the rollout ended: the trainer is stopping
         self._session.close()
 
     def fetch_training_trace(self, *args: Any, **kwargs: Any) -> Any:
@@ -328,8 +336,9 @@ class LedgeredFactory:
     def create(self, *args: Any, **kwargs: Any) -> LedgeredSession:
         try:
             session = self._factory.create(*args, **kwargs)
-        except Exception:
+        except Exception as exc:
             self._ledger.record(False)
+            self._ledger.log({"status": "create_failed", "error": type(exc).__name__})
             raise
         return LedgeredSession(session, self._ledger)
 

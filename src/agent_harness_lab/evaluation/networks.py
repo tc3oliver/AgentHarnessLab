@@ -18,12 +18,13 @@ import ipaddress
 import json
 import os
 import subprocess
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from agent_harness_lab.errors import ConfigError
 
@@ -81,6 +82,23 @@ def taken() -> list[Network]:
         if dst and dst != "default":
             found.append(ipaddress.IPv4Network(dst, strict=False))
     return found
+
+
+def cached[T](
+    scan: Callable[[], T], ttl_s: float = 15.0, clock: Callable[[], float] = time.monotonic
+) -> Callable[[], T]:
+    """`scan` at most once per `ttl_s`: a long-running server leases a subnet per rollout, and each scan runs
+    `docker network inspect` and `ip route` while the one event loop waits. The lock files still keep our own
+    leases apart; a foreign network that appeared within `ttl_s` is found by Docker when it creates ours."""
+    state: list[Any] = []
+
+    def get() -> T:
+        now = clock()
+        if not state or now - state[0] >= ttl_s:
+            state[:] = [now, scan()]
+        return state[1]  # type: ignore[no-any-return]
+
+    return get
 
 
 @dataclass
