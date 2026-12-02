@@ -413,6 +413,48 @@ def test_a_task_with_its_own_environment_env_is_refused_for_the_verifier_network
         images.stage_task(ref, tmp_path / "o", inference_only=True, verifier_subnet=True)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Dockerfile",
+        "Dockerfile.verify",
+        "docker-compose.yaml",
+        "docker-compose.yml",
+        "compose.yaml",
+        "compose.yml",
+    ],
+)
+@pytest.mark.parametrize("toml", ["", SEPARATE])
+def test_a_verifier_environment_of_tests_is_refused_in_every_mode(
+    tmp_path: Path, name: str, toml: str
+) -> None:
+    ref = task(tmp_path, toml=toml)
+    (ref.path / "tests").mkdir(exist_ok=True)
+    (ref.path / "tests" / name).write_text("services:\n  x:\n    network_mode: host\n")
+    for check in (images.check_network, images.check_task):
+        with pytest.raises(ConfigError, match="would define a container for the verifier"):
+            check(ref)
+    with pytest.raises(ConfigError, match="verifier"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True, verifier_subnet=True)
+
+
+def test_a_value_toml_cannot_hold_is_refused_not_a_decode_error(tmp_path: Path) -> None:
+    bad = SEPARATE.replace("cpus = 2", "cpus = 2\nextra = [{ a = 1 }]")
+    ref = task(tmp_path, toml=bad)
+    with pytest.raises(ConfigError, match="cannot copy"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True)
+
+
+def test_a_dry_run_checks_the_edit_and_writes_nothing(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml=SEPARATE)
+    target = tmp_path / "out" / "t"
+    images.stage_task(ref, target, image="sha256:x", inference_only=True, verifier_subnet=True, dry_run=True)
+    assert not target.exists() and not (tmp_path / "out").exists()
+    bad = task(tmp_path, "b", toml=SEPARATE.replace("cpus = 2", "cpus = 2\nextra = [{ a = 1 }]"))
+    with pytest.raises(ConfigError, match="cannot copy"):
+        images.stage_task(bad, target, inference_only=True, dry_run=True)
+
+
 def test_staging_can_write_the_allowed_hosts_into_the_task(tmp_path: Path) -> None:
     ref = task(tmp_path, toml="[environment]\ncpus = 1\n")
     copy = images.stage_task(

@@ -542,6 +542,18 @@ def test_a_task_that_could_escape_is_refused_before_the_run_starts(
     assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").rglob("manifest.json"))
 
 
+def test_a_task_staging_cannot_edit_stops_the_run_before_it_starts(
+    tasks: Path, tmp_path: Path, fake: Path
+) -> None:
+    (tasks / "t3" / "task.toml").write_text(
+        '[environment]\ncpus = 1\nextra = [{ a = 1 }]\n[verifier]\nenvironment_mode = "separate"\n'
+    )
+    config = EvalConfig.model_validate(restricted(tasks, tmp_path, fake))
+    with pytest.raises(ConfigError, match="cannot copy"):
+        run_evaluation(config)
+    assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").rglob("manifest.json"))
+
+
 def test_a_harness_that_installs_itself_cannot_be_restricted(
     tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

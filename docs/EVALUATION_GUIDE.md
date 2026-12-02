@@ -29,7 +29,8 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 
 Checked before the run starts: a task that sets any network key in `task.toml` (`network_mode`, `allowed_hosts`,
 `allow_internet`, in any section), has a compose file or a separate verifier environment (`[verifier.environment]`,
-`verifier.environment_mode`, which would not inherit the allowlist) is refused, and so is a harness that installs itself
+`verifier.environment_mode`, which would not inherit the allowlist) is refused, as is a `Dockerfile` or compose file in `tests/`
+(Harbor would build the verifier from it, with whatever network it asks for), in every mode, and so is a harness that installs itself
 (`pi`, `opencode` without `runner.prebuilt`), because the install needs the network. The task verifiers must not need it
 either; the devbench ones do not.
 

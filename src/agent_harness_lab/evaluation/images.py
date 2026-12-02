@@ -93,8 +93,23 @@ def task_tag(task: TaskRef, harness: HarnessConfig) -> str:
     return f"agentlab/task-{_tag_part(task.task_id)}:{harness.name}-{key}"
 
 
+def _refuse_verifier_environment_files(task: TaskRef) -> None:
+    """Harbor builds a separate verifier from `tests/` when it has a Dockerfile or a compose file, and such a
+    file can ask for host networking or leave the egress sidecar, so the verifier would have a network and run
+    what the agent left. Refused in every mode, whatever the spelling."""
+    tests = task.path / "tests"
+    if tests.is_dir():
+        for entry in tests.iterdir():
+            name = entry.name.lower()
+            if name.startswith("dockerfile") or ("compose" in name and name.endswith((".yaml", ".yml"))):
+                raise ConfigError(
+                    f"task {task.task_id}: tests/{entry.name} would define a container for the verifier"
+                )
+
+
 def check_task(task: TaskRef) -> None:
     """Refuse what the recipe would get wrong instead of evaluating something else."""
+    _refuse_verifier_environment_files(task)
     environment = task.path / "environment"
     if not (environment / "Dockerfile").is_file():
         raise ConfigError(f"task {task.task_id}: prebuilt images need environment/Dockerfile")
@@ -121,6 +136,7 @@ def _sets_network(node: Any) -> bool:
 
 def check_network(task: TaskRef) -> None:
     """Refuse what would let the agent past `inference_only`: the task's own policy, or a compose file."""
+    _refuse_verifier_environment_files(task)
     if any((task.path / "environment").glob("*compose*.y*ml")):
         raise ConfigError(f"task {task.task_id}: compose services can bypass the network restriction")
     meta = tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))
@@ -155,6 +171,7 @@ def stage_task(
     inference_only: bool = False,
     allowed_hosts: Sequence[str] = (),
     verifier_subnet: bool = False,
+    dry_run: bool = False,
 ) -> Path:
     """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
 
@@ -172,8 +189,9 @@ def stage_task(
     """
     if inference_only:
         check_network(task)
-    shutil.copytree(task.path, target)
-    path = target / "task.toml"
+    if not dry_run:
+        shutil.copytree(task.path, target)
+    path = (task.path if dry_run else target) / "task.toml"
     text = path.read_text(encoding="utf-8")
     before = tomllib.loads(text)
     env = dict(before.get("environment", {}))
@@ -207,11 +225,19 @@ def stage_task(
             "env": {"AHL_SUBNET": f"${{{networks.MAIN_SUBNET_VAR}}}"},
         }
         expected["verifier"]["environment"]["env"] = {"AHL_SUBNET": f"${{{networks.VERIFIER_SUBNET_VAR}}}"}
-        (target / "environment").mkdir(exist_ok=True)
-        (target / "environment" / "docker-compose.yaml").write_text(networks.STAGED_COMPOSE, encoding="utf-8")
-    if tomllib.loads(text) != expected:
+        if not dry_run:
+            (target / "environment").mkdir(exist_ok=True)
+            (target / "environment" / "docker-compose.yaml").write_text(
+                networks.STAGED_COMPOSE, encoding="utf-8"
+            )
+    try:
+        edited = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"task {task.task_id}: cannot edit task.toml: {exc}") from exc
+    if edited != expected:
         raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
-    path.write_text(text, encoding="utf-8")
+    if not dry_run:
+        path.write_text(text, encoding="utf-8")
     return target
 
 
@@ -223,6 +249,12 @@ def _table(name: str, values: dict[str, Any], task_id: str) -> str:
     lines = []
     for key, value in values.items():
         if isinstance(value, dict) or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            raise ConfigError(f"task {task_id}: cannot copy [environment].{key} to the verifier environment")
+        scalar = (str, int, float, bool)
+        if not (
+            isinstance(value, scalar)
+            or (isinstance(value, list) and all(isinstance(v, scalar) for v in value))
+        ):
             raise ConfigError(f"task {task_id}: cannot copy [environment].{key} to the verifier environment")
         lines.append(f"{key} = {json.dumps(value)}")
     return f"\n[{name}]\n" + "\n".join(lines) + "\n"

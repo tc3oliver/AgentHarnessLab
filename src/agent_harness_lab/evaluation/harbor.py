@@ -173,11 +173,16 @@ def _leases_needed(config: EvalConfig, spec: TrialSpec) -> int:
     return 2 if images.separate_verifier(spec.task) else 1
 
 
+def _uses_subnets(config: EvalConfig) -> bool:
+    runner = _harbor(config)
+    return not (runner.trial_subnets is None or runner.environment != "docker" or runner.version == "0.25.0")
+
+
 def _subnet_pool(config: EvalConfig, plan: Sequence[TrialSpec] = ()) -> networks.SubnetPool | None:
     runner = _harbor(config)
-    if runner.trial_subnets is None or runner.environment != "docker" or runner.version == "0.25.0":
+    if not _uses_subnets(config):
         return None
-    pool = networks.SubnetPool(networks.parse_pool(runner.trial_subnets), networks.taken())
+    pool = networks.SubnetPool(networks.parse_pool(str(runner.trial_subnets)), networks.taken())
     # The worst case: the n_concurrent trials that need the most networks are in flight together.
     needs = sorted((_leases_needed(config, s) for s in plan), reverse=True)[: runner.n_concurrent]
     needed = sum(needs) + max(runner.n_concurrent - len(needs), 0)
@@ -279,6 +284,16 @@ class HarborRunner:
                     )
             for task in {s.task.path: s.task for s in plan}.values():
                 images.check_network(task)
+                # The edit of task.toml that staging will make, without copying anything: a task it cannot
+                # edit stops the run now, not in the middle of it.
+                images.stage_task(
+                    task,
+                    Path(),
+                    image="sha256:preflight",
+                    inference_only=True,
+                    verifier_subnet=_uses_subnets(config),
+                    dry_run=True,
+                )
         if runner.environment == "docker":
             runtime["docker"] = _output(["docker", "version", "--format", "{{.Server.Version}}"], env)
         for harness in config.harnesses:
@@ -427,40 +442,45 @@ class HarborRunner:
             for lease in leases:
                 lease.release()
             raise
-        subnet_env: dict[str, str] = {}
-        if own_verifier_net:
-            # The staged compose file of this task takes both networks from these variables (see stage_task);
-            # the job's overlay then carries no subnet of its own.
-            subnet_env = {
-                networks.MAIN_SUBNET_VAR: str(leases[0].subnet),
-                networks.VERIFIER_SUBNET_VAR: str(leases[1].subnet),
-            }
-        overlay = None
-        upstream = _proxy_upstream(config)
-        subnet = leases[0].subnet if leases and not own_verifier_net else None
-        text = networks.overlay(subnet, upstream)
-        if text:
-            stem = f"{subnet.network_address}-{subnet.prefixlen}" if subnet is not None else "no-subnet"
-            if upstream is not None:
-                stem += f"-{upstream[0]}-{upstream[1]}"
-            overlay = jobs_dir / "networks" / f"{stem}.yaml"
-            overlay.parent.mkdir(exist_ok=True)
-            networks.write_overlay(overlay, text)
-        name = _job_name(spec)
-        body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
-        job_file = jobs_dir / f"{name}.config.json"
-        job_file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-        log = jobs_dir / f"{name}.log"
-        with log.open("w", encoding="utf-8") as out:
-            process = subprocess.Popen(  # noqa: S603
-                [*_harbor(config).command, "run", "-c", str(job_file), "-y"],
-                env={**harbor_env(config), **subnet_env},
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        return _Job(spec, path, process, log, jobs_dir / name, image, leases)
+        try:
+            subnet_env: dict[str, str] = {}
+            if own_verifier_net:
+                # The staged compose file of this task takes both networks from these variables (stage_task);
+                # the job's overlay then carries no subnet of its own.
+                subnet_env = {
+                    networks.MAIN_SUBNET_VAR: str(leases[0].subnet),
+                    networks.VERIFIER_SUBNET_VAR: str(leases[1].subnet),
+                }
+            overlay = None
+            upstream = _proxy_upstream(config)
+            subnet = leases[0].subnet if leases and not own_verifier_net else None
+            text = networks.overlay(subnet, upstream)
+            if text:
+                stem = f"{subnet.network_address}-{subnet.prefixlen}" if subnet is not None else "no-subnet"
+                if upstream is not None:
+                    stem += f"-{upstream[0]}-{upstream[1]}"
+                overlay = jobs_dir / "networks" / f"{stem}.yaml"
+                overlay.parent.mkdir(exist_ok=True)
+                networks.write_overlay(overlay, text)
+            name = _job_name(spec)
+            body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
+            job_file = jobs_dir / f"{name}.config.json"
+            job_file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+            log = jobs_dir / f"{name}.log"
+            with log.open("w", encoding="utf-8") as out:
+                process = subprocess.Popen(  # noqa: S603
+                    [*_harbor(config).command, "run", "-c", str(job_file), "-y"],
+                    env={**harbor_env(config), **subnet_env},
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            return _Job(spec, path, process, log, jobs_dir / name, image, leases)
+        except BaseException:
+            for lease in leases:  # the trial never started: nothing else will give the subnets back
+                lease.release()
+            raise
 
 
 class _Job:
