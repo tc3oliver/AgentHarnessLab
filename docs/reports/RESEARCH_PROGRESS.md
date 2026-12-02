@@ -13,27 +13,25 @@ never committed.
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); no training run that is meant to improve the model yet |
 
-## Environment status (2026-11-30)
+## Environment status (2026-12-02)
 
 - **No GPU is reserved for this project any more.** The lab host (MI300X) died on 2026-11-26 and the team services moved
   to mi325, so its GPUs are shared. Before serving, pick an idle GPU (`rocm-smi --showuse --showmemuse`) and pass its
   render node as `RENDER`; `scripts/serve_vllm_rocm.sh` still refuses a GPU holding more than 1 GB. Current owners and
-  the index to render node table: `/home/oliver/projects/mct-ai-stack/vllm-services/CLAUDE.md`. GPU numbers here are
+  the index to render node table: `~/HOST.md` on the host. GPU numbers here are
   amd-smi indices (amd-smi 4 and 5 are HIP 5 and 7, renderD168 and renderD184). GPUs 0-3 are production: never use
   them. GPUs 6 and 7 run mct-ai-stack and another team's services: ask the host owner first. As of 2026-12-02 GPUs 4
   and 5 are both free (the diarization worker moved to GPU 7 that day); check before every run.
 - **`docker0` (172.17.0.1) was missing on mi325 after the move and was recreated on 2026-12-02**; plain `docker run`
   and `BRIDGE=1` work again. If Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
-- **Left over from 2026-11-26:**
-  - The stopped container `agentlab-vllm` is still pinned to GPU 5 (renderD184). Run `docker rm agentlab-vllm`, then
-    serve again on an idle GPU.
-  - The monitoring proxy (`127.0.0.1:8100`, `172.17.0.1:8100`) and the sampler from that run are still running (PIDs in
-    `devbench/monitor/proxy.pid` and `sampler.pid`) and point at the stopped vLLM. Stop them before reusing port 8100.
-  - The `-wt-devbench` worktree was not returned to `origin/main`.
-- **Still open from the last session:**
-  - rotate the endpoint key (it appeared in `ps` and in tool output);
-  - a training set with a licence cleared for training;
-  - decide whether to vendor the FP8 kernel for Flash-Next training.
+- **Left over from 2026-11-26, cleaned up on 2026-12-02:** the old monitoring proxy and sampler were stopped, the
+  `-wt-devbench` worktree is back on `origin/main`, and `agentlab-vllm` was started again on GPU 5 (renderD184, checked
+  idle) for `hard-r2`.
+- **Open decisions for the project owner:**
+  - a training set with a licence cleared for training. The licence questions on the scale800 and termgrade
+    dataset pages (opened 2026-11-25) have no answer as of 2026-12-02;
+  - the endpoint key stays as it is (owner's decision, 2026-12-02);
+  - Flash-Next: no training for now, v0.5 stays evaluation-only (owner's decision, 2026-12-02).
 
 ## Merged pull requests
 
@@ -45,21 +43,43 @@ never committed.
 | #4 | Git and Hugging Face dataset loaders, task-list pins, repository split; smoke task 020 fix | `4d337ee` |
 | #5 | devbench, request monitoring, verifier v4, benchmark report, ADR 0009 | `d764ce6` |
 | #6 | Rollout harness configs (ADR 0010), proxy path allowlist, LoRA serving options | `a2b51a5` |
+| #7 | RL pilot rung 5 record | `11dfdbe` |
+| #8 | devbench hard tier (10 tasks) | `bf71b2d` |
+| #9 | Flash-Next feasibility note | `cc92fa4` |
+| #10 | Environment status after the lab outage | `8259fcb` |
 
 ## Log
 
-### 2026-11-26/27: devbench hard tier, runs finished, NOT yet analysed
+### 2026-11-26/27: devbench hard tier, first evaluation (`hard-r1`, `hard-r1-adapter`)
 
-Both runs completed on GPU 5 (vLLM `agentlab-vllm`, AITER, LoRA `pi-adapted` loaded in every run). The paired analysis
-(`devbench/analysis/analyze.py runs/hard-r1 runs/hard-r1-adapter`) and its review were never done, because the session
-ended before the results were analysed. Raw per-run summaries, from each `report.md` (solved counts are over all 30
-attempts, 10 tasks × 3; pass@1 counts first attempts only):
-- `devbench/runs/hard-r1` (code `bf71b2d`, 60/60 trials, 0 errors), base model:
-  - OpenCode: 23 of 30 attempts solved, pass@1 80.0%
-  - Pi: 22 of 30 attempts solved, pass@1 80.0%
-- `devbench/runs/hard-r1-adapter` (code `92aa996`, 30/30 trials, 0 errors), Pi with the adapter: 25 of 30 attempts
-  solved, pass@1 70.0%, mean tool calls 13.1 (base Pi: 37.4).
-- These are not conclusions until the paired statistics are run; pass@1 is not comparable across harnesses.
+- **Question:** does the hard tier stop saturating, and does it separate Pi from OpenCode or Pi base from Pi with the
+  reference adapter?
+- **Runs:** `devbench/runs/hard-r1` (base model, Pi and OpenCode `opencode-v2-noweb`, config `cfg/hard-r1.yaml`) and
+  `devbench/runs/hard-r1-adapter` (Pi with LoRA `pi-adapted`, `cfg/hard-r1-adapter.yaml`). Dataset `devbench-hard`
+  (`sha256:14d0ac9f…`), 10 tasks × 3 attempts per condition, 90 trials, 0 infra or verifier errors. Code `bf71b2d` and
+  `92aa996`; nothing under `benchmarks/`, `configs/`, `src/` or `examples/` differs between the two. One vLLM server
+  on GPU 5 (AITER, the adapter loaded in both runs). Analysis: `devbench/analysis/analyze.py`, plus a per-task paired
+  bootstrap (10,000 resamples over tasks) and a sign test.
+
+| Condition | Solved of 30 attempts | Solve rate (Wilson 95%) | Input/output tokens per trial (median) | Tool calls, solved (median) | Timeouts |
+|---|---|---|---|---|---|
+| OpenCode, base | 23 | 77% (59-88%) | 533,627 / 2,969 | 22 | 1 |
+| Pi, base | 22 | 73% (56-86%) | 271,804 / 2,774 | 25 | 1 |
+| Pi, adapter | 25 | 83% (66-93%) | 57,782 / 2,528 | 12 | 1 |
+
+- **Pi adapter vs Pi base, paired by task:** mean difference +0.10, bootstrap 95% CI [-0.07, +0.33]; adapter better on
+  2 tasks, base better on 1, 7 tied; sign test p = 1.0. Almost all of the difference is one task,
+  `hard-tablib-dbf-df-ods` (0/3 → 3/3). **No difference shown.** The adapter does use about a fifth of the input tokens
+  and half the tool calls, as on the original 30 tasks.
+- **OpenCode vs Pi (both base), paired by task:** mean difference +0.03 (OpenCode minus Pi), bootstrap 95% CI
+  [-0.17, +0.23]; OpenCode better on 2 tasks, Pi on 1, 7 tied; sign test p = 1.0. **No difference shown.** OpenCode used about twice Pi's input tokens.
+- **The tier no longer saturates:** 73-83% against 124/126 and 59/60 for test-repair and refactoring on the original
+  tier. Per-task rates range from 0/3 to 3/3, but with 3 attempts per task the CIs are too wide to separate conditions.
+- `report.md` pass@1 (first attempts only) is 80% for both base harnesses and 70% for the adapter; on 10 first
+  attempts that is one task, and it is not used for comparisons.
+- **Follow-up:** `hard-r2`, pre-registered on 2026-12-02 before it ran (`devbench/cfg/hard-r2.PLAN.md`): Pi base and Pi
+  adapter, 10 attempts per task each, both at the same time on one server; success only if the paired CI lower bound
+  is above 0.
 
 ### 2026-11-26: Flash-Next feasibility probes (Phase D)
 
@@ -349,8 +369,8 @@ base vs adapter on smoke (no difference shown).
 
 ## Next
 
-1. ~~More hard tasks~~ (10-task hard tier built); ~~evaluate it~~ (runs `hard-r1` and `hard-r1-adapter` finished);
-   run the paired analysis and record it.
+1. ~~More hard tasks~~ (10-task hard tier built); ~~evaluate it~~ (`hard-r1`: no difference shown at 3 attempts);
+   `hard-r2` with 10 attempts per task for Pi base vs adapter is running.
 2. Harness configs for rollouts (decision 0010): OpenCode web tools denied (`opencode-v2-noweb.yaml`); Pi unmodified.
 3. RL pilot (ran on GPUs 4 and 5; next time use any two idle GPUs, see Environment status):
    - ~~kernel parity~~ (passed);
@@ -359,4 +379,4 @@ base vs adapter on smoke (no difference shown).
    - ~~one OpenEnv Pi rollout~~ (passed; capture proxy bound to the Docker bridge);
    - ~~three GRPO steps~~ (passed; plumbing only, no learning signal on the smoke tasks).
 4. A training set with a licence cleared for training and a solve rate well below 1. Scale800 and termgrade are
-   still blocked on their licence questions (DATASETS.md).
+   still blocked on their licence questions (DATASETS.md); no answer as of 2026-12-02.
