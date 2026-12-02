@@ -32,11 +32,11 @@ and the stages run one after another: S1 and S2 never overlap.
 | S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 776 trials | 5 | 5.2 h | 5.2 |
 | **Total** | | | | **18.6** |
 
-18.6 GPU-hours is above the 8-12 asked for as a first budget. Two ways to stay near it, for the owner to choose:
+**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours**, with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
+chosen knowing that. Kept for reference, the smaller option:
 - **Reduced plan, 12.8 GPU-hours:** S1 base only on A twice (290 trials, 1.9 h); S2 on the SWE-Gym half of the pool only (100 tasks, 300
   rollouts, 2.0 h); S0 and S3 as above; S4 on A only (580 trials, 3.9 h). Drops the adapter question (H1 of the baseline plan),
   stratum B and the SWE-smith tasks from training.
-- Or approve the full plan.
 If measured throughput is below the assumption, the cut order of the baseline plan applies first, and S3 is never shortened to
 pay for an earlier stage.
 
@@ -110,21 +110,17 @@ Advantages are TRL's group-relative ones.
 - **The trainer container is on the host network** because vLLM listens on loopback (the sandbox-facing proxy refuses
   LoRA admin paths). It needs no outbound access, but this does not enforce that; moving vLLM to an internal network is not done.
 - **What a sandbox can reach.** OpenEnv 0.14.0 resolves Harbor 0.25.0, which has no network policy, so its venv uses
-  `harbor==0.27.0` (checked: `build_trial_config` and `Trial.create` work, and the trial's plan is the allowlist `[172.17.0.1]` for
-  setup, agent and verifier). Tasks are staged with `[environment] network_mode = "allowlist"`, `allowed_hosts = ["172.17.0.1"]`
-  (`training.selection stage`), without their `solution/`; `serve_openenv.py` makes OpenEnv use the harness installed in the prebuilt
-  image (`skip_install`), because nothing can be installed under the allowlist.
-- **The allowlist is by address, not by port, and the sidecar decides on the HTTP `Host` header (or TLS name) of the first bytes.**
-  A sandbox can therefore talk HTTP to any port of 172.17.0.1 that is bound to that address or to 0.0.0.0. Checked with a probe
-  inside a sandbox, in the agent phase and in the verifier phase (a connect always succeeds, so the probe sends a request and looks
-  for an answer): pypi.org and github.com fail; a listener on 172.17.0.1 and one on 0.0.0.0 both answer; a listener on 127.0.0.1
-  (the env server's place), a closed port on the bridge and the host's vLLM on 127.0.0.1:8110 do not. Hence:
-  - the **env server (:8200) listens on 127.0.0.1 only** (task API, rollouts with any `llm_url`, the task browser that reads staged
-    `tests/`); the trainer and the screener run on the host network and reach it there; only the capture proxy (:8300) is on the bridge;
-  - **residual, not closed:** the host's other services bound to 0.0.0.0 or 172.17.0.1 (about 40 ports at the time of writing: ssh, databases,
-    web servers, other teams' APIs) stay reachable over HTTP from a sandbox, as they are in every `inference_only` evaluation. A
-    firewall rule on the host would close it; nothing in this repository does. The list for this host is in docs/RL_GUIDE.md.
-  The probe must pass before S2 and S3. **Not verified end to end:** a full rollout through this server; S0 is the first.
+  `harbor==0.27.0` (checked: `build_trial_config` and `Trial.create` work). The server applies the evaluation runner's network to **every
+  rollout** (PR #16: a one-port forwarder `ahl-inference-fwd` to the capture proxy as the only allowed host, the agent's URL rewritten to
+  it, a /28 of `trial_subnets` per rollout); tasks are staged with `[environment] network_mode = "allowlist"`, `allowed_hosts =
+  ["ahl-inference-fwd"]` and without their `solution/`; `serve_openenv.py` makes OpenEnv use the harness installed in the prebuilt image
+  (`skip_install`), because nothing can be installed under the allowlist.
+- **Measured** with OpenEnv's own functions and an oracle agent (docs/RL_GUIDE.md has the table), agent and verifier phase: pypi.org and
+  github.com fail; the proxy's port through the forwarder answers; host listeners on 172.17.0.1, on 0.0.0.0 and on 127.0.0.1 answer nothing,
+  with an honest or a forged Host; a forged Host to the forwarder's own port number reaches the capture proxy only. The env server (:8200)
+  listens on 127.0.0.1 only (task API, rollouts with any `llm_url`, the task browser that reads staged `tests/`); the trainer and the screener
+  run on the host network and reach it there. The probe must pass before S2 and S3. **Not verified end to end:** a full Pi rollout
+  through this server; S0 is the first.
 
 ## Evaluation
 

@@ -3,12 +3,15 @@
 Run from a venv with `openenv[harbor]==0.14.0` and `harbor==0.27.0` (OpenEnv resolves 0.25.0, which has no network
 policy; 0.27.0 works with it, checked with `build_trial_config` and `Trial.create`, see docs/RL_GUIDE.md).
 
-Two things on top of `rollout_bridge.py` of the pilot (OpenEnv itself stays unmodified):
+Three things on top of `rollout_bridge.py` of the pilot (OpenEnv itself stays unmodified):
 - The env server (:8200) listens on 127.0.0.1 only; the capture proxy (:8300) is the only listener on the bridge.
+- Every rollout's trial gets the evaluation runner's network: a /28 of $TRIAL_SUBNETS for its default network and a one-port
+  forwarder (`ahl-inference-fwd`) to the capture proxy, which is the only host the staged task allows. See
+  `agent_harness_lab.training.openenv_net`.
 - `openenv.harbor.rollout.build_trial_config` is wrapped so that the installed Pi in the prebuilt task image is
   used (`skip_install`): under the allowlist nothing can be installed, and the image's version is the pinned one.
-- Tasks staged by `training.selection stage` carry `[environment] network_mode = "allowlist"` with the bridge
-  address as the only allowed host, so the capture proxy is reachable and nothing else, verifier included.
+- Tasks staged by `training.selection stage` carry `[environment] network_mode = "allowlist"` with the forwarder as the only
+  allowed host, so the capture proxy's port is reachable and nothing else, verifier included.
 
 Usage: python -I serve_openenv.py STAGED_TASKS_DIR [openenv harbor serve options]
 """
@@ -57,16 +60,43 @@ forwarding.DirectExposure.__init__ = lambda self, advertise_host=BRIDGE, scheme=
 
 import openenv.harbor.rollout as rollout
 
+from agent_harness_lab.evaluation import networks
+from agent_harness_lab.training.openenv_net import TrialNetworks
+
 _build = rollout.build_trial_config
+_run_trial = rollout._run_trial
+_nets: TrialNetworks | None = None
+
+
+def trial_networks() -> TrialNetworks:
+    """Built on first use: the pool looks at the host's networks, and the server has not started before that."""
+    global _nets
+    if _nets is None:
+        pool = networks.SubnetPool(
+            networks.parse_pool(os.environ.get("TRIAL_SUBNETS", "10.231.0.0/16")), networks.taken()
+        )
+        _nets = TrialNetworks(pool, Path(os.environ.get("OVERLAY_DIR", "/tmp/agentlab-openenv-overlays")))  # noqa: S108
+    return _nets
 
 
 def build_trial_config(**kwargs):
-    config = _build(**kwargs)
+    """Each rollout gets its own subnet and a forwarder to the capture proxy; the agent uses the forwarder's name."""
+    url, overlay = trial_networks().prepare(kwargs["trial_name"], kwargs["intercept_url"])
+    config = _build(**{**kwargs, "intercept_url": url})
     config.agent.kwargs = {**config.agent.kwargs, "skip_install": True}
+    config.environment.extra_docker_compose = [overlay]
     return config
 
 
+async def run_trial(trial, on_trial_created):
+    try:
+        return await _run_trial(trial, on_trial_created)
+    finally:
+        trial_networks().release(trial.config.trial_name)
+
+
 rollout.build_trial_config = build_trial_config
+rollout._run_trial = run_trial
 
 if __name__ == "__main__":
     try:

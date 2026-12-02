@@ -64,8 +64,8 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
 
 Run the first 64 trials of each condition (the first tasks of A in selection order, 8 in flight each), then **all** of this must
 hold, per condition, else stop, fix and repeat G0:
-- **egress:** the probe (docs/RL_GUIDE.md) run inside a sandbox fails to reach pypi.org and github.com, and a request to a service
-  on 172.17.0.1 is answered;
+- **egress:** `scripts/rl/egress_probe.py` run inside a sandbox: pypi.org and github.com fail, the forwarder to the endpoint's port answers,
+  and the host's own ports (an honest or a forged Host) do not;
 - **timeouts ≤ 3%** of the 64 trials, and no verifier or infra errors from a task that passes its oracle (infra errors ≤ 10%);
 - **latency:** median trial time ≤ 0.25 × the agent timeout (450 s) and 95th percentile ≤ 0.6 × (1,080 s). Trials that long mean the
   server is saturated, and a timeout is then a measurement of the queue;
@@ -103,6 +103,8 @@ summarised in a log entry of `docs/reports/RESEARCH_PROGRESS.md` by the lead; th
 
 ## Before it can run
 
+- Budget: part of the full plan of swe-grpo-run1.md, **18.6 GPU-hours** (decided 2026-12-02; GPUs 4 and 5 are free overnight). This stage is
+  5.2 of them (776 trials at the assumed 150 per hour, GPU 5 only).
 - Task #13 (RL-safe SWE tasks: no answer in the git history, prebuilt images that run under `inference_only`). Until
   then the validation tasks leak their answer through the image.
 - `agentlab images` for the 243 tasks (Pi 1.5.2 layer). The baseline does not need the OpenEnv server.

@@ -322,6 +322,6 @@ def test_stage_hosts_default_is_replaced_not_extended(
     base = ["stage", "--dataset", str(dataset), "--selection", str(tmp_path / "p.json")]
     assert sel.main([*base, "--out", str(tmp_path / "d")]) == 0
     assert sel.main([*base, "--host", "10.0.0.5", "--out", str(tmp_path / "e")]) == 0
-    assert json.loads((tmp_path / "d/index.json").read_text())["hosts"] == ["172.17.0.1"]
+    assert json.loads((tmp_path / "d/index.json").read_text())["hosts"] == ["ahl-inference-fwd"]
     assert json.loads((tmp_path / "e/index.json").read_text())["hosts"] == ["10.0.0.5"]
     assert sel.main([*base, "--out", str(tmp_path / "f"), "--allow-validation"]) == 0

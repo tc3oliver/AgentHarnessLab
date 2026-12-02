@@ -30,6 +30,7 @@ from agent_harness_lab.core.config import DatasetConfig, HarnessConfig, canonica
 from agent_harness_lab.dataset.loaders import LocalDataset
 from agent_harness_lab.dataset.splits import SplitFile
 from agent_harness_lab.errors import ConfigError
+from agent_harness_lab.evaluation import networks
 
 Part = Literal["train", "validation"]
 
@@ -351,7 +352,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     s.add_argument("--selection", type=Path, required=True, action="append")
     s.add_argument("--out", type=Path, required=True)
-    s.add_argument("--host", action="append", help="the one host the sandbox may reach (default 172.17.0.1)")
+    s.add_argument(
+        "--host",
+        action="append",
+        help="the one host the sandbox may reach (default: the inference forwarder)",
+    )
     s.add_argument(
         "--allow-validation", action="store_true", help="stage a validation selection (eval staging)"
     )
@@ -403,7 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             names = stage(
                 pairs,
                 args.out,
-                hosts=args.host or ["172.17.0.1"],
+                hosts=args.host or [networks.PROXY_HOST],
                 harness=harness,
                 allow_validation=args.allow_validation,
             )

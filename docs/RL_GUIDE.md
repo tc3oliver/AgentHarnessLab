@@ -28,7 +28,7 @@ reproducible task lists:
   `tasks_hash`) that `agentlab eval` accepts. The split file must be of the dataset in the config (name and `tasks_hash`).
 - `band` reads screening `results.jsonl` files and keeps the pool tasks solved sometimes but not always (`--min-graded`, default 3), and checks that the pool came from the same split file.
 - `stage` writes `NNNN__<task id>` directories in selection order, each task with `[environment] network_mode = "allowlist"` and
-  the allowed host (default 172.17.0.1; `--host` replaces it), without `solution/`, optionally from prebuilt images (`--harness`). It accepts several
+  the allowed host (default `ahl-inference-fwd`, the forwarder of the sandbox network; `--host` replaces it), without `solution/`, optionally from prebuilt images (`--harness`). It accepts several
   `--dataset`/`--selection` pairs, refuses validation selections unless `--allow-validation`, and checks each selection against its dataset config's name
   and `tasks_hash`. A task with its own network keys or a compose file is refused.
 - The two validation configs and the selections of the plan are in `configs/datasets/swe*-val-eval.yaml` and in the experiment
@@ -44,7 +44,7 @@ through it. The server therefore runs in a venv where `harbor==0.27.0` replaces 
 
 `uv pip check` then reports one conflict (`fastmcp` 4 against OpenEnv's `<4`); it does not matter for the parts used here, which
 are checked: `openenv.harbor.rollout.build_trial_config` builds a 0.27.0 `TrialConfig` and `Trial.create` accepts it, the trial
-network plan of a staged task is the allowlist `[172.17.0.1]` for setup, agent and verifier, and `serve_openenv.py`'s wrapper gives
+network plan of a staged task is the allowlist `[ahl-inference-fwd]` for setup, agent and verifier, and `serve_openenv.py`'s wrapper gives
 Pi `skip_install=True` (`InterceptPi`). Not checked: a complete rollout and the server's start-up against a live vLLM.
 
 `serve_openenv.py` is the pilot's bridge wrapper plus that: the **env server (:8200, task API, rollouts with any `llm_url`, the task
@@ -55,25 +55,42 @@ the real OpenEnv: its `openenv` argv has `--host 127.0.0.1` and a listener that 
 Staged copies have no `solution/`. Environment: `OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2"}'` and `OPENENV_LLM_API_KEY`
 (the endpoint key; without it OpenEnv's probe of vLLM gets a 401). Restart the server after a failed probe: it caches the tier.
 
-### What a sandbox can reach (measured 2026-12-02, Harbor 0.27.0, docker)
+### What a sandbox can reach (measured 2026-12-02, Harbor 0.27.0, docker, after PR #16)
 
-`scripts/rl/egress_probe.py` run in a sandbox, agent phase and verifier phase alike: pypi.org and github.com fail. The allowlist
-is the address 172.17.0.1, not a port, and the egress sidecar decides on the HTTP `Host` (or TLS name) of the first bytes after it
-accepted the connect (so a connect always "succeeds"):
+The sidecar filters by address, so naming 172.17.0.1 would open every host port bound to it or to 0.0.0.0. The evaluation runner
+therefore reaches the endpoint through a one-port forwarder in the trial network (docs/EVALUATION_GUIDE.md, "Sandbox network"). The
+OpenEnv path does the same: `serve_openenv.py` wraps OpenEnv's `build_trial_config` and `_run_trial` so that **each rollout** gets
+(`training/openenv_net.py`)
+- a /28 of `$TRIAL_SUBNETS` (default 10.231.0.0/16), leased until the rollout ends, so rollouts do not draw on Docker's default pools;
+- the evaluation runner's compose overlay (`networks.overlay`): the forwarder `ahl-inference-fwd` (`gost -L tcp://:8300/172.17.0.1:8300`,
+  `cap_drop: ALL`, read-only, no-new-privileges, 128 MB), and the subnet, nothing else;
+- the agent's URL rewritten from `http://172.17.0.1:8300/...` to `http://ahl-inference-fwd:8300/...`; the staged task allows only
+  `ahl-inference-fwd` (`stage --host`, the default). An address endpoint must be `http://`; anything else is refused.
 
-| From a sandbox | Result |
+Measured by driving OpenEnv's own functions (`build_trial_config` as patched, then `Trial.create` and `_run_trial`) with an oracle agent in
+place of Pi, so Harbor's trial, sidecar and forwarder were real, the model and a full Pi rollout were not.
+`scripts/rl/egress_probe.py` ran inside the sandbox, in the agent phase and in the verifier phase (identical):
+
+| From the sandbox | Result |
 |---|---|
-| HTTP to a listener bound to 172.17.0.1 | answered |
-| HTTP to a listener bound to 0.0.0.0, via 172.17.0.1 | **answered** |
-| HTTP to a listener bound to 127.0.0.1 (where the env server is), via 172.17.0.1 | no answer |
-| HTTP to a closed port of 172.17.0.1 | no answer |
-| 127.0.0.1 inside the sandbox | its own loopback, refused |
+| pypi.org, github.com | fail |
+| `ahl-inference-fwd:8101` (forwarder to a listener on 172.17.0.1:8101, the capture proxy's place) | **answered HTTP 200** |
+| `ahl-inference-fwd:8102` (a port it does not forward) | no answer |
+| 172.17.0.1:8101, own Host header | no answer |
+| 172.17.0.1:8102 (listener on 0.0.0.0), own Host | no answer; the listener logged no request |
+| 172.17.0.1:8102, forged `Host: ahl-inference-fwd`, `...:8102` or `...:8101` | no answer |
+| 172.17.0.1:8200 (listener on 127.0.0.1, the env server's place) | no answer |
+| 172.17.0.1:8101, forged `Host: ahl-inference-fwd` (with or without port) | answered, **by the capture proxy's own port** |
 
-So everything on the host bound to 0.0.0.0 or 172.17.0.1 is reachable over HTTP from every sandbox, in training and in the `inference_only`
-evaluations alike. On this host that was (2026-12-02, `ss -ltn`): 172.17.0.1: 8100 (monitoring proxy). 0.0.0.0 and [::]: 22, 80, 111, 443,
-4000, 5000, 5433, 6333, 6334, 6379, 8081, 8181, 8500, 8600, 8813, 8902, 8903, 9010, 9011, 15432, 16333, 16479, 18002, 18303, 18403, 19100,
-21200, 23306, 26379, 29000, 29001, 29380-29385, 29443. Not closed by anything in this repository; a host firewall rule on
-`docker0` for those ports would close it. The measurement used throwaway listeners on 8101 and 8102; an earlier draft of the probe also sent one connect and one request each to port 22 and to the monitoring proxy on 8100, and nothing else.
+The last row is the one that needs reading: a forged Host reaches only the forwarder's port number. The data fit the sidecar dialling the
+*name* in the Host header with the original destination port (an inference, not read from its code): the forwarder listens on that one
+port, so a forged name leads to the forwarder and to the same upstream, and on every other port to nothing. It adds no exposure beyond
+the capture proxy, which the sandbox is meant to reach.
+
+**What remains:** DNS names still resolve; the sidecar closes anything but TCP, DNS and ICMP. A named (not address) endpoint would
+open every port of the address it resolves to: use the address. A listener bound to the **same port number** on another address of this
+host is not tested (the data say the name, not the address, decides). The old "about 40 ports reachable" residual of the first draft
+of this page was the host-address allowlist, and is gone for rollouts and for `agentlab eval`.
 
 ## Running
 
