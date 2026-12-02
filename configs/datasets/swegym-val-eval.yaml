@@ -1,14 +1,14 @@
 name: swegym-val-eval
-version: sha256:cf505ebe4c91
+version: sha256:a8c4eaf4c3bf
 source:
   type: local
-  path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swegym
+  path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swegym
 split: validation
 license: MIT
 redistributable: false
-notes: '145 tasks of 1 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
-  None, ''max_repos'': None, ''excluded'': 0}); selection hash sha256:cf505ebe4c91d4af2bdc60a4811322c20f147d41406bbeb19aebd14456221d2b,
-  split file hash sha256:ca141fb2bf35b901c4e15cfd06a6d17a4810bad3418cbe33db5bf2d59f856c81. Part of swegym-train;
+notes: '141 tasks of 1 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
+  None, ''max_repos'': None, ''excluded'': 0, ''unrecorded_ids_skipped'': 0}); selection hash sha256:a8c4eaf4c3bf0e30b4555d3e3bbf06d020e26cc52ab2f2271c41736acf8f0bcb,
+  split file hash sha256:a649c603d9609557a138f3653eb783390a62c0f81a11ed5b6802ea268cf5cd4d. Part of swegym-train;
   the directory is not in git.'
 task_names:
 - dask__dask-10149
@@ -74,7 +74,6 @@ task_names:
 - dask__dask-9087
 - dask__dask-10380
 - dask__dask-6809
-- dask__dask-6683
 - dask__dask-8283
 - dask__dask-10750
 - dask__dask-8538
@@ -94,7 +93,6 @@ task_names:
 - dask__dask-8685
 - dask__dask-9528
 - dask__dask-8792
-- dask__dask-10800
 - dask__dask-7145
 - dask__dask-8920
 - dask__dask-8610
@@ -109,7 +107,6 @@ task_names:
 - dask__dask-6815
 - dask__dask-8930
 - dask__dask-7073
-- dask__dask-10723
 - dask__dask-6632
 - dask__dask-8316
 - dask__dask-6911
@@ -146,7 +143,6 @@ task_names:
 - dask__dask-7125
 - dask__dask-10784
 - dask__dask-8925
-- dask__dask-6871
 - dask__dask-10695
 - dask__dask-10796
 - dask__dask-7973
@@ -156,4 +152,4 @@ task_names:
 - dask__dask-8601
 - dask__dask-10509
 - dask__dask-7033
-tasks_hash: sha256:6cd15f5a94c6db10f957bc834dda7bfe7b6cfa2a69297af3ae99a23ea0ebd984
+tasks_hash: sha256:5678017840abd2f7a75d28e2a140aa75ebd2ab3afea45e88b17f31bd371183f1

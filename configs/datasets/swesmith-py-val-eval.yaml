@@ -1,31 +1,16 @@
 name: swesmith-py-val-eval
-version: sha256:24c44ce3365a
+version: sha256:47f148a37004
 source:
   type: local
-  path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swesmith-py
+  path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swesmith-py
 split: validation
 license: MIT
 redistributable: false
-notes: '98 tasks of 7 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
-  15, ''max_repos'': None, ''excluded'': 0}); selection hash sha256:24c44ce3365a8d30c95fe331ba419994e85c74561b6989a2eb9f746132403218,
-  split file hash sha256:33a135328a7d290c298c6184196cff3b736ef8db3c6a39ea18a90cc37ad62b24. Part of swesmith-py-train;
+notes: '83 tasks of 6 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
+  15, ''max_repos'': None, ''excluded'': 0, ''unrecorded_ids_skipped'': 0}); selection hash sha256:47f148a3700440092ed5b03309ec5f14131b5ff2bf77d0d959a7e1d05293c938,
+  split file hash sha256:27338f7171333f6eb7971b4008b01461096a3e305f7e2d3b5a49a0ab383ac312. Part of swesmith-py-train;
   the directory is not in git.'
 task_names:
-- dask__dask-5f61e423-pr_10018
-- dask__dask-5f61e423-lm_rewrite__7t2k5pb1
-- dask__dask-5f61e423-pr_7656
-- dask__dask-5f61e423-combine_module__2nj4yib5
-- dask__dask-5f61e423-func_pm_remove_cond__16kq46u7
-- dask__dask-5f61e423-func_pm_ctrl_invert_if__t1f990iw
-- dask__dask-5f61e423-lm_rewrite__v6ovtbti
-- dask__dask-5f61e423-func_pm_ctrl_invert_if__syqymm6m
-- dask__dask-5f61e423-func_pm_remove_cond__xcvfl094
-- dask__dask-5f61e423-lm_rewrite__0jf8a01k
-- dask__dask-5f61e423-func_pm_ctrl_invert_if__mv1foj0n
-- dask__dask-5f61e423-pr_11233
-- dask__dask-5f61e423-lm_rewrite__stcsp5o9
-- dask__dask-5f61e423-lm_rewrite__ctxtnf5k
-- dask__dask-5f61e423-func_pm_remove_cond__6ny4qzux
 - datamade__usaddress-a42a8f0c-func_basic__nnibebxs
 - datamade__usaddress-a42a8f0c-combine_file__sjv6rfix
 - datamade__usaddress-a42a8f0c-func_pm_remove_assign__y0jijrlk
@@ -81,11 +66,9 @@ task_names:
 - python-openxml__python-docx-0cf6d71f-func_basic__62gzuxnp
 - tkrajina__gpxpy-09fc46b3-func_basic__oxfemebc
 - tkrajina__gpxpy-09fc46b3-func_pm_remove_assign__hz7b9995
-- tkrajina__gpxpy-09fc46b3-func_basic__gbx6683m
 - tkrajina__gpxpy-09fc46b3-func_pm_remove_assign__4ysq0yw6
 - tkrajina__gpxpy-09fc46b3-func_pm_ctrl_invert_if__oufcabhl
 - tkrajina__gpxpy-09fc46b3-func_basic__uf8tgef7
-- tkrajina__gpxpy-09fc46b3-func_pm_ctrl_shuffle__dqzmehc8
 - tkrajina__gpxpy-09fc46b3-func_pm_ctrl_shuffle__a8tvrnqc
 - tkrajina__gpxpy-09fc46b3-combine_file__w4pli3qp
 - tkrajina__gpxpy-09fc46b3-func_pm_ctrl_shuffle__fs9ested
@@ -94,6 +77,8 @@ task_names:
 - tkrajina__gpxpy-09fc46b3-func_pm_ctrl_invert_if__jvxpqn29
 - tkrajina__gpxpy-09fc46b3-func_pm_ctrl_invert_if__by8sjapi
 - tkrajina__gpxpy-09fc46b3-func_basic__4nhg3ltr
+- tkrajina__gpxpy-09fc46b3-func_pm_op_change__d3oymca5
+- tkrajina__gpxpy-09fc46b3-func_pm_remove_cond__ukx0d82t
 - weaveworks__grafanalib-5c3b17ed-func_basic__7fmi72yt
 - weaveworks__grafanalib-5c3b17ed-combine_file__ln8o7r6k
 - weaveworks__grafanalib-5c3b17ed-combine_file__z0knle00
@@ -109,4 +94,4 @@ task_names:
 - weaveworks__grafanalib-5c3b17ed-func_basic__j5mzihda
 - weaveworks__grafanalib-5c3b17ed-func_basic__zob0phhn
 - weaveworks__grafanalib-5c3b17ed-func_basic__kiox5g79
-tasks_hash: sha256:06b1c3474e1acc1ac12046ad4a9dd77bc08e1f6a9e2c0d93f23673284bcb04ab
+tasks_hash: sha256:7d43d65cef34080a4da14a58ed6dfddf6eff1f57fe508848d9e5b9f3aae2492c
