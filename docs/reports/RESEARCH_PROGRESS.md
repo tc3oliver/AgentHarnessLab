@@ -57,13 +57,13 @@ never committed.
   per-task solve rate on the hard tier. Success: lower bound of the paired 95% CI above 0.
 - **Runs:** `devbench/runs/hard-r2` (base) and `devbench/runs/hard-r2-adapter` (LoRA `pi-adapted`), configs
   `cfg/hard-r2.yaml` and `cfg/hard-r2-adapter.yaml` (as `hard-r1*` with 10 attempts and Pi only). Code `cc92fa4`,
-  dataset `devbench-hard` (`sha256:14d0ac9f…`). Both ran at the same time on one vLLM server on GPU 5 (AITER), 4
-  concurrent trials each, 02:27-04:56 UTC. 200/200 trials, 0 infra or verifier errors.
+  dataset `devbench-hard` (`sha256:14d0ac9f…`). Both ran on one vLLM server on GPU 5 (AITER), 4 concurrent trials
+  each: base 02:27-04:21 UTC, adapter 02:28-04:56 UTC (its last 35 minutes alone). 200/200 trials, 0 infra or verifier errors.
 
-| Pi 1.5.2 with | Solved / 100 | Rate (Wilson 95%) | Input/output tokens per trial (median) | Tool calls, solved (median) | Agent s (median) | Tokens per solved | Timeouts |
+| Pi 1.5.2 with | Solved / 100 | Rate (Wilson 95%) | Input/output tokens per trial (median) | Tool calls, solved (median) | Agent s (median) | Tokens per solved (all trials' tokens / solved) | Timeouts |
 |---|---|---|---|---|---|---|---|
 | base | 85 | 85% (77-91%) | 192,836 / 2,612 | 24 | 108 | 694,626 | 0 |
-| adapter | 84 | 84% (76-90%) | 69,245 / 2,302 | 10 | 111 | 142,468 | 1 |
+| adapter | 84 | 84% (76-90%) | 69,245 / 2,302 | 10.5 | 111 | 142,468 | 1 |
 
 | Task | base | adapter |
 |---|---|---|
@@ -81,8 +81,11 @@ never committed.
 - **Result: not met, no difference shown.** Paired by task: mean difference -0.01 (adapter minus base), bootstrap
   95% CI [-0.18, +0.15] (10,000 resamples over tasks); adapter better on 3 tasks, base on 3, 4 tied; sign test p = 1.0.
   The `hard-r1` estimate (+0.10 at 3 attempts) did not hold up.
-- **The adapter is cheaper, as before:** about a third of the input tokens per trial, less than half the tool calls
-  on solved trials, and a fifth of the tokens per solved task. Median agent time is the same.
+- **The adapter uses fewer tokens, as before** (descriptive, not pre-registered): about a third of the input tokens per
+  trial and less than half the tool calls on solved trials. Tokens per solved task are a fifth of the base's, but two
+  tasks (`tablib-dbf-df-ods`, `markdown-ancestors-html-smarty`) carry most of the base's tokens; without them the
+  ratio is about a third. The adapter used fewer tokens on every task. It did not save time: median agent time is
+  the same, and its run took longer (148 against 114 min).
 - **Not an average effect but task-specific swings**, in the same direction in both rounds: `tablib-dbf-df-ods`
   (base 0/3 and 5/10, adapter 3/3 and 10/10) and `tablib-dbf-yaml-rst` (base 3/3 and 10/10, adapter 2/3 and 4/10).
   This was noticed after the fact, so it is a hypothesis for later work, not a finding.
