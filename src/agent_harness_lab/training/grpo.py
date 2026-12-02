@@ -8,7 +8,10 @@ docs/plans/swe-grpo-run1.md.
 from __future__ import annotations
 
 import math
+import statistics
+import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
@@ -51,9 +54,10 @@ class Run1:
     )
     num_generations: int = 8
     """Rollouts per task (the GRPO group)."""
-    max_concurrent_rollouts: int = 32
-    """Rollouts in flight at once. What one optimiser step consumes is TRL's business (the pilot's steps took
-    51 to 68 rollouts of 15 to 30 groups); step time is measured in the smoke stage, not assumed."""
+    max_concurrent_rollouts: int = 16
+    """Rollouts in flight at once: the 16 that the plan's throughput and the shared GPU allow (S0 checks
+    timeouts and the vLLM queue at this value). What one optimiser step consumes is TRL's business (the
+    pilot's steps took 51 to 68 rollouts of 15 to 30 groups); step time is measured in the smoke stage."""
     max_steps: int = 40
     """A ceiling: the wall limit normally ends the run first."""
     learning_rate: float = 1e-5
@@ -70,8 +74,12 @@ class Run1:
     """Every second step, so a stop between two saves loses little."""
     wall_limit_s: int = 7200
     stop_margin_s: int = 900
-    """The run stops itself, saves and writes its log this long before the wall limit (the hard stop)."""
-    """2 h, enforced inside the container and by a host watchdog."""
+    """The run stops itself, saves and writes its log this long before the wall limit (the hard stop). The
+    margin grows to 1.2 times the longest step seen, so a step that starts at the limit still ends in time."""
+    duration_stop_frac: float = 0.25
+    duration_window: int = 3
+    """Stop when the median of `rollout/duration_s` over the last `duration_window` logged steps is above this
+    fraction of `agent_timeout_sec`: rollouts that long mean the endpoint or the sandboxes are saturated."""
 
     def trl_args(self) -> dict[str, Any]:
         """Keyword arguments of `AsyncGRPOConfig` (TRL 1.19.0), apart from paths and the endpoint."""
@@ -105,23 +113,32 @@ class Run1:
     def soft_limit_s(self) -> int:
         return self.wall_limit_s - self.stop_margin_s
 
+    def soft_limit_for(self, longest_step_s: float) -> float:
+        """When to stop and save, given the longest optimiser step so far."""
+        return self.wall_limit_s - max(self.stop_margin_s, 1.2 * longest_step_s)
+
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 def stop_reason(
-    history: list[dict[str, Any]], elapsed_s: float | None = None, run: Run1 | None = None
+    history: list[dict[str, Any]],
+    elapsed_s: float | None = None,
+    run: Run1 | None = None,
+    longest_step_s: float = 0.0,
 ) -> str | None:
     """The first stop condition of the plan that the run meets, else None.
 
     Checked after every logged step by the trainer script. The keys are those of TRL 1.19.0's log history
     (pilot `log_history.json`); a missing key is not evidence of a problem. `elapsed_s` is the time since the
-    trainer started: past `Run1.soft_limit_s` the run is told to stop, save and write its log.
+    trainer started: past `Run1.soft_limit_for(longest_step_s)` the run is told to stop, save and write its
+    log.
     """
     plan = run or Run1()
-    if elapsed_s is not None and elapsed_s >= plan.soft_limit_s:
+    if elapsed_s is not None and elapsed_s >= plan.soft_limit_for(longest_step_s):
         minutes = plan.wall_limit_s // 60
-        return f"{plan.stop_margin_s // 60} min before the {minutes} min wall limit: saving and stopping"
+        margin = round((plan.wall_limit_s - plan.soft_limit_for(longest_step_s)) / 60)
+        return f"{margin} min before the {minutes} min wall limit: saving and stopping"
     steps = [h for h in history if "loss" in h]
     if steps:
         for key in ("loss", "grad_norm"):
@@ -136,28 +153,139 @@ def stop_reason(
         return "importance ratio above 20 for 2 steps in a row"
     if len(steps) >= 3 and all(_number(h, "frac_zero_std_groups", 0.0) >= 1.0 for h in steps[-3:]):
         return "every group had the same rewards for 3 steps in a row: nothing to learn from"
+    durations = [
+        h["rollout/duration_s"] for h in steps if isinstance(h.get("rollout/duration_s"), (int, float))
+    ]
+    limit = plan.duration_stop_frac * plan.agent_timeout_sec
+    if len(durations) >= plan.duration_window:
+        median = statistics.median(durations[-plan.duration_window :])
+        if median > limit:
+            return (
+                f"median rollout duration {median:.0f} s over the last {plan.duration_window} steps is above "
+                f"{plan.duration_stop_frac:g} of the {plan.agent_timeout_sec:.0f} s limit: "
+                "endpoint or sandboxes saturated"
+            )
     return None
 
 
 class RewardLedger:
-    """The reward function, with a count of rollouts that got no verdict (sandbox or verifier failure).
+    """Counts rollouts without a verdict (sandbox or verifier failure) and stops the run when there are many.
 
-    TRL runs the reward in its rollout worker, not in the trainer process, so a stop condition found here is
-    written to `stop_file`, which the trainer's callback looks for. More than `limit` of the last `window`
-    rollouts without a verdict stops the run: a run that mostly fails to grade is not training on anything.
+    TRL skips the reward function when the session cannot be created, the rollout call fails or the capture is
+    rejected, so counting in the reward function misses most infrastructure failures. `LedgeredFactory` feeds
+    this from the session itself instead. TRL runs the sessions in its rollout worker, not in the trainer
+    process, so a stop condition found here is written to `stop_file`, which the trainer's callback looks for.
+    More than `limit` of the last `window` rollouts without a verdict stops the run: a run that mostly fails
+    to    grade is not training on anything.
     """
 
     def __init__(self, stop_file: str, window: int = 50, limit: float = 0.2) -> None:
         self.stop_file, self.window, self.limit = stop_file, window, limit
         self.recent: deque[bool] = deque(maxlen=window)
+        self._lock = threading.Lock()
 
-    def __call__(self, outcome: Outcome) -> float | None:
-        reward = verifier_reward(outcome)
-        self.recent.append(reward is None)
-        if len(self.recent) == self.window and sum(self.recent) / self.window > self.limit:
-            with open(self.stop_file, "w", encoding="utf-8") as file:  # noqa: PTH123
-                file.write(f"{sum(self.recent)} of the last {self.window} rollouts had no verdict\n")
-        return reward
+    def __getstate__(self) -> dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items() if k != "_lock"}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
+
+    def record(self, verdict: bool) -> None:
+        with self._lock:
+            self.recent.append(not verdict)
+            missing = sum(self.recent)
+            if len(self.recent) == self.window and missing / self.window > self.limit:
+                with open(self.stop_file, "w", encoding="utf-8") as file:  # noqa: PTH123
+                    file.write(f"{missing} of the last {self.window} rollouts had no verdict\n")
+
+
+class LedgeredSession:
+    """A rollout session that reports its outcome to the ledger exactly once.
+
+    No verdict: the session did not start, `wait_for_completion` returned a non-zero exit code or raised
+    (other than the agent's own timeout, which is graded), the server gave no reward, or the rollout finished
+    but never reached `verify` (its capture was rejected, or the trainer failed). Exceptions after `close` are
+    not counted: the trainer closes live sessions when it stops.
+    """
+
+    def __init__(self, session: Any, ledger: RewardLedger) -> None:
+        self._session, self._ledger = session, ledger
+        self._lock = threading.Lock()
+        self._waited = self._recorded = self._closed = False
+
+    def _record(self, verdict: bool) -> None:
+        with self._lock:
+            if self._recorded:
+                return
+            self._recorded = True
+        self._ledger.record(verdict)
+
+    def wait_for_completion(self, *args: Any, **kwargs: Any) -> int:
+        self._waited = True
+        try:
+            code = int(self._session.wait_for_completion(*args, **kwargs))
+        except TimeoutError:
+            raise
+        except BaseException:
+            if not self._closed:
+                self._record(False)
+            raise
+        if code != 0:
+            self._record(False)
+        return code
+
+    def verify(self, *args: Any, **kwargs: Any) -> Any:
+        result = self._session.verify(*args, **kwargs)
+        self._record(getattr(result, "env_reward", None) is not None)
+        return result
+
+    def close(self) -> None:
+        self._closed = True
+        if self._waited:
+            self._record(False)  # finished or failed without a verdict; a no-op after `verify`
+        self._session.close()
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._session, name)
+
+
+class LedgeredFactory:
+    """A session factory whose sessions report to a ledger, and whose failures to create one are counted."""
+
+    def __init__(self, factory: Any, ledger: RewardLedger) -> None:
+        object.__setattr__(self, "_factory", factory)
+        object.__setattr__(self, "_ledger", ledger)
+
+    def create(self, *args: Any, **kwargs: Any) -> LedgeredSession:
+        try:
+            session = self._factory.create(*args, **kwargs)
+        except Exception:
+            self._ledger.record(False)
+            raise
+        return LedgeredSession(session, self._ledger)
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__") or name in {"_factory", "_ledger"}:
+            raise AttributeError(name)
+        return getattr(self._factory, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._factory, name, value)  # TRL sets `model` per rollout
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {"_factory": self._factory, "_ledger": self._ledger}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        object.__setattr__(self, "_factory", state["_factory"])
+        object.__setattr__(self, "_ledger", state["_ledger"])
+
+
+def ledgered(make: Callable[..., Any], ledger: RewardLedger, *args: Any, **kwargs: Any) -> LedgeredFactory:
+    """`harness_session_factory` for TRL: `functools.partial(ledgered, make, ledger)` pickles into its worker."""  # noqa: E501
+    return LedgeredFactory(make(*args, **kwargs), ledger)
 
 
 def _number(row: dict[str, Any], key: str, default: float = 0.0) -> float:

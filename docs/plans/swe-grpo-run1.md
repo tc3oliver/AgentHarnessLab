@@ -77,7 +77,7 @@ images; `inference_only`).
 | Sampling | temperature 1.0, `top_p` 1, `top_k` off (the trainer needs the full-vocabulary policy), thinking off, 4,096 tokens per model turn |
 | Limits per rollout | 40 model calls, 1,200 s agent time, context ≤ 65,536 tokens (vLLM `--max-model-len 65536` for S3) |
 | Optimiser | AdamW, learning rate **1e-5**, constant, grad-norm clip 1.0 (TRL default), `max_staleness` 1 |
-| Concurrency | `max_concurrent_rollouts` 32 |
+| Concurrency | `max_concurrent_rollouts` **16** (as the 16 in flight the stage times above assume; S0 checks that vLLM and the sandboxes keep up, see its gate) |
 | Steps | `max_steps` 40 as a ceiling; the 2 h wall limit normally ends the run first |
 | Checkpoints | every 2 steps (`save_steps 2`), LoRA only; the run also saves `final/` and `log_history.json` when it stops |
 | Seed | 0 |
@@ -151,14 +151,23 @@ During S3 (`PlanStop` after every log and step, `training.grpo.stop_reason` and 
 - grad norm above 50 for 3 steps in a row;
 - importance-sampling ratio (max) above 20 for 2 steps in a row;
 - every group's rewards equal (`frac_zero_std_groups` = 1) for 3 steps in a row;
-- more than 20% of the last 50 rollouts without a verdict (the reward function counts them and writes `STOP_INFRA`; the trainer's callback
-  sees the file): stop, fix, restart as a new run;
-- **time:** 15 minutes before the 2 h wall limit the run stops itself, saves `final/` and writes `log_history.json`; the container's
-  `timeout` (SIGTERM at the limit, then SIGKILL after 60 s) and the host watchdog stay as the hard stops, and a SIGTERM still writes
-  `log_history.json` (the adapter is then the last checkpoint, at most 2 steps old);
+- more than 20% of the last 50 rollouts without a verdict: stop, fix, restart as a new run. Counted by the session factory, so that every
+  outcome reaches the ledger, not only those TRL scores: a session that cannot be created, a rollout call that fails or exits non-zero,
+  no reward from the server, a rollout whose capture is rejected (a timed out agent is still graded, so it is a verdict). The ledger writes
+  `STOP_INFRA` (it runs in TRL's rollout worker) and the trainer's callback sees the file; 40% of sandboxes failing to start trips it
+  after 50 rollouts (unit-tested with a fake factory);
+- median `rollout/duration_s` over the last 3 logged steps above 0.25 times the per-rollout limit (300 s of 1,200 s): the endpoint or the
+  sandboxes are saturated at 16 in flight;
+- **time:** `max(15 min, 1.2 times the longest step so far)` before the 2 h wall limit the run stops itself, saves `final/` and writes
+  `log_history.json`, so that a step that starts at that point still ends before the wall; the container's `timeout` (SIGTERM at the limit, then
+  SIGKILL after 60 s) and the host watchdog stay as the hard stops. On SIGTERM the handler writes `log_history.json` and then saves the
+  adapter to `final/` (some hundreds of MB, well inside the 60 s; it runs in the main thread, so it may include a half-finished step, and if
+  saving fails the adapter is the last checkpoint, at most 2 steps old);
 - the egress probe succeeds, any production GPU is affected, or GPU 4 or 5 is claimed by another user.
   The last checkpoint at the stop is kept and described as it is.
-Before S3: S0 must show a finite loss and a vLLM-served adapter after step 1, the sandbox allowlist, the stated token limits.
+Before S3: S0 must show a finite loss and a vLLM-served adapter after step 1, the sandbox allowlist, the stated token limits, and that 16 in flight is
+sustainable: agent timeouts at most 3% of the rollouts, `rollout/vllm_queued_requests` above 0 in no more than 10% of the logged steps, and the median
+`rollout/duration_s` below the stop threshold (a quarter of the 1,200 s limit). S0 may lower `max_concurrent_rollouts`, never raise it.
 Whether TRL's async trainer honours `should_training_stop` and `should_save` is untested until S0; the container limits cover it if it does not.
 
 ## Open points (not settled by reading code)

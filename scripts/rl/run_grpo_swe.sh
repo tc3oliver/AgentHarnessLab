@@ -13,6 +13,7 @@ EXP=/data3/users/oliver/experiments/agentlab/rl/grpo-swe
 # min against a 90 min limit). The limit is enforced inside the container (timeout as PID 1's child, `--init`) and by a
 # host watchdog that stops the container LIMIT+300 s after launch.
 LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
+: "${LIMIT:?the wall limit could not be read from Run1}"
 NAME=agentlab-grpo-swe-$MODE
 ( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
 WATCHDOG=$!

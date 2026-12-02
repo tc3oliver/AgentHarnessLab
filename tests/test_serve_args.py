@@ -36,6 +36,11 @@ def test_the_capture_proxy_moves_from_every_interface_to_the_bridge() -> None:
         ["--expose", "gradio"],
         ["--expose", "cloudflare"],
         ["--expose"],
+        ["--expose=gradio"],
+        ["--expose=direct"],
+        ["--expose", "direct", "--expose", "gradio"],
+        ["--host=0.0.0.0"],
+        ["--hostname", "x"],
     ],
 )
 def test_a_caller_cannot_widen_the_listeners_or_open_a_tunnel(extra: list[str]) -> None:
@@ -43,8 +48,8 @@ def test_a_caller_cannot_widen_the_listeners_or_open_a_tunnel(extra: list[str]) 
         build_args("/staged", extra, BRIDGE)
 
 
-def test_expose_direct_is_accepted_once() -> None:
-    argv = build_args("/staged", ["--expose", "direct", "--port", "8200"], BRIDGE)
+def test_the_wrapper_adds_expose_direct_itself() -> None:
+    argv = build_args("/staged", ["--port", "8200"], BRIDGE)
     assert argv.count("--expose") == 1 and "--port" in argv
 
 

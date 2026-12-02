@@ -1,3 +1,4 @@
+import asyncio
 import ipaddress
 from pathlib import Path
 
@@ -72,3 +73,28 @@ def test_without_a_pool_the_trial_still_gets_the_forwarder_only(tmp_path: Path) 
     _, path = TrialNetworks(None, tmp_path / "ov").prepare("x", "http://172.17.0.1:8300/v1")
     document = yaml.safe_load(path.read_text())
     assert "networks" not in document and ipaddress.IPv4Address("172.17.0.1")
+
+
+def test_a_failed_config_build_releases_the_lease_and_the_overlay_at_once(tmp_path: Path) -> None:
+    nets = TrialNetworks(pool(tmp_path), tmp_path / "ov")
+
+    def broken(url: str, overlay: Path) -> None:
+        raise RuntimeError("bad config")
+
+    with pytest.raises(RuntimeError):
+        nets.build("trial-b", URL, broken)
+    assert nets.held() == 0 and not list((tmp_path / "ov").iterdir())
+    assert nets.build("trial-c", URL, lambda url, overlay: overlay.name) == "trial-c.yaml"
+    assert nets.held() == 1
+
+
+def test_a_trial_that_cannot_be_created_releases_its_subnet(tmp_path: Path) -> None:
+    nets = TrialNetworks(pool(tmp_path), tmp_path / "ov")
+    nets.prepare("trial-d", URL)
+
+    async def broken() -> None:
+        raise OSError("docker failed")
+
+    with pytest.raises(OSError, match="docker"):
+        asyncio.run(nets.create("trial-d", broken))
+    assert nets.held() == 0 and not list((tmp_path / "ov").iterdir())

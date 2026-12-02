@@ -22,17 +22,16 @@ def listen_host(requested: str, bridge: str) -> str:
 def build_args(staged: str, extra: Sequence[str], bridge: str) -> list[str]:
     """The `openenv` command line (after the program name) for a staged task directory.
 
-    Refuses what the pilot's wrapper refused: an `--expose` other than `direct` (`gradio` and `cloudflare`
-    open public tunnels) and a `--host` (set here). Everything else is passed on.
+    Refuses any argument that starts with `--expose` (`gradio` and `cloudflare` open public tunnels, and
+    `--expose=gradio` or a repeated `--expose` must not slip past a check of the next word) or `--host` (set
+    here). `--expose direct` is added below. Everything else is passed on.
     """
     args = list(extra)
-    if "--host" in args:
-        raise ValueError("refusing: --host is set by this wrapper (loopback)")
-    if "--expose" in args:
-        value = args[args.index("--expose") + 1 : args.index("--expose") + 2]
-        if value != ["direct"]:
-            raise ValueError("refusing: only --expose direct (gradio and cloudflare open public tunnels)")
-        del args[args.index("--expose") : args.index("--expose") + 2]
+    for arg in args:
+        if arg.startswith(("--expose", "--host")):
+            raise ValueError(
+                f"refusing {arg}: --expose is always direct and --host is set by this wrapper (loopback)"
+            )
     return [
         "harbor",
         "serve",

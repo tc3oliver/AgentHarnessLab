@@ -50,7 +50,7 @@ Pi `skip_install=True` (`InterceptPi`). Not checked: a complete rollout and the 
 `serve_openenv.py` is the pilot's bridge wrapper plus that: the **env server (:8200, task API, rollouts with any `llm_url`, the task
 browser that reads staged `tests/`) listens on 127.0.0.1 only**, because the trainer and the screener are on the host network
 and a sandbox must not reach it; the capture proxy (:8300) is the only listener on the Docker bridge; nothing listens on 0.0.0.0;
-`--expose` other than `direct` and any `--host` are refused (`training/serve_args.py`, tested; the wrapper was also run against
+any argument starting with `--expose` or `--host` is refused (`--expose=gradio` and a repeated `--expose` included; the wrapper adds `--expose direct` itself) (`training/serve_args.py`, tested; the wrapper was also run against
 the real OpenEnv: its `openenv` argv has `--host 127.0.0.1` and a listener that asks for 0.0.0.0 gets the bridge address).
 Staged copies have no `solution/`. Environment: `OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2"}'` and `OPENENV_LLM_API_KEY`
 (the endpoint key; without it OpenEnv's probe of vLLM gets a 401). Restart the server after a failed probe: it caches the tier.

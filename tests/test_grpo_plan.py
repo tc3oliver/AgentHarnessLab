@@ -139,14 +139,14 @@ def test_the_ledger_stops_the_run_when_too_many_rollouts_have_no_verdict(tmp_pat
     stop = tmp_path / "STOP_INFRA"
     ledger = grpo.RewardLedger(str(stop), window=50, limit=0.2)
     for _ in range(45):
-        assert ledger(Outcome(1.0)) == 1.0
+        ledger.record(True)
     for _ in range(5):  # 5 of the first 50 is 10%: fine
-        assert ledger(Outcome(None)) is None
+        ledger.record(False)
     assert not stop.exists()
     for _ in range(5):  # the window now holds 10 of 50 = 20%: still not above the limit
-        ledger(Outcome(None))
+        ledger.record(False)
     assert not stop.exists()
-    ledger(Outcome(None))  # 11 of the last 50
+    ledger.record(False)  # 11 of the last 50
     assert stop.exists() and "no verdict" in stop.read_text()
 
 
@@ -155,8 +155,138 @@ def test_the_ledger_needs_a_full_window_and_survives_pickling(tmp_path: Path) ->
 
     ledger = grpo.RewardLedger(str(tmp_path / "S"), window=10, limit=0.2)
     for _ in range(9):
-        ledger(Outcome(None))
+        ledger.record(False)
     assert not (tmp_path / "S").exists()  # nine of nine is not yet a window
-    copy = pickle.loads(pickle.dumps(ledger))  # noqa: S301 - TRL pickles the reward function into its worker
-    copy(Outcome(None))
+    copy = pickle.loads(pickle.dumps(ledger))  # noqa: S301 - TRL pickles the factory into its worker
+    copy.record(False)
     assert (tmp_path / "S").exists()
+
+
+class FakeSession:
+    def __init__(self, script: str) -> None:
+        self.script, self.closed = script, False
+        self.result: float | None = 1.0
+
+    def wait_for_completion(self, timeout_s: float | None = None) -> int:
+        if self.script == "raise":
+            raise RuntimeError("server error")
+        if self.script == "timeout":
+            raise TimeoutError
+        return 3 if self.script == "exit" else 0
+
+    def verify(self, transcript: list[object]) -> Outcome:
+        return Outcome(None if self.script == "noreward" else 1.0)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeFactory:
+    model = "m"
+
+    def __init__(self, scripts: list[str]) -> None:
+        self.scripts = list(scripts)
+
+    def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+        script = self.scripts.pop(0)
+        if script == "create":
+            raise ConnectionError("no sandbox")
+        return FakeSession(script)
+
+
+def rollout(factory: grpo.LedgeredFactory, *, verify: bool = True) -> None:
+    """What TRL's `_run_session` does with a session, including the paths on which it skips the reward."""
+    try:
+        session = factory.create("p")
+    except Exception:
+        return
+    try:
+        try:
+            session.wait_for_completion()
+        except TimeoutError:
+            assert session  # TRL grades a timed out agent
+        if verify:
+            session.verify([])
+    except Exception as exc:
+        assert exc  # TRL logs it and drops the rollout
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize(
+    ("script", "kind"),
+    [
+        ("ok", "verdict"),
+        ("timeout", "verdict"),
+        ("create", "none"),
+        ("exit", "none"),
+        ("raise", "none"),
+        ("noreward", "none"),
+    ],
+)
+def test_every_rollout_outcome_reaches_the_ledger_once(tmp_path: Path, script: str, kind: str) -> None:
+    ledger = grpo.RewardLedger(str(tmp_path / "S"))
+    factory = grpo.ledgered(lambda: FakeFactory([script]), ledger)
+    rollout(factory)
+    assert list(ledger.recent) == [kind == "none"]
+
+
+def test_a_rollout_that_finished_but_never_reached_verify_counts_as_none(tmp_path: Path) -> None:
+    ledger = grpo.RewardLedger(str(tmp_path / "S"))
+    rollout(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), verify=False)  # capture rejected
+    assert list(ledger.recent) == [True]
+
+
+def test_a_session_closed_on_stop_is_not_blamed(tmp_path: Path) -> None:
+    ledger = grpo.RewardLedger(str(tmp_path / "S"))
+    session = grpo.ledgered(lambda: FakeFactory(["raise"]), ledger).create("p")
+    session.close()  # the trainer stops: the live session is closed, then its blocked call fails
+    with pytest.raises(RuntimeError):
+        session.wait_for_completion()
+    assert not ledger.recent
+
+
+def test_forty_percent_sandbox_failures_stop_the_run(tmp_path: Path) -> None:
+    stop = tmp_path / "STOP_INFRA"
+    ledger = grpo.RewardLedger(str(stop))
+    scripts = ["create" if i % 5 in (0, 1) else "ok" for i in range(60)]  # 40% never start
+    factory = grpo.ledgered(lambda: FakeFactory(scripts), ledger)
+    for _ in range(49):
+        rollout(factory)
+    assert not stop.exists()  # not a full window yet
+    rollout(factory)
+    assert stop.exists() and "20 of the last 50" in stop.read_text()
+
+
+def test_the_factory_forwards_what_trl_uses_and_survives_pickling(tmp_path: Path) -> None:
+    import pickle
+
+    ledger = grpo.RewardLedger(str(tmp_path / "S"))
+    inner = FakeFactory(["ok"])
+    factory = grpo.LedgeredFactory(inner, ledger)
+    factory.model = "adapter-1"  # TRL sets the model name per rollout
+    assert inner.model == "adapter-1" and factory.scripts == ["ok"]
+    copy = pickle.loads(pickle.dumps(factory))  # noqa: S301 - TRL pickles the factory into its worker
+    assert copy.model == "adapter-1"
+
+
+def test_the_plan_runs_16_rollouts_and_stops_when_they_are_slow() -> None:
+    run = Run1()
+    assert run.max_concurrent_rollouts == 16
+    limit = run.duration_stop_frac * run.agent_timeout_sec  # 300 s
+    slow = [step(i, **{"rollout/duration_s": limit + 1}) for i in range(3)]
+    assert "median rollout duration" in (stop_reason(slow) or "")
+    assert stop_reason(slow[:2]) is None  # needs the whole window
+    ok = [step(i, **{"rollout/duration_s": limit - 1}) for i in range(3)]
+    assert stop_reason(ok) is None
+    one_slow = [*ok[:2], step(3, **{"rollout/duration_s": 1000.0})]
+    assert stop_reason(one_slow) is None  # the median, not one slow step
+
+
+def test_the_stop_margin_grows_with_the_longest_step() -> None:
+    run = Run1()
+    assert run.soft_limit_for(0) == run.soft_limit_s == 6300
+    assert run.soft_limit_for(600) == 6300  # 1.2 * 600 s is under the 15 min margin
+    assert run.soft_limit_for(1500) == 7200 - 1800
+    assert stop_reason([], elapsed_s=5300, longest_step_s=1500) is None
+    assert "30 min" in (stop_reason([], elapsed_s=5400, longest_step_s=1500) or "")

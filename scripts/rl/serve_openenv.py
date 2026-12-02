@@ -59,6 +59,7 @@ forwarding.DirectExposure.__init__ = lambda self, advertise_host=BRIDGE, scheme=
 )
 
 import openenv.harbor.rollout as rollout
+from harbor.trial.trial import Trial
 
 from agent_harness_lab.evaluation import networks
 from agent_harness_lab.training.openenv_net import TrialNetworks
@@ -81,11 +82,22 @@ def trial_networks() -> TrialNetworks:
 
 def build_trial_config(**kwargs):
     """Each rollout gets its own subnet and a forwarder to the capture proxy; the agent uses the forwarder's name."""
-    url, overlay = trial_networks().prepare(kwargs["trial_name"], kwargs["intercept_url"])
-    config = _build(**{**kwargs, "intercept_url": url})
-    config.agent.kwargs = {**config.agent.kwargs, "skip_install": True}
-    config.environment.extra_docker_compose = [overlay]
-    return config
+
+    def make(url, overlay):
+        config = _build(**{**kwargs, "intercept_url": url})
+        config.agent.kwargs = {**config.agent.kwargs, "skip_install": True}
+        config.environment.extra_docker_compose = [overlay]
+        return config
+
+    return trial_networks().build(kwargs["trial_name"], kwargs["intercept_url"], make)
+
+
+_create = Trial.create.__func__
+
+
+async def create_trial(cls, config):
+    """A trial that fails to be created is never run, so `run_trial` never releases its subnet."""
+    return await trial_networks().create(config.trial_name, lambda: _create(cls, config))
 
 
 async def run_trial(trial, on_trial_created):
@@ -96,6 +108,7 @@ async def run_trial(trial, on_trial_created):
 
 
 rollout.build_trial_config = build_trial_config
+Trial.create = classmethod(create_trial)
 rollout._run_trial = run_trial
 
 if __name__ == "__main__":

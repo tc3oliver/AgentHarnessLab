@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import ipaddress
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import TypeVar
 from urllib.parse import urlsplit
 
 from agent_harness_lab.evaluation import networks
+
+T = TypeVar("T")
 
 
 class TrialNetworks:
@@ -53,6 +56,23 @@ class TrialNetworks:
         networks.write_overlay(path, networks.overlay(lease.subnet if lease else None, (host, port)))
         self._held[trial_name] = (lease, path, self._clock())
         return parts._replace(netloc=f"{networks.PROXY_HOST}:{port}").geturl(), path
+
+    def build(self, trial_name: str, intercept_url: str, make: Callable[[str, Path], T]) -> T:
+        """`make(url, overlay)` with the lease held; if it raises, the lease and the overlay go at once."""
+        url, overlay = self.prepare(trial_name, intercept_url)
+        try:
+            return make(url, overlay)
+        except BaseException:
+            self.release(trial_name)
+            raise
+
+    async def create(self, trial_name: str, create: Callable[[], Awaitable[T]]) -> T:
+        """The same for `Trial.create`: a trial never created is never run, so nothing else releases it."""
+        try:
+            return await create()
+        except BaseException:
+            self.release(trial_name)
+            raise
 
     def release(self, trial_name: str) -> None:
         lease, path, _ = self._held.pop(trial_name, (None, None, 0.0))
