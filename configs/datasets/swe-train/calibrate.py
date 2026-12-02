@@ -67,9 +67,11 @@ def main(source: str, tasks: Path, runs: list[Path]) -> None:
             else:
                 ignore.setdefault(repository.lower(), set()).update(info["p2p_failed_or_missing"])
     data["broken"][source] = sorted(broken, key=str.lower)
-    data["ignore_p2p"] = {
-        k: sorted(v) for k, v in sorted(ignore.items()) if k not in {b.lower() for b in broken}
-    }
+    sets = [{r.lower() for r in repos} for repos in data["broken"].values()]
+    broken_everywhere = (
+        set.intersection(*sets) if sets else set()
+    )  # ignored tests of a repository kept in one source stay
+    data["ignore_p2p"] = {k: sorted(v) for k, v in sorted(ignore.items()) if k not in broken_everywhere}
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     print(f"{source}: {len(broken)} broken repositories, {sum(map(len, ignore.values()))} ignored p2p tests")
 

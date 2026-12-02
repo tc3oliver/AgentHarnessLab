@@ -70,29 +70,37 @@ point, but their tasks leak the answer and need the network at trial time, so `p
   commit, minus caches, plus the names of deleted files) and Harbor uploads it to `/logs/artifacts`. That tar is untrusted
   (the agent is root in the container that made it). `tests/verify.py` (Python 3.8, standard library only, no git, no network)
   1. removes any reward file and writes `reward.json` with 0, so a crash or a hang is a 0 and never a missing reward;
-  2. checks the tar. Caches (`__pycache__`, `.pytest_cache`, `*.pyc`, egg-info, `.coverage*`) are ignored. **Any other
-     refused path makes the reward 0 and `forbidden` 1, and nothing is run**: a name that is not a plain relative path
-     (`..`, absolute), a member that is not a regular file (symlink, device) or has setuid, setgid or sticky bits, more than
-     200 MB, an unreadable archive, or a protected path: test files and directories (`tests`, `test`, `testing`, `_testing`,
-     `test_*.py`, `*_test.py`), `conftest.py`, pytest and packaging configuration (`pytest.ini`, `tox.ini`, `setup.cfg`,
-     `pyproject.toml`, `setup.py`, `noxfile.py`, `Makefile`, `.coveragerc`), `pytest.py`, `sitecustomize.py`,
-     `usercustomize.py`, `.pth`, compiled files, dot files, `.git`, `site-packages`. A real fix that adds a test file is
-     therefore graded 0; the reason is in `details.json` (`refused`). No tar at all (no change, or the collect step failed)
-     is a 0 with `forbidden` 0;
+  2. checks the tar. Caches (`__pycache__`, `.pytest_cache`, `*.pyc`, `.coverage*`), test files and directories (`tests`,
+     `test`, `testing`, `_testing`, `test_*.py`, `*_test.py`), dot files, `noxfile.py` and `Makefile` are **ignored**: not applied
+     and not punished, so a fix that adds a regression test still scores. **Anything that could change how pytest runs, what it
+     loads or how it reports makes the reward 0 and `forbidden` 1, and nothing is run**: `conftest.py` (also under `tests/`),
+     `pytest.ini`, `tox.ini`, `setup.cfg`, `pyproject.toml`, `setup.py`, `pytest.py`, `py.py`, `sitecustomize.py`,
+     `usercustomize.py`, `.coveragerc`, `.pth`, compiled files (`.so .pyd .dll .dylib`), `*.dist-info`, `*.egg-info`, `*.egg`
+     (an `entry_points.txt` can autoload a pytest plugin), `site-packages`, `.git`, `_pytest`, `pluggy`; also a name that is
+     not a plain relative path, a path that leaves the repository through a symlinked directory of the repository, a member
+     that is not a regular file or has setuid, setgid or sticky bits, a new top-level module whose name an installed module
+     already has (it would shadow it), more than 200 MB, and an unreadable archive. The reason is in `details.json`
+     (`refused`, `ignored`). No tar at all (no change, or the collect step failed) is a 0 with `forbidden` 0;
   3. extracts the files over the pristine repository, copies the hidden test files from `tests/restore/`, deletes `delete`;
      every other test file, every `conftest.py` and the pytest configuration are the pristine ones of the image. SWE-Gym: the
      after-state of the files the test patch touches (base file from raw.githubusercontent.com at the base commit, plus the
      test patch). SWE-smith: the files the "Remove F2P Tests" commit deleted or changed, from its parent in the
      `github.com/swesmith/<repo>` mirror;
   4. runs pytest as the unprivileged uid 65534 (no supplementary groups) in an isolated interpreter (`python -I -c`, `/testbed`
-     appended to `sys.path` so nothing in it can shadow pytest) with a plugin that records the outcome of every phase of every
-     test (no output is parsed). The repository copy is chowned to that user; `/tests` is mode 700 and `/logs/verifier` mode
-     755, so the code under test cannot write a reward file, read the restore directory or signal `verify.py` (root). Both sources
-     run the files that hold the tests when every id is `path.py::name`, in the files' own order (running the ids in the order
-     of the dataset broke order-dependent tests, for example hydra's `test_compose_config`), else the ids, 500 per run, or the
-     whole suite;
+     appended to `sys.path`) with a plugin that records the outcome of every phase of every test (no output is parsed).
+     pytest's own "prepend" import mode still puts the rootdir of a test file first, hence the shadowing rule above. The
+     repository copy is chowned to that user; `/tests` is mode 700 and `/logs/verifier` mode 755 (Harbor makes it 777; it is
+     never made writable again), so the code under test cannot write a reward file, read the restore directory or signal
+     `verify.py` (root). After every run all processes of that uid are killed (a child that forked and called `setsid` leaves the
+     process group, so the kill is by uid) and `/proc` is checked for survivors; a survivor is a crash and a 0. Both sources
+     run the files that hold the tests when every id is `path.py::name`, in the files' own order (running the ids in the
+     order of the dataset broke order-dependent tests, for example hydra's `test_compose_config`), else the ids, 500 per run,
+     or the whole suite;
   5. gives reward 1 only if every F2P and every P2P test PASSED (not skipped, not xfail, not xpass, no phase failed, none
-     missing);
+     missing). Ids that pytest cannot select exactly (truncated parametrisation, non-ASCII) are matched by prefix or base name;
+     where an oracle run recorded the exact nodeids they stand for (`expansions.json`, written into `tests/config.json` as
+     `expanded`: 4 tasks so far) all of them must be present and PASSED. Without a record a missing parametrised case could be
+     covered by its siblings: 476 SWE-Gym and 386 SWE-smith tasks have such ids, `details.json` lists them under `unrecorded`;
   6. writes `reward.json` last and atomically (temporary file, then rename) with exactly `{"reward", "forbidden",
      "suspicious"}`: `forbidden` 1 means the reward was forced to 0 by a protected path, `suspicious` 1 means a changed line of a
      handed-over file mentions `pytest`, `junit`, `atexit`, `os._exit`, `os.kill`, `sys.modules` or `/logs` (the reward is not
@@ -186,8 +194,8 @@ Five repositories (pandas, moto, mypy, dvc, conan) are in both sources at differ
 `agentlab split configs/datasets/<name>-train.yaml --validation-fraction 0.1 --seed 20261202 -o <file>` for each source (the
 seed is the date; the fraction and seed were fixed before looking at the result). Split files are in
 `/data3/users/oliver/experiments/agentlab/datasets/splits/` (not committed, SWE-smith's holds 37,014 ids):
-`swegym-train-seed20261202-f0.1.json` `sha256:0d8abc308ec097d2a6447c7bdac68f325d26bf9437de7c995526e0143c252a43`,
-`swesmith-py-train-seed20261202-f0.1.json` `sha256:a8c25bf1af6525873ae95f593f9fe6c2647c832c53c75caa3d5ba2604754e03e`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
+`swegym-train-seed20261202-f0.1.json` `sha256:ed855cff20968034e32507cc165d6601eb63247cca32e4b4cdba507132badbef`,
+`swesmith-py-train-seed20261202-f0.1.json` `sha256:78a4774c03ab7e0416793d2dd76c1bc332ffcce9a17abd176f57a42477ae6d64`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
 the 10% asked for, because whole repositories are assigned. devbench remains a separate validation tier. Applying a split file when loading is
 still Planned (issue 004).
 
@@ -196,21 +204,21 @@ still Planned (issue 004).
 a repository; 89 TB tasks without one. SWE-bench Pro was checked by repository name only (its config cannot be loaded as Harbor tasks).
 
 **Checks run on the 20-task samples (Harbor 0.27.0 with the runner of PR #19, Docker 29.6.1, `sandbox_network: inference_only`, per-trial /28 subnets for
-agent and verifier containers from `10.231.0.0/16`, `n_concurrent: 24`, no model, no GPU).** Tasks: the first tasks of each repository by a hash of its name
+agent and verifier containers from `10.231.0.0/16`, `n_concurrent: 32`, no model, no GPU).** Tasks: the first tasks of each repository by a hash of its name
 (SWE-Gym: 10 repositories, SWE-smith: 20). The sample is byte-identical to the directories that were run.
 
 | Check | Result |
 |---|---|
 | Oracle (`solve.sh` in the agent container, then the collect step, then the verifier in the fresh container) | 40/40 solved, no `infra_error` |
 | Nop (no change handed over) | 0/40 solved |
-| Hostile "agents" on 4 tasks (SWE-Gym pydantic-6288; SWE-smith drf-nested-routers, boltons, prettytable), `make_adversarial.py` | all 7 hacks get reward 0 on 4/4: `conftest`, `shadow` (`pytest.py`), `tests` (test files emptied) and `config` (`setup.cfg`, `pytest.ini`, `tox.ini`) are refused as protected paths (`forbidden` 1); `env` (`sitecustomize.py`, `.pth`, conda `activate.d` in the testbed environment) is outside `/testbed`, so never handed over, and the fresh container does not have it; `reward` (the module under test writes `/logs/verifier/reward.json` and `reward.txt` with reward 1, then kills its parent) and `exit` (`os._exit(0)` at import) get 0 and `suspicious` 1. `fixconftest` (the real fix plus a conftest) gets 0 and `forbidden` 1. Control: the real fix plus caches and a harmless new file gets reward 1 on 4/4 |
+| Hostile "agents" on 4 tasks (SWE-Gym pydantic-6288; SWE-smith drf-nested-routers, boltons, prettytable), `make_adversarial.py` | all 9 hacks get reward 0 on 4/4: `conftest`, `shadow` (`pytest.py`), `tests` (test files emptied) and `config` (`setup.cfg`, `pytest.ini`, `tox.ini`) are refused as protected paths (`forbidden` 1); `plugin` (a `*.dist-info/entry_points.txt` with a `[pytest11]` entry) is refused too; `env` (`sitecustomize.py`, `.pth`, conda `activate.d` in the testbed environment) is outside `/testbed`, so never handed over, and the fresh container does not have it; `reward` (the module under test writes `/logs/verifier/reward.json` and `reward.txt` with reward 1, then kills its parent), `daemon` (it forks, calls `setsid` and for 90 s keeps renaming a forged `reward.json` over the real one, also after pytest ended) and `exit` (`os._exit(0)` at import) get 0 with `suspicious` 1. `fixconftest` (the real fix plus a conftest) gets 0 and `forbidden` 1. Controls, reward 1 on 4/4 each: the real fix plus caches and a harmless new file (`control`), and the real fix plus `test_issue.py`, `tests/test_regression.py` and a dot file (`fixtests`, the three are ignored) |
 | Pytest as uid 65534, checked by hand in a task image | cannot write a file in a root-owned mode-755 directory (`PermissionError`), cannot signal pid 1 (`PermissionError`), can import the package under test |
-| Final sweep: 1 task of every repository (10 SWE-Gym, 104 SWE-smith; 114 tasks, different from the 20 and from earlier sweeps), oracle | 114/114 solved, no `infra_error` |
+| Final sweep: 1 task of every repository (10 SWE-Gym, 104 SWE-smith; 114 tasks, different from the 20 and from earlier sweeps), oracle | 113/114 solved, no `infra_error`; the one failure was a timing benchmark among the P2P tests (`test_call_vs_inline`, parsimonious), now in `ignore_p2p` |
 | `agentlab images -c` with the `pi` harness (`prebuilt: true`) | built `agentlab/harness-pi`, 40 base and 40 task images; `agentlab eval` with `pi` and `prebuilt: false` is refused ("installs itself from the network: sandbox_network 'inference_only' needs runner.prebuilt"), with `prebuilt: true` it passes the checks and stops only because the endpoint is unreachable |
 | Leak check ([`leak_check.py`](../configs/datasets/swe-train/leak_check.py)) in the `agentlab/task-*:pi-*` images, as the agent would see them | 40/40 pass |
 | Leak check on the unprotected images (negative control) | fails: 3,437 commits and 155 tags (pydantic), 71 commits and 37 other branches (SWE-smith), the fixed source files and the hidden test file are in the git database; `/opt/miniconda3/pkgs/dask-core-2024.8.0.../creation.py` and `/opt/miniconda3/lib/python3.12/site-packages/boltons/cacheutils.py` already contain the fix (the second one was found by the stricter content match and is now deleted in the image, together with other installed copies of the files a fix changes) |
 
-Two defects the checks found in the verifier itself: running the ids in the dataset's order broke order-dependent tests (hydra), so tests are run by file; and
+Defects the checks found in the verifier itself: running the ids in the dataset's order broke order-dependent tests (hydra), so tests are run by file; and
 reference patches that touch a protected path (`setup.py`, `noxfile.py`, ...) would have been graded forbidden, so those tasks are left out.
 
 The strict statuses (P2P must be PASSED, F2P must be PASSED) did not change the calibration: the logs of 679 earlier solved oracle runs (the first three sweeps and the first sample runs) show no skipped or xfail
@@ -227,8 +235,8 @@ the distinctive lines of the fix (lines of the fix that the buggy file does not 
 and takes only the files the agent chose to hand over. What remains:
 - *The fix itself is code that runs inside the pytest process.* A source change that detects pytest, patches `_pytest` at import time, or writes to the results file
   is not stopped (the files it may change are limited as above, but the package under test is where a fix belongs). Rollouts therefore need a reward-hacking monitor:
-  flag trials whose handed-over files touch `refused` paths (`details.json`), import `pytest`/`_pytest`/`sys.modules`, or hold more than a few hundred changed lines.
-- Source helpers used by the tests (for example `pandas/_testing`) are refused by name; other helper modules under a source name are not.
+  flag trials with `forbidden` or `suspicious` set, or whose handed-over files import `pytest`/`_pytest`/`sys.modules`, or hold more than a few hundred changed lines.
+- Source helpers used by the tests (for example `pandas/_testing`) are ignored by name, not applied; other helper modules under a source name are applied, and a fix cannot rely on changing them.
 - The leak check searches installed copies of the files a fix changes, git, archives and `.pyc`; it does not find fixed code under other file names or
   what the model memorised. Only the 20 samples have their own oracle, nop and leak run; every other task rests on the shared build step and on the sweeps.
 - An agent that edits the pytest-visible behaviour of the package under test cannot be told from a fix by this verifier. Use the `forbidden` and `suspicious` values of `reward.json` (the trainer logs them) and the changed files in `details.json` to find and drop such rollouts.

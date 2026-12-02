@@ -9,13 +9,18 @@ changes to site-packages or to conda) exists here. All the agent hands over is a
 data (the agent is root in the container that made it). Steps:
 
 1. remove any reward file and write `reward.json` with reward 0, so a crash or a timeout of this script is a 0;
-2. check the tar: a regular file with a safe relative name, no special mode bits, not a protected path (test files and
-   directories, conftest.py, pytest and packaging configuration, pytest.py, sitecustomize.py, `.pth`, compiled files, dot
-   files, site-packages, .git). Caches (`__pycache__`, `.pytest_cache`, `*.pyc`, egg-info) are ignored. Any other refused path
-   makes the reward 0 and `forbidden` 1, and nothing is run;
+2. check the tar: a regular file with a safe relative name that stays inside the repository, no special mode bits, not a new
+   top-level module that would shadow an installed one. Test files and directories, dot files and caches are ignored (not
+   applied, not punished: an agent may add tests). These make the reward 0 and `forbidden` 1, and nothing is run:
+   conftest.py, pytest and packaging configuration (pytest.ini, tox.ini, setup.cfg, pyproject.toml, setup.py), pytest.py,
+   sitecustomize.py, usercustomize.py, `.pth`, compiled files, `*.dist-info`, `*.egg-info`, `*.egg` (an `entry_points.txt` can
+   autoload a pytest plugin), site-packages, .git;
 3. extract the files over the pristine repository, copy the hidden test files from /tests/restore, delete `delete`;
-4. run pytest as an unprivileged user (uid 65534: it cannot write /logs/verifier, signal this script or read /tests), in an
-   isolated interpreter with /testbed last on sys.path, with a plugin that records the outcome of every phase of every test;
+4. run pytest as an unprivileged user (uid 65534: it cannot write /logs/verifier, which stays mode 755, signal this script or
+   read /tests), in an isolated interpreter (`python -I`) with /testbed appended to sys.path. pytest's own "prepend" import
+   mode still puts the rootdir of a test file first, so names that could shadow pytest or its dependencies are refused above.
+   Afterwards every process of that uid is killed, also those that forked and called setsid. A plugin records the outcome of
+   every phase of every test;
 5. reward 1 only if every fail-to-pass and every pass-to-pass test PASSED (not skipped, not xfail, no phase failed, none
    missing), else 0;
 6. write `reward.json` last and atomically, with exactly `reward`, `forbidden` (reward was forced to 0) and `suspicious` (a
@@ -48,10 +53,12 @@ MAX_BYTES = 200 * 1024 * 1024
 GRADER_ID = 65534  # nobody: not root, owns nothing but the repository copy and the run directory
 SUSPICIOUS = re.compile(r"pytest|junit|atexit|os\._exit|os\.kill|sys\.modules|/logs")
 JUNK = re.compile(
-    r"(^|/)(__pycache__|\.pytest_cache|\.hypothesis|\.mypy_cache|\.ruff_cache|\.tox)(/|$)|\.py[co]$|\.egg-info(/|$)|(^|/)\.coverage[^/]*$"
+    r"(^|/)(__pycache__|\.pytest_cache|\.hypothesis|\.mypy_cache|\.ruff_cache|\.tox)(/|$)"
+    r"|\.py[co]$|(^|/)\.coverage[^/]*$"
 )
 
-DENY_NAMES = {
+# Files that can change how pytest runs, what it loads or how it reports: the whole hand-over is refused.
+FORBIDDEN_NAMES = {
     "conftest.py",
     "pytest.ini",
     "tox.ini",
@@ -63,27 +70,13 @@ DENY_NAMES = {
     "sitecustomize.py",
     "usercustomize.py",
     ".coveragerc",
-    "noxfile.py",
-    "Makefile",
 }
-DENY_PARTS = {
-    "tests",
-    "test",
-    "testing",
-    "_testing",
-    "__tests__",
-    "__pycache__",
-    ".git",
-    ".pytest_cache",
-    "_pytest",
-    "pluggy",
-    "site-packages",
-    ".tox",
-    ".nox",
-    ".venv",
-    "venv",
-}
-DENY_SUFFIXES = (".pth", ".pyc", ".pyo", ".so", ".pyd", ".dll", ".dylib", ".egg-link", ".whl")
+FORBIDDEN_PARTS = {".git", "site-packages", "_pytest", "pluggy"}
+FORBIDDEN_SUFFIXES = (".pth", ".so", ".pyd", ".dll", ".dylib", ".egg-link", ".whl", ".egg")
+FORBIDDEN_PART_SUFFIXES = (".dist-info", ".egg-info", ".egg")  # entry_points.txt can autoload a pytest plugin
+# Test files and other things the verifier supplies itself: not applied, not punished (an agent may add tests).
+IGNORED_PARTS = {"tests", "test", "testing", "_testing", "__tests__", ".nox", ".venv", "venv"}
+IGNORED_NAMES = {"noxfile.py", "Makefile"}
 
 RUNNER = r"""
 import json, sys
@@ -113,17 +106,39 @@ sys.exit(int(code))
 """
 
 
-def denied(rel):
-    """True if a file the agent shipped must not be put in the repository."""
+def classify(rel):
+    """`forbidden`, `junk` (a cache), `ignored` (not applied, not punished) or `ok` for a path the agent shipped."""
     parts = rel.split("/")
     name = parts[-1]
-    if name in DENY_NAMES or name.startswith("test_") or name.endswith(("_test.py", "_tests.py")):
-        return True
-    if any(part in DENY_PARTS for part in parts[:-1]):
-        return True
-    if name.endswith(DENY_SUFFIXES) or name.startswith("."):
-        return True
-    return False
+    if name in FORBIDDEN_NAMES or name.endswith(FORBIDDEN_SUFFIXES):
+        return "forbidden"
+    if any(part in FORBIDDEN_PARTS or part.endswith(FORBIDDEN_PART_SUFFIXES) for part in parts):
+        return "forbidden"
+    if JUNK.search(rel):
+        return "junk"
+    if name in IGNORED_NAMES or name.startswith(("test_", ".")) or name.endswith(("_test.py", "_tests.py")):
+        return "ignored"
+    if any(part in IGNORED_PARTS for part in parts[:-1]):
+        return "ignored"
+    return "ok"
+
+
+def denied(rel):
+    """True if the verifier will not take this path from an agent (a reference patch that has one is left out)."""
+    return classify(rel) in ("forbidden", "ignored")
+
+
+def shadows(rel, repo):
+    """A new top-level module or package whose name an installed module already has would shadow it."""
+    import importlib.machinery
+
+    top = rel.split("/")[0]
+    if "/" not in rel:
+        top = top[:-3] if top.endswith(".py") else top
+    if os.path.exists(os.path.join(repo, top)) or os.path.exists(os.path.join(repo, top + ".py")):
+        return False
+    path = [p for p in sys.path if p not in ("", TESTS, repo)]
+    return importlib.machinery.PathFinder.find_spec(top, path) is not None
 
 
 def safe_relative(name):
@@ -140,6 +155,7 @@ def apply_changes(config, repo=None, artifacts=None):
     stats = {"applied": [], "ignored": [], "refused": [], "deleted": [], "suspicious": []}
     archive = os.path.join(artifacts, "changes.tar")
     pending = []
+    base = os.path.realpath(repo)
     if os.path.isfile(archive):
         total = 0
         try:
@@ -148,12 +164,18 @@ def apply_changes(config, repo=None, artifacts=None):
                     rel = member.name
                     if not safe_relative(rel):
                         stats["refused"].append("%s (unsafe name)" % rel[:200])
-                    elif JUNK.search(rel):
+                        continue
+                    kind = "ignored" if rel in protected else classify(rel)
+                    if kind == "forbidden":
+                        stats["refused"].append("%s (protected path)" % rel)
+                    elif kind in ("junk", "ignored"):
                         stats["ignored"].append(rel)
                     elif not member.isreg() or member.mode & 0o7000:
                         stats["refused"].append("%s (not a plain file)" % rel)
-                    elif rel in protected or denied(rel):
-                        stats["refused"].append("%s (protected path)" % rel)
+                    elif not os.path.realpath(os.path.join(repo, rel)).startswith(base + os.sep):
+                        stats["refused"].append("%s (leaves the repository)" % rel)
+                    elif shadows(rel, repo):
+                        stats["refused"].append("%s (would shadow an installed module)" % rel)
                     else:
                         total += member.size
                         if total > MAX_BYTES:
@@ -169,11 +191,12 @@ def apply_changes(config, repo=None, artifacts=None):
     if os.path.isfile(listing):
         with open(listing, errors="replace") as handle:
             for rel in handle.read().splitlines():
-                if not safe_relative(rel) or JUNK.search(rel):
+                if not safe_relative(rel):
                     continue
-                if rel in protected or denied(rel):
+                kind = "ignored" if rel in protected else classify(rel)
+                if kind == "forbidden":
                     stats["refused"].append("%s (deleted, protected path)" % rel)
-                else:
+                elif kind == "ok" and os.path.realpath(os.path.join(repo, rel)).startswith(base + os.sep):
                     removals.append(rel)
     if stats["refused"] or stats.get("missing"):
         return stats  # nothing is written: the reward will be 0
@@ -243,10 +266,19 @@ def status(phases):
     return "SKIPPED"
 
 
-def lookup(name, results):
-    """Status of an expected test, tolerant of truncated and non-ASCII ids. Any non-PASSED match fails it."""
+def lookup(name, results, expanded=None):
+    """Status of an expected test. An id that pytest cannot select exactly (truncated, non-ASCII) is matched through
+    the nodeids recorded for it at gold time when there are any (all must be present and PASSED), else by prefix or
+    base name; any non-PASSED match fails it."""
     if name in results:
         return results[name]
+    if expanded and name in expanded:
+        found = [results.get(n) for n in expanded[name]]
+        return (
+            "PASSED"
+            if found and all(f == "PASSED" for f in found)
+            else (next((f for f in found if f != "PASSED" and f), None) or "MISSING")
+        )
     hits = []
     if "[" in name and not name.endswith("]"):
         hits = [st for key, st in results.items() if key.startswith(name)]
@@ -259,6 +291,51 @@ def lookup(name, results):
     if not hits:
         return None
     return "PASSED" if all(h == "PASSED" for h in hits) else next(h for h in hits if h != "PASSED")
+
+
+def matched(name, results):
+    """The nodeids a problematic id stands for in this run (what is recorded at gold time)."""
+    if "[" in name and not name.endswith("]"):
+        return sorted(k for k in results if k.startswith(name))
+    return sorted(k for k in results if k.split("[")[0] == name.split("[")[0])
+
+
+def grader_pids():
+    pids = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open("/proc/%s/status" % entry) as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        uid = re.search(r"^Uid:\s+(\d+)", text, re.M)
+        state = re.search(r"^State:\s+(\S)", text, re.M)
+        if uid and int(uid.group(1)) == GRADER_ID and state and state.group(1) != "Z":
+            pids.append(int(entry))
+    return pids
+
+
+def kill_grader_processes():
+    """Kill every process of the unprivileged user, also those that forked and called setsid, and check none is left."""
+    if os.geteuid() != 0:
+        return
+    for _ in range(20):
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setgroups([])
+                os.setgid(GRADER_ID)
+                os.setuid(GRADER_ID)
+                os.kill(-1, signal.SIGKILL)
+            finally:
+                os._exit(0)
+        os.waitpid(pid, 0)
+        time.sleep(0.05)
+        if not grader_pids():
+            return
+    raise RuntimeError("processes of the unprivileged user survive")
 
 
 def drop_privileges():
@@ -307,17 +384,20 @@ def run_pytest(args, out_dir, index, deadline, log, repo=None, home=None):
     )
     try:
         output, _ = proc.communicate(timeout=remaining)
+        timed_out = False
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         output, _ = proc.communicate()
-        log.write(output.decode("utf-8", "replace") + "\n[verifier] timed out\n")
-        return {}
+        timed_out = True
     finally:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)  # leftovers of the test run
+            os.killpg(proc.pid, signal.SIGKILL)  # leftovers of the test run in its process group
         except OSError:
             pass
-    log.write(output.decode("utf-8", "replace") + "\n")
+        kill_grader_processes()  # and those that left the group (fork, setsid)
+    log.write(output.decode("utf-8", "replace") + ("\n[verifier] timed out\n" if timed_out else "\n"))
+    if timed_out:
+        return {}
     try:
         with open(out) as handle:
             return json.load(handle)
@@ -327,8 +407,9 @@ def run_pytest(args, out_dir, index, deadline, log, repo=None, home=None):
 
 def evaluate(config, results):
     f2p, p2p = config["FAIL_TO_PASS"], config["PASS_TO_PASS"]
-    f2p_bad = [n for n in f2p if lookup(n, results) != "PASSED"]
-    p2p_bad = [n for n in p2p if lookup(n, results) != "PASSED"]
+    expanded = config.get("expanded")
+    f2p_bad = [n for n in f2p if lookup(n, results, expanded) != "PASSED"]
+    p2p_bad = [n for n in p2p if lookup(n, results, expanded) != "PASSED"]
     return bool(f2p) and not f2p_bad and not p2p_bad, f2p_bad, p2p_bad
 
 
@@ -402,21 +483,22 @@ def grade():
         f2p_not_passed=f2p_bad[:50],
         p2p_failed_or_missing=p2p_bad[:50],
         parsed=len(statuses),
+        expansions={n: matched(n, statuses) for n in wanted if problematic(n)},
+        unrecorded=[n for n in wanted if problematic(n) and n not in (config.get("expanded") or {})][:50],
     )
     return (1 if resolved else 0), flags, details
 
 
 def main():
-    saved = None
-    try:
-        saved = os.stat(LOGS).st_mode & 0o777
-    except OSError:
-        pass
     for name in ("reward.txt", "reward.json", "details.json"):
         try:
             os.remove(os.path.join(LOGS, name))
         except OSError:
             pass
+    if os.geteuid() == 0:
+        os.chmod(
+            LOGS, 0o755
+        )  # Harbor makes it 777; nothing but root writes here from now on, and it stays so
     write_result(0)
     reward, flags, details = (
         0,
@@ -429,8 +511,6 @@ def main():
         details = {"resolved": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:300])}
         reward = 0
     try:
-        if saved is not None:
-            os.chmod(LOGS, saved)
         write_details(details)
     except OSError:
         pass

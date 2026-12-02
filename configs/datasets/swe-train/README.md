@@ -25,7 +25,8 @@ trial time, the images work with `agentlab images` (prebuilt harness images), an
 - `calibration.json`, `calibrate.py`: results of oracle runs. `broken` lists repositories whose environment cannot verify a task
   (removed); `ignore_p2p` lists pass-to-pass tests that fail in the sandbox with the reference solution (dropped). See
   docs/DATASETS.md for how it was derived; rerun `calibrate.py` after new oracle runs and review the diff.
-- `leak_check.py`, `run_leak_check.py`: the answer-leak check (below).
+- `leak_check.py`, `run_leak_check.py`: the answer-leak check (below). `make_adversarial.py`: hostile variants of tasks.
+- `record_expansions.py`, `expansions.json`: nodeids that truncated or non-ASCII ids stand for, recorded from oracle runs (`expanded` in `tests/config.json`).
 
 ## Rebuild
 
@@ -53,8 +54,9 @@ Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does no
 - `task.toml`: `[verifier] environment_mode = "separate"`, a `[[verifier.collect]]` command that tars the files the agent changed in `/testbed` and
   `[[artifacts]]` that move the tar to a fresh container of the same image, where `verify.py` grades. Under `inference_only` that container has no
   network (staging writes `[verifier.environment]` with `network_mode = "no-network"`, the runner gives it its own /28). `verify.py` treats the tar as
-  untrusted, runs pytest as an unprivileged user and writes `reward.json` `{reward, forbidden, suspicious}` last: any protected path (tests, conftest, pytest or
-  packaging configuration, ...) gives reward 0 and `forbidden` 1, so even a correct fix that adds a test file scores 0. docs/DATASETS.md has the details.
+  untrusted, runs pytest as an unprivileged user and writes `reward.json` `{reward, forbidden, suspicious}` last: a path that could change how pytest runs (`conftest.py`, pytest or
+  packaging configuration, `pytest.py`, `.pth`, `*.dist-info`, ...) gives reward 0 and `forbidden` 1; test files and dot files are ignored, so a
+  fix that adds a regression test still scores. docs/DATASETS.md has the details.
 - `solution/`: the dataset patch and `solve.sh` (SWE-Gym: forward; SWE-smith: reverse of the bug patch). Used by the oracle only.
 - `task.toml` metadata: `repository` (`owner/name`, read by the leakage audit and `agentlab split`), `source`, `source_revision`,
   `repository_license_at_head`. Directory names replace `.` by `-` (Harbor names containers after the first 32 characters and a trailing `.` gave an invalid Docker tag on 0.25.0).

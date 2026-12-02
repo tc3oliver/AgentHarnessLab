@@ -278,6 +278,15 @@ def task_toml(source: str, iid: str, repository: str, revision: str, licence: st
     return tomli_w.dumps(task)
 
 
+def expansions_for(instance_id: str) -> dict[str, list[str]] | None:
+    """Nodeids recorded at gold time for ids pytest cannot select exactly (record_expansions.py)."""
+    path = HERE / "expansions.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8")).get(instance_id)
+    return data if isinstance(data, dict) else None
+
+
 def write_task(
     out: Path,
     name: str,
@@ -300,7 +309,8 @@ def write_task(
     (task / "tests" / "test.sh").write_text(TEST_SH, encoding="utf-8")
     (task / "tests" / "test.sh").chmod(0o755)
     shutil.copyfile(HERE / "verify.py", task / "tests" / "verify.py")
-    config = dict(config, restore=sorted(restore))
+    expanded = expansions_for(config["instance_id"])
+    config = dict(config, restore=sorted(restore), **({"expanded": expanded} if expanded else {}))
     (task / "tests" / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
     for rel, data in restore.items():
         target = task / "tests" / "restore" / rel

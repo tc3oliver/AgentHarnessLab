@@ -22,6 +22,9 @@
   ]
  },
  "ignore_p2p": {
+  "erikrose/parsimonious": [
+   "parsimonious/tests/test_benchmarks.py::TestBenchmarks::test_call_vs_inline"
+  ],
   "facebookresearch/fvcore": [
    "io_tests/test_file_io.py::TestHTTPIO::test_bad_args"
   ],

@@ -209,7 +209,6 @@ def test_denied_paths_cover_everything_that_could_change_how_tests_run() -> None
         "sitecustomize.py",
         "evil.pth",
         "pkg/_core.so",
-        "pkg/__pycache__/x.pyc",
         ".git/config",
         "pandas/_testing/__init__.py",
         "site-packages/pytest/__init__.py",
@@ -332,7 +331,11 @@ def test_a_conftest_that_forces_passed_gets_zero_and_is_flagged(
         "tox.ini",
         "pyproject.toml",
         "setup.py",
-        "tests/helper.py",
+        "tests/conftest.py",
+        "pytest_hack-1.0.dist-info/entry_points.txt",
+        "pkg.egg-info/entry_points.txt",
+        "hack.egg/EGG-INFO/entry_points.txt",
+        "json.py",
         "pkg/_core.so",
         ".git/config",
         "../outside.py",
@@ -362,7 +365,7 @@ def test_caches_are_ignored_not_forbidden(tmp_path: Path, monkeypatch: pytest.Mo
     junk = {
         "__pycache__/src.cpython-312.pyc": b"x",
         ".pytest_cache/v/cache/x": "x",
-        "pkg.egg-info/PKG-INFO": "x",
+        ".coverage.abc": "x",
     }
     result = grade(tmp_path, monkeypatch, {"src.py": FIXED, **junk})
     assert result["reward"] == 1 and result["forbidden"] == 0 and len(result["ignored"]) == 3  # type: ignore[arg-type]
