@@ -159,6 +159,6 @@ vLLM sees at the same path.
 `tests/test_grpo_plan.py` (reward, pre-registered values, the stop rules including time and the no-verdict ledger, the container scripts compile
 and import only names that exist, the shell scripts parse and keep the safeguards), `tests/test_serve_args.py` (the env server's bind address and
 the refused options, the egress probe against a local server), `tests/test_images.py` (staging with `allowed_hosts`). Dry runs on the real data (no
-model): the validation selections and dataset configs, the two pools, and `stage` of both pools (160 tasks, 20 MB) all work.
+model): the validation selections and dataset configs, the two pools, and `stage` of both pools (140 tasks, 17 MB, after the amendment of the plans) all work.
 Config validity of `AsyncGRPOConfig(**Run1().trl_args())` was checked inside the trainer image on CPU. Everything that needs a
 GPU, vLLM or a sandbox running a rollout is untested.

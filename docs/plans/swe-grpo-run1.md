@@ -44,10 +44,13 @@ pool instead of 30%, and the one extension by the next tasks in hash order is st
 - `<out>/rollouts.jsonl` has one line per rollout (`status`, `reward`, `forbidden`, `suspicious`, `verifier_failed`, `exit_code`, `task_index`); the training reward
   is `reward` alone, `suspicious` and `forbidden` are for analysis (`forbidden` already makes `reward` 0 inside `verify.py`).
 
-**Time and budget.** A trivial rollout through the OpenEnv path measured about **46 s** with no model time (both sandboxes and sidecars, the collect
-step, the grading). The first draft's 150 per hour at 16 in flight (384 s per slot) did not include that; the plans use **135 per hour** (384 s + 46 s). S1 and S4
-are 730 trials, 5.4 h each; S2 is 420 rollouts, 3.1 h; with S0 and S3 the total is **18.9 GPU-hours** (18.6 before): a decision for the lead, not made here. The
-number is replaced by the baseline's G0 measurement as before.
+**Time and budget.** The first draft assumed 150 trials or rollouts per hour at 16 in flight, with nothing measured behind it. On this GPU the devbench runs gave
+80.7 per hour (`hard-r2`, 8 in flight) and 90.2 per hour (`hard-r4`, 16 in flight, median trials 2.6 to 3.3 times slower; `devbench/cfg/hard-r4.PLAN.md`,
+`devbench/logs/hard-r2*.time`, `hard-r4*.time`), SWE contexts are longer and every trial now also starts a verifier container (about 20 s of verifier phase and 16 s of
+collect before it, in a trivial rollout of about 42 s measured twice in `rl/grpo-swe/probe-46s/`, a short probe). The plans therefore assume **at most 90 per hour**.
+S1 and S4 are 730 trials, 8.1 h each; S2 is 420 rollouts, 4.7 h; with S0 and S3 the total is an **estimate of 26 GPU-hours (25.9) with a hard cap of 32 GPU-hours on
+GPUs 4 and 5**, replacing the 18.6 decided on 2026-12-02 (whether this is acceptable is for the lead). The measured rate of the baseline's G0 decides the cuts: the
+prediction is (730 + 420 + 730) / r + 5.0 and must stay under the cap, i.e. r ≥ 70 per hour (rule and cut order in the baseline plan).
 
 ## Hypothesis
 
@@ -62,26 +65,25 @@ showed no learning, by design.
 GPU amd-smi 4 (renderD168, HIP 5) for the trainer, GPU amd-smi 5 (renderD184, HIP 7) for vLLM. Nothing else; GPUs 0-3, 6
 and 7 are never used. Check both are idle before every stage (`~/HOST.md`, `amd-smi`).
 
-Stage sizes are in trials; the times assume **135 trials or rollouts per hour with 16 in flight** (150 in the first draft, before every trial had a verifier container, see the Amendment). That is an assumption
-(`hard-r2` did about 100 per hour with 8 in flight on shorter tasks), to be replaced by the measurement of the baseline's gate
-G0. The GPU is shared with other people's work and with `hard-r4`, so no stage runs at the 64 in flight of the first draft,
+Stage sizes are in trials; the times assume **at most 90 trials or rollouts per hour with 16 in flight** (150 in the first draft; measured devbench rates were 80.7 and 90.2 per hour, see the
+Amendment), to be replaced by the measurement of the baseline's gate G0. The GPU is shared with other people's work and with `hard-r4`, so no stage runs at the 64 in flight of the first draft,
 and the stages run one after another: S1 and S2 never overlap.
 
 | Stage | Size | GPUs | Wall | GPU-hours |
 |---|---|---|---|---|
 | S0 smoke: 3 training steps on 8 band tasks; step time, rollout length, memory | 3 steps | 4 + 5 | 0.5 h | 1.0 |
-| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 730 trials | 5 | 5.4 h | 5.4 |
-| S2 screening of the pool (3 attempts) | 420 rollouts | 5 | 3.1 h | 3.1 |
+| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 730 trials | 5 | 8.1 h | 8.1 |
+| S2 screening of the pool (3 attempts) | 420 rollouts | 5 | 4.7 h | 4.7 |
 | S3 training (2 h wall limit, stops itself 15 min earlier) | | 4 + 5 | 2 h | 4.0 |
-| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 730 trials | 5 | 5.4 h | 5.4 |
-| **Total** | | | | **18.9** |
+| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 730 trials | 5 | 8.1 h | 8.1 |
+| **Total (estimate; hard cap 32)** | | | | **25.9** |
 
-**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours** (18.9 after the amendment: 0.3 more, from the slower per-trial time and fewer tasks together), with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
+**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours** at the then assumed 150 per hour; re-estimated before any run at **26 GPU-hours with a hard cap of 32** (see the Amendment; to be confirmed by the lead), with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
 chosen knowing that. Kept for reference, the smaller option:
-- **Reduced plan, 13.1 GPU-hours:** S1 base only on A twice (282 trials, 2.1 h); S2 on the SWE-Gym half of the pool only (80 tasks, 240
-  rollouts, 1.8 h); S0 and S3 as above; S4 on A only (564 trials, 4.2 h). Drops the adapter question (H1 of the baseline plan),
+- **Reduced plan, 17.1 GPU-hours:** S1 base only on A twice (282 trials, 3.1 h); S2 on the SWE-Gym half of the pool only (80 tasks, 240
+  rollouts, 2.7 h); S0 and S3 as above; S4 on A only (564 trials, 6.3 h). Drops the adapter question (H1 of the baseline plan),
   stratum B and the SWE-smith tasks from training.
-If measured throughput is below the assumption, the cut order of the baseline plan applies first, and S3 is never shortened to
+If the measured throughput predicts more than the cap, the cut order of the baseline plan applies first, and S3 is never shortened to
 pay for an earlier stage.
 
 ## Data

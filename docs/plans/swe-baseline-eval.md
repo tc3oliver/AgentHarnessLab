@@ -33,14 +33,22 @@ gpxpy, pyparsing, python-docx and isodate 15 each, usaddress 8. Dask now appears
 (split file hashes `a649c603…` and `27338f71…`).
 
 **Time, budget and concurrency with the verifier container**
-- A measured trivial rollout (Pi, a scripted endpoint, a prebuilt image, both sandboxes, the OpenEnv path of PR #20) takes about **46 s** with no model
-  time in it. That fixed cost is paid by every trial and is now the agent's sandbox, its sidecar, the verifier's sandbox and sidecar and the collect step.
-  The first draft's 150 trials per hour at 16 in flight (384 s per slot) did not include it; the plans now use **135 per hour** (384 s + 46 s per
-  slot). It is still an assumption, replaced by the measurement of G0, which now also records the median time between the end of the agent and the
-  verifier's result. 730 trials at 135 per hour take about **5.4 h** (first draft: 776 at 150, 5.2 h).
+- **Throughput: at most 90 trials per hour at 16 in flight.** The first draft's 150 per hour had no measurement behind it. On this GPU the devbench runs
+  gave: `hard-r2` (8 in flight, 200 trials from 02:27Z to 04:56Z) **80.7 per hour**, and `hard-r4` (16 in flight, 200 trials from 14:18Z to 16:31Z) **90.2
+  per hour**, with median trials 2.6 to 3.3 times slower than `hard-r2` (284 s and 360 s against about 108 s; `devbench/cfg/hard-r4.PLAN.md`, "Result", and
+  `devbench/logs/hard-r2*.time`, `hard-r4*.time`; the first draft's "about 100" for `hard-r2` was wrong). SWE trials have longer contexts than devbench's, and each
+  now also starts a verifier container, so the plans assume **at most 90 per hour**.
+- **The verifier container's own cost** is measured at about 20 s for the verifier phase plus about 16 s from the end of the agent to its start (the collect step
+  and the artifacts), in a trivial rollout of about 42 s in all (two trials, Pi with a scripted endpoint, a prebuilt image, the OpenEnv path of PR #20; the two
+  `result.json` files and a note are in `rl/grpo-swe/probe-46s/`; a single short probe, not a distribution). G0 measures it on real tasks.
+- **Budget, stated before any run: estimate 26 GPU-hours, hard cap 32 GPU-hours on GPUs 4 and 5** (S0 1.0, S1 8.1, S2 4.7, S3 4.0, S4 8.1 = 25.9). This replaces
+  the 18.6 decided on 2026-12-02, which rested on the unmeasured 150 per hour; whether the larger figure and the cap are acceptable is for the lead.
+  **G0's measured rate decides the cuts** (the rule is in G0 below). 730 trials at 90 per hour take about **8.1 h**.
 - **Networks:** each trial holds two /28s of `runner.trial_subnets` (its own and the verifier's, docs/EVALUATION_GUIDE.md), so 8 in flight per condition are
   16 /28s, and the 16 in flight of the stage are **32** of the 4,096 of `10.231.0.0/16`. The runner checks that many are free before it starts.
   `hard-r4` uses the same pool; the leases are locked per subnet, so the runs do not collide.
+- **G0 gains two criteria** (below): the verifier phase is recorded and a verifier that fails to start in more than 3% of the trials fails G0; and the cut rule
+  is written in terms of the cap.
 - The egress probe of G0 is unchanged; the verifier container has no network at all, which `images.check_network` and the staging enforce.
 
 ## Purpose
@@ -113,10 +121,12 @@ hold, per condition, else stop, fix and repeat G0:
   preemption count;
 - **verifier phase:** the median time from the end of the agent to the verifier's result is recorded (the verifier container's start, the collect step and
   the grading), and no trial's verifier fails to start more than 3% of the time;
-- **throughput** is measured: trials per hour at 16 in flight. The plans now assume **135 per hour** (an assumption: `hard-r2` did about
-  100 per hour with 8 in flight on shorter tasks, and 150 was assumed before each trial had a verifier container of its own; see the Amendment). 730 trials then take about 5.4 h on one GPU. If it is below 100 per hour, cut in
-  this order and record it before continuing: B to one attempt (no second attempt run); then A to the first 100 tasks in selection
-  order. Never cut one condition alone.
+- **throughput** is measured: trials per hour at 16 in flight (the plans assume at most **90**; see the Amendment). With the measured rate r, the cost of the
+  whole programme is predicted as **(730 + 420 + 730) / r + 5.0 GPU-hours** (S1, S2 and S4 on one GPU, plus S0 and S3) and must not exceed the **32 GPU-hour
+  cap**, which means **r ≥ 70 per hour**. If it is below that, cut in this order, record it before continuing and predict again: (1) stratum B of S1 (166
+  trials; S4 still runs B for the final checkpoint and a fresh base); (2) the second attempt of A in S1 (282 trials); (3) A to the first 100 tasks in selection
+  order, in S1 and S4 alike. Never cut one condition alone, never shorten S3 to pay for an earlier stage, and if the prediction still exceeds the cap, stop
+  and report instead of running.
 
 ## Success criteria, stop conditions
 
@@ -124,7 +134,7 @@ hold, per condition, else stop, fix and repeat G0:
   no task has all trials ungraded.
 - **Stop** (stop the runs and the server, write what happened): infra errors > 10% of any 100 consecutive trials; **timeouts > 5% of any
   100 consecutive trials**; the egress probe ever succeeds; GPU 5 claimed by another user or any production GPU affected (check
-  `~/HOST.md` and `amd-smi` before starting and every hour); more than 8 h of wall time.
+  `~/HOST.md` and `amd-smi` before starting and every hour); more than 10 h of wall time (S1 is estimated at 8.1 h).
 - H3 outcomes: base solve rate on A ≥ 90% or ≤ 5% (Wilson 95% interval entirely above 85% or below 8%): stop the
   programme here and report that SWE-Gym validation does not give RL a usable range; do not screen or train.
 
@@ -145,8 +155,8 @@ summarised in a log entry of `docs/reports/RESEARCH_PROGRESS.md` by the lead; th
 
 ## Before it can run
 
-- Budget: part of the full plan of swe-grpo-run1.md, **18.6 GPU-hours** (decided 2026-12-02; GPUs 4 and 5 are free overnight). This stage is
-  5.4 of them (730 trials at the assumed 135 per hour, GPU 5 only).
+- Budget: part of the full plan of swe-grpo-run1.md, an **estimated 26 GPU-hours with a hard cap of 32** on GPUs 4 and 5 (the 18.6 decided on 2026-12-02 was re-estimated, see the Amendment; GPUs 4 and 5 are free overnight). This stage is
+  8.1 of them (730 trials at the assumed 90 per hour, GPU 5 only).
 - RL-safe SWE tasks (no answer in the git history, prebuilt images that run under `inference_only`, graded in a fresh container): merged in
   PR #21; the validation tasks no longer leak their answer through the image.
 - `agentlab images` for the 224 tasks (Pi 1.5.2 layer). The baseline does not need the OpenEnv server.
