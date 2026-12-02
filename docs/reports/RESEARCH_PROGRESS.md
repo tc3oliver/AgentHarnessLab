@@ -8,7 +8,7 @@ never committed.
 
 | Area | Status |
 |---|---|
-| Evaluation | Harbor runner, prebuilt images, Git and Hugging Face dataset loaders (PR #4), devbench (30 tasks), request-level performance monitoring |
+| Evaluation | Harbor runner, prebuilt images, Git and Hugging Face dataset loaders (PR #4), devbench (30 tasks plus a 10-task hard tier), request-level performance monitoring |
 | Models served | Qwen3.8-27B `37561816e66b` with the reference Pi adapter `41396a9f14d9` as a LoRA module, vLLM 0.33.0 ROCm, one MI325X |
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); no training run that is meant to improve the model yet |
@@ -21,7 +21,8 @@ never committed.
   the index to render node table: `~/HOST.md` on the host. GPU numbers here are
   amd-smi indices (amd-smi 4 and 5 are HIP 5 and 7, renderD168 and renderD184). GPUs 0-3 are production: never use
   them. GPUs 6 and 7 run mct-ai-stack and another team's services: ask the host owner first. As of 2026-12-02 GPUs 4
-  and 5 are both free (the diarization worker moved to GPU 7 that day); check before every run.
+  and 5 are not used by anyone else (the diarization worker moved to GPU 7 that day); GPU 5 is in use by `hard-r2`
+  until it finishes. Check before every run.
 - **`docker0` (172.17.0.1) was missing on mi325 after the move and was recreated on 2026-12-02**; plain `docker run`
   and `BRIDGE=1` work again. If Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
 - **Left over from 2026-11-26, cleaned up on 2026-12-02:** the old monitoring proxy and sampler were stopped, the
@@ -70,7 +71,7 @@ never committed.
 - **Pi adapter vs Pi base, paired by task:** mean difference +0.10, bootstrap 95% CI [-0.07, +0.33]; adapter better on
   2 tasks, base better on 1, 7 tied; sign test p = 1.0. Almost all of the difference is one task,
   `hard-tablib-dbf-df-ods` (0/3 → 3/3). **No difference shown.** The adapter does use about a fifth of the input tokens
-  and half the tool calls, as on the original 30 tasks.
+  and half the tool calls (same direction as on the original 30 tasks, where it used a third of the input tokens).
 - **OpenCode vs Pi (both base), paired by task:** mean difference +0.03 (OpenCode minus Pi), bootstrap 95% CI
   [-0.17, +0.23]; OpenCode better on 2 tasks, Pi on 1, 7 tied; sign test p = 1.0. **No difference shown.** OpenCode used about twice Pi's input tokens.
 - **The tier no longer saturates:** 73-83% against 124/126 and 59/60 for test-repair and refactoring on the original
