@@ -1,14 +1,58 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run. Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day, still before any run (see the Amendment below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
+## Amendment 2026-12-02 (before any run)
+
+After this plan was written, PR #21 rebuilt the SWE tasks and PR #19/#20 changed how rollouts are networked and graded. Nothing was run under the
+first draft. The hypothesis, the success criteria, the hyperparameters, the stop conditions already listed (plus the one below) and the band rule
+are **unchanged**; the pools are re-drawn by the same rule and the numbers in this document are the new ones.
+
+**What changed, and why**
+- **Verifier redesign (PR #21).** The task is graded in a fresh, no-network container of its image, fed only the files the agent changed
+  (`environment_mode = "separate"`, collect + artifacts), by a `verify.py` that owns `reward.json` (`reward`, `forbidden`, `suspicious`). The agent's
+  container cannot touch the grading. Under `inference_only` the network of both containers is closed (PR #16 forwarder to the capture proxy only).
+- **Exclusions (PR #21).** Other benchmarks' repositories, copyleft repositories, tasks that cannot verify or need a rebuild and others are removed
+  (docs/DATASETS.md): SWE-Gym 1,790 tasks / 9 repositories (train 1,649 / 8, validation 141 / dask/dask), SWE-smith-py 36,590 / 106 (train
+  33,832 / 100). The split was drawn again with the same seed and fraction (20261202, 0.1); the old hashes are void.
+- **Tasks with unrecorded test ids** (`unrecorded_ids`) are skipped by the pools (465 SWE-Gym and 385 SWE-smith candidates) because their verifier would
+  have to guess the tests.
+
+**New pools and strata** (same rules and seed; `rl/grpo-swe/selections-v2/`)
+
+| | First draft | Now |
+|---|---|---|
+| SWE-Gym pool, 10 per repository | 100 tasks of 10 repositories, `8e39a93e…` | **80** tasks of 8, `sha256:c50cad1dc8f6d9a810fb2dfe18c4eb912988b1350426cf0d7d14fa5a0e560907` |
+| SWE-smith-py pool, 1 per repository, first 60 by hash | 60 tasks, `fd1f17dd…` | **60** tasks of 60, `sha256:f9c1a2b05edc4689c67abf15ac55a38510cdd98538279b320d1dbf23d3543dbe` |
+| Pool | 160 tasks, 70 repositories | **140** tasks, 68 repositories (61 of the 100 SWE-Gym tasks are again in the pool) |
+| Screening | 480 rollouts | **420** |
+| Stratum A (baseline) | 145 | **141** (`tasks_hash` `sha256:56780178…`) |
+| Stratum B (baseline) | 98 (7 repositories) | **83** (6; the dask/dask smith tasks no longer exist, see the baseline plan) |
+
+The band gate of 48 tasks is **not changed** (it is a decision floor, not derived from a result): with 140 tasks it now needs a band of 34% of the
+pool instead of 30%, and the one extension by the next tasks in hash order is still allowed.
+
+**What the RL path does now (PR #20)**
+- Every rollout gets two /28s of `trial_subnets` (the agent's and the verifier's) and its own hard-linked copy of the staged task (`TrialNetworks`); so
+  with 16 rollouts in flight, 32 /28s.
+- A verifier that **started and failed** (no reward file, parse error, timeout, a failed download or upload) is reward 0 with `verifier_failed` 1, decided by
+  state, not dropped; a verifier that never started is unscored. The evaluation runner keeps `verifier_error` unscored on purpose (docs/RL_GUIDE.md).
+- **New stop condition:** more than 5% of the last 50 rollouts with `verifier_failed` stops the run (`STOP_INFRA`): it can be infrastructure as much as the policy.
+- `<out>/rollouts.jsonl` has one line per rollout (`status`, `reward`, `forbidden`, `suspicious`, `verifier_failed`, `exit_code`, `task_index`); the training reward
+  is `reward` alone, `suspicious` and `forbidden` are for analysis (`forbidden` already makes `reward` 0 inside `verify.py`).
+
+**Time and budget.** A trivial rollout through the OpenEnv path measured about **46 s** with no model time (both sandboxes and sidecars, the collect
+step, the grading). The first draft's 150 per hour at 16 in flight (384 s per slot) did not include that; the plans use **135 per hour** (384 s + 46 s). S1 and S4
+are 730 trials, 5.4 h each; S2 is 420 rollouts, 3.1 h; with S0 and S3 the total is **18.9 GPU-hours** (18.6 before): a decision for the lead, not made here. The
+number is replaced by the baseline's G0 measurement as before.
+
 ## Hypothesis
 
 H: a LoRA trained with GRPO on Pi rollouts of SWE training tasks raises Pi's solve rate on the held-out SWE-Gym
-validation tasks (stratum A of the baseline: 145 dask/dask tasks) above the base model's.
+validation tasks (stratum A of the baseline: 141 dask/dask tasks) above the base model's.
 
 This is the first run that is meant to improve the model. The pilot (rungs 1-5) proved the plumbing on 12 smoke tasks and
 showed no learning, by design.
@@ -18,7 +62,7 @@ showed no learning, by design.
 GPU amd-smi 4 (renderD168, HIP 5) for the trainer, GPU amd-smi 5 (renderD184, HIP 7) for vLLM. Nothing else; GPUs 0-3, 6
 and 7 are never used. Check both are idle before every stage (`~/HOST.md`, `amd-smi`).
 
-Stage sizes are in trials; the times assume **150 trials or rollouts per hour with 16 in flight**. That is an assumption
+Stage sizes are in trials; the times assume **135 trials or rollouts per hour with 16 in flight** (150 in the first draft, before every trial had a verifier container, see the Amendment). That is an assumption
 (`hard-r2` did about 100 per hour with 8 in flight on shorter tasks), to be replaced by the measurement of the baseline's gate
 G0. The GPU is shared with other people's work and with `hard-r4`, so no stage runs at the 64 in flight of the first draft,
 and the stages run one after another: S1 and S2 never overlap.
@@ -26,16 +70,16 @@ and the stages run one after another: S1 and S2 never overlap.
 | Stage | Size | GPUs | Wall | GPU-hours |
 |---|---|---|---|---|
 | S0 smoke: 3 training steps on 8 band tasks; step time, rollout length, memory | 3 steps | 4 + 5 | 0.5 h | 1.0 |
-| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 776 trials | 5 | 5.2 h | 5.2 |
-| S2 screening of the pool (3 attempts) | 480 rollouts | 5 | 3.2 h | 3.2 |
+| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 730 trials | 5 | 5.4 h | 5.4 |
+| S2 screening of the pool (3 attempts) | 420 rollouts | 5 | 3.1 h | 3.1 |
 | S3 training (2 h wall limit, stops itself 15 min earlier) | | 4 + 5 | 2 h | 4.0 |
-| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 776 trials | 5 | 5.2 h | 5.2 |
-| **Total** | | | | **18.6** |
+| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 730 trials | 5 | 5.4 h | 5.4 |
+| **Total** | | | | **18.9** |
 
-**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours**, with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
+**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours** (18.9 after the amendment: 0.3 more, from the slower per-trial time and fewer tasks together), with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
 chosen knowing that. Kept for reference, the smaller option:
-- **Reduced plan, 12.8 GPU-hours:** S1 base only on A twice (290 trials, 1.9 h); S2 on the SWE-Gym half of the pool only (100 tasks, 300
-  rollouts, 2.0 h); S0 and S3 as above; S4 on A only (580 trials, 3.9 h). Drops the adapter question (H1 of the baseline plan),
+- **Reduced plan, 13.1 GPU-hours:** S1 base only on A twice (282 trials, 2.1 h); S2 on the SWE-Gym half of the pool only (80 tasks, 240
+  rollouts, 1.8 h); S0 and S3 as above; S4 on A only (564 trials, 4.2 h). Drops the adapter question (H1 of the baseline plan),
   stratum B and the SWE-smith tasks from training.
 If measured throughput is below the assumption, the cut order of the baseline plan applies first, and S3 is never shortened to
 pay for an earlier stage.
@@ -43,17 +87,17 @@ pay for an earlier stage.
 ## Data
 
 Training tasks come only from the **train** part of the repository split (`datasets/splits/*-seed20261202-f0.1.json`), which
-shares no repository with the validation carve-out (docs/DATASETS.md): SWE-Gym train has 10 repositories (2,293 tasks),
-SWE-smith-py train 117 (43,432 tasks). Task #13's RL-safe images are required (no answer in the git history; prebuilt
+shares no repository with the validation carve-out (docs/DATASETS.md): SWE-Gym train has 8 repositories (1,649 tasks),
+SWE-smith-py train 100 (33,832 tasks). The RL-safe tasks of PR #21 are required (no answer in the git history; prebuilt
 images; `inference_only`).
 
 1. **Pool** (rule fixed now, by hash, not by outcome), `training.selection pool`, seed 20261202:
-   - SWE-Gym: 10 tasks of each of the 10 repositories = 100 tasks (`selections/pool-swegym.json`, `sha256:8e39a93e…`);
+   - SWE-Gym: 10 tasks of each of the 8 repositories = 80 tasks (`selections-v2/pool-swegym.json`, `sha256:c50cad1d…`);
    - SWE-smith-py: 1 task of each of 60 repositories (the 60 first in the hash order of repository names) = 60 tasks
-     (`pool-swesmith.json`, `sha256:fd1f17dd…`).
-   160 tasks, 70 repositories, no more than 10 per repository. Fixed by construction so that no repository, and none
-   of the 2,293 + 43,432, can dominate.
-2. **Screening** (S2): the base model, 3 attempts per pool task, 480 rollouts, 16 in flight at most, through the same OpenEnv server, harness
+     (`pool-swesmith.json`, `sha256:f9c1a2b0…`).
+   140 tasks, 68 repositories, no more than 10 per repository. Fixed by construction so that no repository, and none
+   of the 1,649 + 33,832, can dominate. Tasks with unrecorded test ids are skipped (465 and 385 candidates).
+2. **Screening** (S2): the base model, 3 attempts per pool task, 420 rollouts, 16 in flight at most, through the same OpenEnv server, harness
    and sandbox policy as training (`scripts/rl/screen_swe.py`, `purpose=eval`, temperature 1.0, full vocabulary, the
    training sampling). `agentlab eval` is not used: it rejects train splits, correctly.
 3. **Band** (S2 → S3), rule fixed now: keep a task if it was solved at least once and not every time among its ≥ 3 graded
@@ -126,14 +170,14 @@ Advantages are TRL's group-relative ones.
 
 Validation is never used for training or for choosing the task pool.
 - **Primary:** the **final checkpoint** (`out/<name>/final`, else the last saved step) on stratum A, with the baseline's
-  configuration (same 145 tasks, 2 attempts, sampling 0.8 / top_k 20, Pi 1.5.2, `inference_only`), served as a LoRA module on
+  configuration (same 141 tasks, 2 attempts, sampling 0.8 / top_k 20, Pi 1.5.2, `inference_only`), served as a LoRA module on
   the S1 server. **A fresh base run goes alongside it** (S4): the same tasks, the same server build, at the same time and with the
   same concurrency (8 each), and the comparison is against that run, not against S1's base, whose load and time differ. S1's base is
   for feasibility (H3) and the adapter question only.
 - Choosing a checkpoint by its validation score would use validation for selection with no data left to confirm it, so the final
   checkpoint is the one that counts. A middle checkpoint (the one nearest half of the steps trained) is evaluated on stratum A only,
   with the same fresh base, and reported as exploratory.
-- Stratum B (98 SWE-smith validation tasks) for the final checkpoint as a guardrail, not as a criterion.
+- Stratum B (83 SWE-smith validation tasks) for the final checkpoint as a guardrail, not as a criterion.
 
 ## Success criteria
 
@@ -187,14 +231,14 @@ Whether TRL's async trainer honours `should_training_stop` and `should_save` is 
 
 ## Artifacts (not in git)
 
-`rl/grpo-swe/`: `selections/` (hashed task lists), `staged-*` (staged task directories), `out/<name>/` (checkpoints, `log_history.json`,
+`rl/grpo-swe/`: `selections-v2/` (hashed task lists; the first draft's `selections/` are kept), `staged-*` (staged task directories), `out/<name>/` (checkpoints, `log_history.json`,
 `STOPPED` with the reason if a condition fired), `screen/` (screening `results.jsonl`), `logs/` (trainer, OpenEnv server, vLLM),
 the evaluation run directories and the analysis. Adapters are not committed. Hash and path of the final adapter are written
 into the log entry.
 
-## Order of work once task #13 has landed
+## Order of work (the RL-safe tasks of PR #21 have landed)
 
-1. Build prebuilt images for the 243 validation tasks and the 160 pool tasks (`agentlab images`).
+1. Build prebuilt images for the 224 validation tasks and the 140 pool tasks (`agentlab images`).
 2. Serve vLLM on GPU 5 (AITER, `--enable-lora --max-lora-rank 32`, the monitoring proxy). Run G0 of the baseline and the egress probe.
 3. S1: both baseline configs (8 in flight each). Then, not at the same time, S2: the OpenEnv server with the staged pool
    (`serve_openenv.sh`), `MODE=screen run_grpo_swe.sh`; `training.selection band` → `selections/band.json`; check the 48-task gate.

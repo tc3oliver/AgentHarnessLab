@@ -1,7 +1,47 @@
 # Plan: Pi base vs Pi + pi-adapted on the SWE validation carve-out
 
-Pre-registered 2026-12-02, before any run. Status: **planned, not run**. Code `grpo-swe` branch. Experiment
+Pre-registered 2026-12-02, before any run; amended the same day, still before any run (see the Amendment below). Status: **planned, not run**. Code `grpo-swe` branch. Experiment
 directory (outside git): `/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`.
+
+## Amendment 2026-12-02 (before any run)
+
+After this plan was written, PR #21 rebuilt the SWE tasks and PR #19/#20 changed how trials are networked and graded. Nothing was run
+under the first draft. Hypotheses H1-H3, the success criteria, the stop conditions, the sampling and the analysis are **unchanged**; the
+sample is re-drawn by the same rule and the numbers below replace the first draft's.
+
+**What changed, and why**
+- **Verifier redesign (PR #21).** Every task is graded in a fresh container of its image with no network, from the files the agent changed
+  (`[verifier] environment_mode = "separate"`, `[[verifier.collect]]`, `[[artifacts]]`), so a process the agent leaves running cannot touch the
+  grading. A trial now starts two sandboxes (the agent's and the verifier's, each with its own egress sidecar).
+- **Exclusions (PR #21).** Repositories of other benchmarks, copyleft repositories, tasks whose environment cannot verify, tasks that need a
+  rebuild, tasks whose patched file holds the graded tests and others were removed from the dataset (docs/DATASETS.md): SWE-Gym 2,438 → 1,790
+  tasks (9 repositories), SWE-smith-py 50,908 → 36,590 (106). The split was drawn again over the new task lists with the same seed and fraction (20261202, 0.1).
+- **Unrecorded test ids.** Tasks whose inexact test ids have no recorded node ids are skipped by the RL pools; the evaluation selections
+  skip none (`unrecorded_ids_skipped: 0`).
+
+**New sample** (same commands, same seed and per-repository cap, `--dataset` now `out-final`; selection files in `rl/grpo-swe/selections-v2/`)
+
+| | First draft | Now |
+|---|---|---|
+| A, SWE-Gym validation (dask/dask) | 145 tasks, `6cd15f5a…` | **141** tasks, selection `a8c4eaf4…`, `tasks_hash` `sha256:5678017840abd2f7a75d28e2a140aa75ebd2ab3afea45e88b17f31bd371183f1`; 141 of the 145 are the same tasks, 4 left the dataset |
+| B, SWE-smith-py validation | 98 tasks of 7 repositories, `06b1c347…` | **83** tasks of 6, selection `47f148a3…`, `tasks_hash` `sha256:7d43d65cef34080a4da14a58ed6dfddf6eff1f57fe508848d9e5b9f3aae2492c` |
+| Validation tasks | 243 | **224** |
+| Trials (A twice, B once, two conditions) | 776 | **730** |
+
+How B's 98 became 83: the 15 SWE-smith dask/dask tasks are gone (all 336 SWE-smith dask/dask tasks were removed from the dataset by PR #21's exclusions), and two gpxpy tasks left the dataset, so the next two in hash order replaced them; the other 81 are the same as before. The 83 are: grafanalib,
+gpxpy, pyparsing, python-docx and isodate 15 each, usaddress 8. Dask now appears only in A. The stratum split data is in `configs/datasets/*-val-eval.yaml`
+(split file hashes `a649c603…` and `27338f71…`).
+
+**Time, budget and concurrency with the verifier container**
+- A measured trivial rollout (Pi, a scripted endpoint, a prebuilt image, both sandboxes, the OpenEnv path of PR #20) takes about **46 s** with no model
+  time in it. That fixed cost is paid by every trial and is now the agent's sandbox, its sidecar, the verifier's sandbox and sidecar and the collect step.
+  The first draft's 150 trials per hour at 16 in flight (384 s per slot) did not include it; the plans now use **135 per hour** (384 s + 46 s per
+  slot). It is still an assumption, replaced by the measurement of G0, which now also records the median time between the end of the agent and the
+  verifier's result. 730 trials at 135 per hour take about **5.4 h** (first draft: 776 at 150, 5.2 h).
+- **Networks:** each trial holds two /28s of `runner.trial_subnets` (its own and the verifier's, docs/EVALUATION_GUIDE.md), so 8 in flight per condition are
+  16 /28s, and the 16 in flight of the stage are **32** of the 4,096 of `10.231.0.0/16`. The runner checks that many are free before it starts.
+  `hard-r4` uses the same pool; the leases are locked per subnet, so the runs do not collide.
+- The egress probe of G0 is unchanged; the verifier container has no network at all, which `images.check_network` and the staging enforce.
 
 ## Purpose
 
@@ -17,16 +57,16 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
 
 | Stratum | Source | Rule | Tasks | Repositories | Config |
 |---|---|---|---|---|---|
-| A, primary | SWE-Gym validation | every task of the carve-out | 145 | dask/dask | `configs/datasets/swegym-val-eval.yaml` (`tasks_hash` `sha256:6cd15f5a…`) |
-| B, secondary | SWE-smith-py validation | at most 15 tasks per repository, taken in the order of `sha256("20261202:<task id>")` | 98 | 7 (dask/dask, gweis/isodate, pyparsing/pyparsing, python-openxml/python-docx, tkrajina/gpxpy, weaveworks/grafanalib: 15 each; datamade/usaddress: 8, all it has) | `configs/datasets/swesmith-py-val-eval.yaml` (`sha256:06b1c347…`) |
+| A, primary | SWE-Gym validation | every task of the carve-out | 141 | dask/dask | `configs/datasets/swegym-val-eval.yaml` (`tasks_hash` `sha256:56780178…`) |
+| B, secondary | SWE-smith-py validation | at most 15 tasks per repository, taken in the order of `sha256("20261202:<task id>")` | 83 | 6 (gweis/isodate, pyparsing/pyparsing, python-openxml/python-docx, tkrajina/gpxpy, weaveworks/grafanalib: 15 each; datamade/usaddress: 8, all it has) | `configs/datasets/swesmith-py-val-eval.yaml` (`sha256:7d43d65c…`) |
 
-- Made with `python -m agent_harness_lab.training.selection eval` (selection files in `selections/`, hashed). Re-running
+- Made with `python -m agent_harness_lab.training.selection eval` (selection files in `selections-v2/`, hashed; the first draft's `selections/` are kept for the record). Re-running
   it gives the same files.
 - Why these sizes: A is the whole carve-out, so there is no sampling to argue about. B is capped at 15 per repository so
-  that one repository (python-docx has 1,686 of the 3,346 SWE-smith validation tasks) cannot dominate a synthetic-bug stratum; 15 is the number that keeps
+  that one repository (python-docx has the largest share of the 2,758 SWE-smith validation tasks) cannot dominate a synthetic-bug stratum; 15 is the number that keeps
   the total near what two conditions can run in the budget (below). Neither number was chosen after seeing a result.
-- A and B are reported separately and never pooled: A are real issues, B are injected bugs, and dask appears in both.
-- 243 tasks. Pi 1.5.2 (`configs/harnesses/pi-reference.yaml`), Harbor 0.27.0, prebuilt images, `sandbox_network:
+- A and B are reported separately and never pooled: A are real issues, B are injected bugs.
+- 224 tasks, every one graded in a fresh no-network verifier container. Pi 1.5.2 (`configs/harnesses/pi-reference.yaml`), Harbor 0.27.0, prebuilt images, `sandbox_network:
   inference_only` (the default).
 
 ## Conditions and attempts
@@ -36,7 +76,7 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
 | base | `configs/experiments/swe_baseline_base.yaml` | `swe_baseline_b_base.yaml` | `Qwen/Qwen3.8-27B` `37561816e66b` |
 | adapter | `swe_baseline_adapter.yaml` | `swe_baseline_b_adapter.yaml` | same, LoRA module `pi-adapted` (`41396a9f14d9`) |
 
-- Per condition (145 × 2 + 98 × 1) = 388 trials, **776 in all**. (The first draft had 2 attempts on both strata, 972 trials; B
+- Per condition (141 × 2 + 83 × 1) = 365 trials, **730 in all**. (The first draft had 2 attempts on both strata, 972 trials; B
   is a guardrail, and one attempt per task is what its size allows.) The runner has one `n_attempts` per run, hence a config
   per stratum. The four runs go one after another per stratum (A pair together, then the B pair together).
 - Sampling `temperature 0.8, top_p 1.0, top_k 20, thinking off` (as `hard-r2`); the checkpoint evaluation in
@@ -71,14 +111,16 @@ hold, per condition, else stop, fix and repeat G0:
   server is saturated, and a timeout is then a measurement of the queue;
 - **server load:** from the monitor's `samples.jsonl`, `vllm_queued_requests` above 0 in no more than 10% of samples, and no increase of the
   preemption count;
-- **throughput** is measured: trials per hour at 16 in flight. The plans assume **150 per hour** (an assumption: `hard-r2` did about
-  100 per hour with 8 in flight on shorter tasks). 776 trials then take about 5.2 h on one GPU. If it is below 100 per hour, cut in
+- **verifier phase:** the median time from the end of the agent to the verifier's result is recorded (the verifier container's start, the collect step and
+  the grading), and no trial's verifier fails to start more than 3% of the time;
+- **throughput** is measured: trials per hour at 16 in flight. The plans now assume **135 per hour** (an assumption: `hard-r2` did about
+  100 per hour with 8 in flight on shorter tasks, and 150 was assumed before each trial had a verifier container of its own; see the Amendment). 730 trials then take about 5.4 h on one GPU. If it is below 100 per hour, cut in
   this order and record it before continuing: B to one attempt (no second attempt run); then A to the first 100 tasks in selection
   order. Never cut one condition alone.
 
 ## Success criteria, stop conditions
 
-- **The baseline is valid** if ≥ 95% of the 776 trials are graded (not infra or verifier errors) in each condition and
+- **The baseline is valid** if ≥ 95% of the 730 trials are graded (not infra or verifier errors) in each condition and
   no task has all trials ungraded.
 - **Stop** (stop the runs and the server, write what happened): infra errors > 10% of any 100 consecutive trials; **timeouts > 5% of any
   100 consecutive trials**; the egress probe ever succeeds; GPU 5 claimed by another user or any production GPU affected (check
@@ -92,8 +134,8 @@ Per condition and stratum: solved / graded with Wilson 95%, per-task rates, toke
 Paired comparison as in H1, also for stratum B (first attempts) and per repository of B. No pooling of A and B. The analysis script is the
 one used for `hard-r2` (`devbench/analysis/analyze.py`) plus the paired bootstrap; its output goes next to the run.
 Power, stated as an assumption: if the per-task difference in rate has a standard deviation near 0.3 (hard-r2: about 0.4
-over 10 hard tasks), 145 tasks give a standard error near 0.025, so a true difference of about 0.06 is detectable; a
-smaller one is not, and B (98 tasks, 7 repositories) is weaker still.
+over 10 hard tasks), 141 tasks give a standard error near 0.025, so a true difference of about 0.06 is detectable; a
+smaller one is not, and B (83 tasks, 6 repositories) is weaker still.
 
 ## Artifacts (not in git)
 
@@ -104,7 +146,7 @@ summarised in a log entry of `docs/reports/RESEARCH_PROGRESS.md` by the lead; th
 ## Before it can run
 
 - Budget: part of the full plan of swe-grpo-run1.md, **18.6 GPU-hours** (decided 2026-12-02; GPUs 4 and 5 are free overnight). This stage is
-  5.2 of them (776 trials at the assumed 150 per hour, GPU 5 only).
-- Task #13 (RL-safe SWE tasks: no answer in the git history, prebuilt images that run under `inference_only`). Until
-  then the validation tasks leak their answer through the image.
-- `agentlab images` for the 243 tasks (Pi 1.5.2 layer). The baseline does not need the OpenEnv server.
+  5.4 of them (730 trials at the assumed 135 per hour, GPU 5 only).
+- RL-safe SWE tasks (no answer in the git history, prebuilt images that run under `inference_only`, graded in a fresh container): merged in
+  PR #21; the validation tasks no longer leak their answer through the image.
+- `agentlab images` for the 224 tasks (Pi 1.5.2 layer). The baseline does not need the OpenEnv server.
