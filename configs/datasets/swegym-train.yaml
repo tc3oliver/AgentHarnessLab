@@ -3,9 +3,9 @@ source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/ou
 split: train
 license: MIT
 redistributable: false
-tasks_hash: sha256:5334887bb345d391c78e0af721d46c12a9de0dff4ce0c900ddb472ee62f5a4e9
+tasks_hash: sha256:0dc9f42afc35e4054a0df4cc6ef6decc25e86cf12a6b571bfdec76ba50d76483
 notes: >-
-  2163 tasks, 10 repositories, from SWE-Gym/SWE-Gym @ bb94ed9e39bb. Harbor tasks built by
+  1790 tasks, 9 repositories, from SWE-Gym/SWE-Gym @ bb94ed9e39bb. Harbor tasks built by
   configs/datasets/swe-train/prepare.py (not in git; rebuild it, the hash must match). Repositories of
   SWE-bench Pro, Terminal-Bench 2.1 and devbench, copyleft repositories, repositories whose environment cannot
   verify a task, and tasks that need a rebuild or have no image are removed (counts in docs/DATASETS.md).

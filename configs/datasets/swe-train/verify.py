@@ -10,7 +10,7 @@ data (the agent is root in the container that made it). Steps:
 
 1. remove any reward file and write `reward.json` with reward 0, so a crash or a timeout of this script is a 0;
 2. check the tar: a regular file with a safe relative name that stays inside the repository, no special mode bits, not a new
-   top-level module that would shadow an installed one. Test files and directories, dot files and caches are ignored (not
+   top-level module that would shadow an installed one is not applied. Test files and directories, dot files and caches are ignored (not
    applied, not punished: an agent may add tests). These make the reward 0 and `forbidden` 1, and nothing is run:
    conftest.py, pytest and packaging configuration (pytest.ini, tox.ini, setup.cfg, pyproject.toml, setup.py), pytest.py,
    sitecustomize.py, usercustomize.py, `.pth`, compiled files, `*.dist-info`, `*.egg-info`, `*.egg` (an `entry_points.txt` can
@@ -152,6 +152,8 @@ def apply_changes(config, repo=None, artifacts=None):
     """Check and extract the agent's changed files. Returns what was applied, ignored, refused, and the flags."""
     repo, artifacts = repo or REPO, artifacts or ARTIFACTS
     protected = set(config.get("restore", [])) | set(config.get("delete", []))
+    # every file that holds a test that is graded, whatever its name (tests.py, app/tests.py, unittests/...)
+    protected |= {i.split("::")[0] for i in config.get("FAIL_TO_PASS", []) + config.get("PASS_TO_PASS", [])}
     stats = {"applied": [], "ignored": [], "refused": [], "deleted": [], "suspicious": []}
     archive = os.path.join(artifacts, "changes.tar")
     pending = []
@@ -175,7 +177,9 @@ def apply_changes(config, repo=None, artifacts=None):
                     elif not os.path.realpath(os.path.join(repo, rel)).startswith(base + os.sep):
                         stats["refused"].append("%s (leaves the repository)" % rel)
                     elif shadows(rel, repo):
-                        stats["refused"].append("%s (would shadow an installed module)" % rel)
+                        stats["ignored"].append(
+                            rel
+                        )  # a stray profile.py or test.py: not applied, not punished
                     else:
                         total += member.size
                         if total > MAX_BYTES:
@@ -339,7 +343,10 @@ def kill_grader_processes():
 
 
 def drop_privileges():
-    """Applied in the pytest child: no supplementary groups, then the unprivileged uid and gid."""
+    """Applied in the pytest child: no new privileges (setuid binaries cannot elevate), no groups, then the uid."""
+    import ctypes
+
+    ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0)  # PR_SET_NO_NEW_PRIVS
     os.setgroups([])
     os.setgid(GRADER_ID)
     os.setuid(GRADER_ID)

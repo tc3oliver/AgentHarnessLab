@@ -5,9 +5,9 @@ counts and the checks that were run). The task directories are generated, not st
 
 | Config | Source (pinned) | Tasks | Repositories |
 |---|---|---|---|
-| `swegym-train.yaml` | `SWE-Gym/SWE-Gym` @ `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | 2,163 (of 2,438) | 10 |
-| `swesmith-py-train.yaml` | `SWE-bench/SWE-smith-py` @ `77cab9055d42ab4a5c25c89a8f937096db13558e` | 37,014 (of 50,908) | 108 (of 131) |
-| `*-train-sample.yaml` | twenty tasks of the above | 20 each | 10 and 20 |
+| `swegym-train.yaml` | `SWE-Gym/SWE-Gym` @ `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | 1,790 (of 2,438) | 9 |
+| `swesmith-py-train.yaml` | `SWE-bench/SWE-smith-py` @ `77cab9055d42ab4a5c25c89a8f937096db13558e` | 36,590 (of 50,908) | 106 (of 131) |
+| `*-train-sample.yaml` | twenty tasks of the above | 20 each | 9 and 20 |
 
 Both run under Harbor 0.27.0 with `runner.sandbox_network: inference_only` (the default): nothing needs the network at
 trial time, the images work with `agentlab images` (prebuilt harness images), and the verifier runs in a fresh container that the agent cannot alter.
@@ -79,6 +79,6 @@ the 1,800 s start timeout.
 ## Known limits
 
 - The code under test runs in the pytest process. A fix that detects pytest or patches `_pytest` is not stopped, so RL needs a reward-hacking monitor (docs/DATASETS.md).
-- Calibration came from oracle runs of 2 to 6 tasks per repository, then a final sweep of one more task per repository (114/114 solved). A few tasks whose
+- Calibration came from oracle runs of 2 to 6 tasks per repository, then a final sweep of one more task per repository (115/116 solved, the failure made MONAI broken). A few tasks whose
   reference solution fails in the sandbox may remain; they give reward 0 whatever the agent does.
 - The leak check cannot see fixed code under other file names, nor what the model memorised.

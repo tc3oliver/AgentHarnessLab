@@ -339,13 +339,14 @@ def test_a_pool_skips_tasks_whose_inexact_ids_have_no_recorded_nodeids(
         json.dumps({"unrecorded_ids": False, "expanded": {"t[x": ["t[x1]"]}})
     )
     (root / task_id("acme/alpha", 3) / "tests" / "config.json").write_text("not json")
-    assert sel.unrecorded_ids(config, split.train.task_ids) == marked
+    broken = {task_id("acme/alpha", 3)}  # unreadable or invalid: fail closed
+    assert sel.unrecorded_ids(config, split.train.task_ids) == marked | broken
 
     pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
-    assert not marked & set(pool.task_ids) and pool.rule["unrecorded_ids_skipped"] == 2
-    assert len(pool.task_ids) == len(split.train.task_ids) - 2
+    assert not (marked | broken) & set(pool.task_ids) and pool.rule["unrecorded_ids_skipped"] == 3
+    assert len(pool.task_ids) == len(split.train.task_ids) - 3  # tasks without a config.json stay
     everything = sel.sample("pool", config, split, "train", seed=3, per_repo=None, include_unrecorded=True)
-    assert marked <= set(everything.task_ids) and everything.rule["unrecorded_ids_skipped"] == 0
+    assert (marked | broken) <= set(everything.task_ids) and everything.rule["unrecorded_ids_skipped"] == 0
     evaluation = sel.sample("eval", config, split, "train", seed=3, per_repo=None)
     assert marked <= set(
         evaluation.task_ids

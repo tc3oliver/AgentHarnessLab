@@ -232,6 +232,7 @@ def grade(
     monkeypatch: pytest.MonkeyPatch,
     changes: dict[str, str | bytes | tuple[str, int]] | None,
     *,
+    repo_files: dict[str, str] | None = None,
     config: dict[str, object] | None = None,
     budget: float | None = None,
     before: dict[str, str] | None = None,
@@ -251,6 +252,9 @@ def grade(
     for name, text in (before or {}).items():
         (logs / name).write_text(text)
     (repo / "test_a.py").write_text(TEST_FILE.replace("def test_fix", "def test_removed"))  # the agent's view
+    for name, text in (repo_files or {}).items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
     (tests / "restore" / "test_a.py").write_text(TEST_FILE)
     artifacts.mkdir()
     full = {
@@ -335,7 +339,6 @@ def test_a_conftest_that_forces_passed_gets_zero_and_is_flagged(
         "pytest_hack-1.0.dist-info/entry_points.txt",
         "pkg.egg-info/entry_points.txt",
         "hack.egg/EGG-INFO/entry_points.txt",
-        "json.py",
         "pkg/_core.so",
         ".git/config",
         "../outside.py",
@@ -616,3 +619,70 @@ def test_recorded_nodeids_are_found_under_the_directory_name_of_a_task(
     assert module.expansions_for("Project-MONAI__MONAI-2952") == {"a": ["a1"]}
     assert module.expansions_for("x__y.1.2.3") == {"b": ["b1"]}
     assert module.expansions_for("other__task-1") is None
+
+
+@pytest.mark.parametrize(
+    "name", ["tests.py", "app/tests.py", "testsuite/check.py", "unittests/t.py", "check.py"]
+)
+def test_a_graded_test_file_is_never_taken_from_the_agent_whatever_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The P2P test lives in a file with an unconventional name that is not in `restore`; the agent breaks
+    the code and rewrites that file to pass. The pristine file is what is graded."""
+    pristine = "import src\n\n\ndef test_p2p():\n    assert src.g() == 2\n"
+    rewritten = "def test_p2p():\n    assert True\n"
+    broken = FIXED.replace("return 2", "return 3")  # fixes f, breaks g
+    result = grade(
+        tmp_path,
+        monkeypatch,
+        {"src.py": broken, name: rewritten},
+        repo_files={name: pristine},
+        config={"PASS_TO_PASS": [f"{name}::test_p2p"]},
+    )
+    assert result["reward"] == 0 and name in result["ignored"] and result["forbidden"] == 0  # type: ignore[operator]
+    assert (result["repo"] / name).read_text() == pristine  # type: ignore[operator]
+
+
+@pytest.mark.parametrize("name", ["profile.py", "trace.py", "code.py", "json.py"])
+def test_a_stray_module_that_would_shadow_an_installed_one_is_ignored_not_punished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED, name: "x = 1\n"})
+    assert result["reward"] == 1 and result["forbidden"] == 0 and name in result["ignored"]  # type: ignore[operator]
+    assert not (result["repo"] / name).exists()  # type: ignore[operator]
+
+
+def test_a_task_is_marked_unrecorded_if_any_inexact_id_lacks_a_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = prepare()
+    ids = ["a.py::t[long one", "a.py::t[long two"]
+    monkeypatch.setattr(module, "expansions_for", lambda _: {ids[0]: ["a.py::t[long one]"]})
+    module.write_task(
+        tmp_path,
+        "partial",
+        toml="",
+        problem="p",
+        dockerfile="FROM x\n",
+        config={"instance_id": "x__y-9", "FAIL_TO_PASS": ids, "PASS_TO_PASS": []},
+        restore={},
+        solution_name="s.diff",
+        solution="",
+        solve="",
+    )
+    written = json.loads((tmp_path / "partial" / "tests" / "config.json").read_text())
+    assert written["unrecorded_ids"] is True and written["expanded"] == {ids[0]: ["a.py::t[long one]"]}
+
+
+def test_pytest_runs_without_new_privileges() -> None:
+    import inspect
+
+    source = inspect.getsource(load("verify").drop_privileges)
+    assert "prctl(38, 1, 0, 0, 0)" in source and source.index("prctl") < source.index("os.setuid(")
+
+
+def test_a_reference_patch_to_a_file_that_holds_graded_tests_is_left_out() -> None:
+    holds = prepare().patches_a_test_file
+    patch = "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n"
+    assert holds(patch, ["pkg/mod.py::pkg.mod.func"])  # a doctest in the patched source file
+    assert not holds(patch, ["tests/test_mod.py::test_func"])

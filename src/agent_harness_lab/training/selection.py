@@ -162,18 +162,23 @@ def unrecorded_ids(config: DatasetConfig, task_ids: Iterable[str]) -> frozenset[
 
     The verifier then matches those ids by prefix, so a parametrised case that goes missing is covered by its
     siblings: harmless for evaluation, exploitable under optimisation. `prepare.py` of the SWE datasets marks
-    such a task with `"unrecorded_ids": true` in `tests/config.json`; other sources have no mark.
+    such a task with `"unrecorded_ids": true` in `tests/config.json`; other sources have no mark. A
+    config.json that cannot be read or parsed counts as marked: the task is left out.
     """
     if not isinstance(config.source, LocalSource):
         return frozenset()
     root = Path(config.source.path)
     found = set()
     for task_id in task_ids:
+        path = root / task_id / "tests" / "config.json"
         try:
-            data = json.loads((root / task_id / "tests" / "config.json").read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue  # a dataset that does not carry the mark
         except (OSError, ValueError):
+            found.add(task_id)  # unreadable: fail closed
             continue
-        if isinstance(data, dict) and data.get("unrecorded_ids") is True:
+        if not isinstance(data, dict) or data.get("unrecorded_ids") is True:
             found.add(task_id)
     return frozenset(found)
 

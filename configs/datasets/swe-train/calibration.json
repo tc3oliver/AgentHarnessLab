@@ -18,10 +18,14 @@
    "un33k/python-slugify"
   ],
   "swegym": [
-   "modin-project/modin"
+   "modin-project/modin",
+   "Project-MONAI/MONAI"
   ]
  },
  "ignore_p2p": {
+  "bokeh/bokeh": [
+   "tests/unit/bokeh/io/test_util__io.py::test_detect_current_filename"
+  ],
   "erikrose/parsimonious": [
    "parsimonious/tests/test_benchmarks.py::TestBenchmarks::test_call_vs_inline"
   ],
@@ -42,12 +46,11 @@
    "tests/test_ill_formed.py::test_strict_parser[info8]",
    "tests/test_ill_formed.py::test_strict_parser[info9]"
   ],
-  "project-monai/monai": [
-   "tests/test_compute_meandice.py::TestComputeMeanDice::test_value_0",
-   "tests/test_compute_meandice.py::TestComputeMeanDice::test_value_1"
-  ],
   "pyca/pyopenssl": [
    "tests/test_ssl.py::TestContext::test_set_default_verify_paths"
+  ],
+  "pydantic/pydantic": [
+   "tests/test_types.py::test_default_validators[uuid_check-\u00124Vx\u00124Vx\u00124Vx\u00124Vx-result96]"
   ]
  }
 }

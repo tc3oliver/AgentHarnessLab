@@ -9,6 +9,7 @@ task_names:
   - conan-io__conan-11799
   - conan-io__conan-15514
   - dask__dask-8689
+  - dask__dask-8865
   - dask__dask-9213
   - facebookresearch__hydra-1783
   - facebookresearch__hydra-801
@@ -18,13 +19,12 @@ task_names:
   - iterative__dvc-9676
   - pandas-dev__pandas-51206
   - pandas-dev__pandas-51565
-  - project-monai__monai-2952
-  - project-monai__monai-6955
+  - pydantic__pydantic-5506
   - pydantic__pydantic-6288
   - pydantic__pydantic-8947
   - python__mypy-10864
   - python__mypy-11213
-tasks_hash: sha256:c4836d528c5e7bb11c8662e647c23492efdaab5c748a534857c37cbd81e581de
+tasks_hash: sha256:98d5b068753e98c2ae9f098ee51726550164f83ac4c0a0bb9750dea3d16f452f
 notes: >-
-  Twenty tasks of swegym-train spread over 10 repositories (the first tasks of each repository by a hash of
+  Twenty tasks of swegym-train spread over 9 repositories (the first tasks of each repository by a hash of
   the name), the ones the oracle, nop, leak and image checks in docs/DATASETS.md ran on. Never a result set.

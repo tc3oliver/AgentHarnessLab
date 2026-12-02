@@ -113,6 +113,13 @@ def touches_protected(patch: str) -> bool:
     return any(module.denied(m["b"]) and not module.JUNK.search(m["b"]) for m in DIFF_FILE.finditer(patch))
 
 
+def patches_a_test_file(patch: str, ids: list[str]) -> bool:
+    """The reference patch changes a file that also holds graded tests (doctests in a source file, a README):
+    the verifier never takes such a file from the agent, so the reference solution would not be applied."""
+    tested = {i.split("::")[0] for i in ids}
+    return any(m["b"] in tested for m in DIFF_FILE.finditer(patch))
+
+
 def calibration() -> dict[str, Any]:
     """Results of the oracle runs (calibrate.py): repositories whose environment cannot verify a task, and
     pass-to-pass tests that fail in the sandbox even with the reference solution."""
@@ -131,7 +138,7 @@ def select(
     per_repo: int | None = None,
     start: int = 0,
 ) -> tuple[list[str], dict[str, int]]:
-    frame = read(root, ["instance_id", "repo", "patch"])
+    frame = read(root, ["instance_id", "repo", "patch", "FAIL_TO_PASS", "PASS_TO_PASS"])
     frame["repository"] = frame["repo"].map(repository_of)
     lower = frame["repository"].str.lower()
     counts: dict[str, int] = {"total": len(frame)}
@@ -148,7 +155,16 @@ def select(
     counts["excluded:needs_build"] = int(compiled.sum())
     protected = frame["patch"].map(touches_protected) & ~gone & ~no_img & ~broken & ~pr_mirror & ~compiled
     counts["excluded:protected_paths"] = int(protected.sum())
-    kept = frame[~(gone | no_img | broken | pr_mirror | compiled | protected)]
+    so_far = gone | no_img | broken | pr_mirror | compiled | protected
+    holds_tests = (
+        frame.apply(
+            lambda r: patches_a_test_file(r["patch"], list(r["FAIL_TO_PASS"]) + list(r["PASS_TO_PASS"])),
+            axis=1,
+        )
+        & ~so_far
+    )
+    counts["excluded:patched_file_holds_tests"] = int(holds_tests.sum())
+    kept = frame[~(so_far | holds_tests)]
     counts["kept"] = len(kept)
     chosen = bool(sample or per_repo)
     ids = pick_sample(kept, sample or 0, per_repo, start) if chosen else sorted(kept["instance_id"])
@@ -311,8 +327,9 @@ def write_task(
     (task / "tests" / "test.sh").chmod(0o755)
     shutil.copyfile(HERE / "verify.py", task / "tests" / "verify.py")
     expanded = expansions_for(config["instance_id"])
-    inexact = any(_verifier().problematic(i) for i in config["FAIL_TO_PASS"] + config["PASS_TO_PASS"])
-    unrecorded = inexact and not expanded
+    verifier = _verifier()
+    ids = config["FAIL_TO_PASS"] + config["PASS_TO_PASS"]
+    unrecorded = any(verifier.problematic(i) and i not in (expanded or {}) for i in ids)
     config = dict(
         config,
         restore=sorted(restore),
