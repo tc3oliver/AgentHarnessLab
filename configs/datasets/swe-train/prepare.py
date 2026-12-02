@@ -7,6 +7,8 @@ repository, and adds the `repository` metadata that the leakage audit and `agent
 
     python prepare.py --harbor HARBOR_CHECKOUT --hf HF_ROOT --out OUT [--sample N]
 
+Refuses to run if OUT/swegym or OUT/swesmith-py already holds files; nothing is overwritten.
+
 Output: OUT/swegym/<task>/ and OUT/swesmith-py/<task>/ (Harbor task directories) and OUT/manifest.json.
 """
 
@@ -71,6 +73,9 @@ def select(root: Path, exclude: dict[str, str], sample: int | None) -> tuple[lis
     kept = frame.drop(dropped.index)
     counts["kept"] = len(kept)
     ids = pick_sample(kept, sample) if sample else sorted(kept["instance_id"])
+    for iid in ids:  # ids become directory names below
+        if Path(iid).name != iid or iid in {"", ".", ".."}:
+            raise SystemExit(f"refusing instance_id {iid!r}: not a plain directory name")
     return ids, counts
 
 
@@ -195,6 +200,9 @@ def main() -> None:
     ):
         if args.only not in (None, name):
             continue
+        target = args.out / name
+        if target.exists() and any(target.iterdir()):
+            raise SystemExit(f"{target} is not empty; use a new --out directory (nothing is overwritten)")
         ids, counts = select(args.hf / root, exclude, args.sample)
         names = build(args.harbor, args.hf, args.out / name, ids, revisions[name])
         manifest["sources"][name] = {"counts": counts, "tasks": len(names)}

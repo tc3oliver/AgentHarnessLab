@@ -96,6 +96,7 @@ def test_repository_of() -> None:
 
 
 def test_sample_takes_one_task_per_repository_deterministically() -> None:
+    """Not covered in CI: pandas is not a project dependency, so this is skipped there."""
     pd = pytest.importorskip("pandas")
     frame = pd.DataFrame(
         {
@@ -154,7 +155,7 @@ def test_generated_samples_match_their_pinned_hash_and_have_no_excluded_reposito
     loaded = LocalDataset().load(config)  # raises if the hash differs
     assert tasks_hash(loaded.tasks) == config.tasks_hash and len(loaded.tasks) == 5
     banned = set(prepare().excluded_repositories())
-    assert all(t.repository and t.repository not in banned for t in loaded.tasks)
+    assert all(t.repository and t.repository.lower() not in banned for t in loaded.tasks)
     devbench = load_dataset_config(ROOT / "configs/datasets/devbench.yaml")
     devbench = devbench.model_copy(
         update={

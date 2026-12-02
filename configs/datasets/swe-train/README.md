@@ -56,7 +56,9 @@ Oracle 5/5 and nop 0/5 on both samples with Harbor 0.25.0 (results in docs/DATAS
 ## Known behaviour of the converted tasks
 
 - **The agent can read the answer from git history** in both sources (details in docs/DATASETS.md). Not fixed here.
-- Verifiers and Dockerfiles of both adapters use the network (`apt-get`, `uv`, `git fetch`).
+- Verifiers and Dockerfiles of both adapters use the network (`apt-get`, `uv`, `git fetch`), so the tasks run only
+  with `runner.sandbox_network: open` today. The default `inference_only` needs Harbor 0.27.0 and prebuilt images and
+  is untested with these tasks. The oracle and nop checks ran on Harbor 0.25.0.
 - The SWE-smith adapter names the image `jyangballin/swesmith.x86_64.*`; the dataset says
   `swebench/swesmith.x86_64.*`. For the one image checked, both resolve to the same digest.
 - Run Harbor with `-n 2` or less on the shared host (Docker address pools run out).

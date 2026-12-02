@@ -13,3 +13,4 @@ tasks_hash: sha256:49cb42686102b405a8bf2dad29c5c9dd9067d0d8c8fa127ca638ce01c45cc
 notes: >-
   Five tasks of five repositories (first task of the first five repositories by a hash of the name) of
   swegym-train, for oracle and nop checks and tests. Never a result set.
+  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).

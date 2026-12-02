@@ -11,3 +11,4 @@ notes: >-
   (configs/datasets/swe-train/README.md). The directory is not in git: rebuild it with
   configs/datasets/swe-train/prepare.py. The dataset licence is MIT (card); every task embeds code of an
   upstream repository under that repository's own licence (see repo-licenses.tsv). Not redistributed.
+  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).

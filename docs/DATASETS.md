@@ -130,7 +130,7 @@ Findings from this check:
    so a name whose 32nd character is `.` gives an invalid Docker tag (seen on `pyutils__line_profiler`). `prepare.py` replaces `.` with `-` in directory names.
 4. **The host's Docker ran out of default address pools** (`all predefined address pools have been fully subnetted`) with three trials in parallel next to other
    users' compose projects; use `-n 2` or lower and clean up your own `__env` networks (not `docker system prune`).
-5. Both adapters need network at run time (`apt-get`, `uv`, `git fetch`), and the first pull of a Gym image is several GB (MONAI 5.6 GB).
+5. Both adapters need network at run time (`apt-get`, `uv`, `git fetch`). **These tasks therefore run only with `runner.sandbox_network: open` today.** The default `inference_only` needs Harbor 0.27.0 and prebuilt images, and these steps are untested under it. The oracle and nop checks above ran on Harbor 0.25.0. The first pull of a Gym image is several GB (MONAI 5.6 GB).
 
 **Not yet safe for RL: the agent can read the answer from git history.** Checked on images, no model:
 
