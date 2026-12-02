@@ -55,10 +55,15 @@ never committed.
 | #15 | One Harbor job per trial, up to `n_concurrent` at once; a subnet per trial from `trial_subnets` | `3c3934b` |
 | #16 | One-port forwarder to the inference endpoint; the sandbox allowlist names the forwarder, not the host | `9f0b790` |
 | #17 | Plans and tooling for a SWE baseline eval and a first GRPO run | `27cc8b9` |
+| #18 | Record `hard-r3`/`hard-r4`, PRs 11-17, the tablib analysis and the dataset survey | `e6057e3` |
+| #19 | Separate no-network verifier container per trial, with its own trial subnet | `f4b7de4` |
+| #20 | The GRPO path grades SWE tasks in a separate verifier container (a verifier that started and failed scores 0) | `5813622` |
+| #21 | SWE-Gym and SWE-smith-py tasks made safe for RL: no answer in the image, `verify.py` hardening, exclusions, split drawn again | `dd7f6bc` |
+| #22 | Plans amended after #21: validation strata 141 / 83, pools 80 + 60; budget re-estimated at 26 GPU-hours (25.9) at most 90 trials per hour, hard cap 32 | `b0842f1` |
 
 ## Log
 
-### 2026-12-02: devbench hard tier with the sandbox cut off from the internet (`hard-r3` invalid, `hard-r4` pending)
+### 2026-12-02: devbench hard tier with the sandbox cut off from the internet (`hard-r3`, `hard-r4`, `hard-r5` invalid; `hard-r6` pending)
 
 - **Why:** in `hard-r1`/`hard-r2` the agents could reach PyPI and GitHub, and base Pi fetched upstream tablib in all 13
   `tablib-dbf-df-ods` trials (see the tablib entry below). PR #13 made `inference_only` the default; `hard-r3` repeats `hard-r2` with it.
@@ -80,9 +85,8 @@ never committed.
 
   Some trials hit the limit and were still solved (4 of 36 base, 7 of 23 adapter). A timeout then measures the queue, and the base model, which needs more turns, loses more of them, so the base-versus-adapter gap here
   (22 solved) is mostly that bias. 10 of 10 base and 6 of 10 adapter `tablib-dbf-df-ods` trials timed out. No CI is reported: neither H1 nor H2 is evaluated.
-- **Lesson:** 8 trials in flight on one vLLM server (`hard-r2`) gave normal trial times, 128 did not. `hard-r4` tries 16 (8 per config)
-  and its gate decides whether that is still valid. `n_concurrent: 64` is a ceiling for the runner, not a number to start a shared
-  single-GPU evaluation with.
+- **Lesson:** `n_concurrent: 64` is a ceiling for the runner, not a number to start a shared single-GPU evaluation with. `hard-r4` and `hard-r5` below
+  measured what the server can take (see "Load" below).
 - **`hard-r4`** (`devbench/cfg/hard-r4.yaml` and `hard-r4-adapter.yaml`: the `hard-r3` configs with only `n_concurrent` changed, 64 to 8 each; plan
   `devbench/cfg/hard-r4.PLAN.md`; code `3c3934b`, so also before PR #16). Validity gate before any hypothesis: timeouts at most 5% per condition and a median trial
   at most twice that of `hard-r2` (216 s). "Timeouts" means trials that hit the 1800 s limit whatever their outcome, the stricter count (clarification written 14:26 UTC,
@@ -92,8 +96,25 @@ never committed.
     pattern matched these processes (the "Restart" section of `hard-r4.PLAN.md`); the project's code did not send it.
     31 base and 36 adapter trials had finished (30 and 33 solved; median 317 s and 232 s). That is a part of the run, not analysed, and not pooled.
   - **Relaunched** 2026-12-02 14:18 UTC (`runs/hard-r4`, `runs/hard-r4-adapter`, the same configs and code).
-  - **Result: pending.** *To be filled in when the runs finish: the validity gate, then H1 (paired 95% bootstrap CI over tasks) and H2.*
+  - **Result (relaunch finished 16:31 UTC base, 15:56 UTC adapter): INVALID by the gate** (`hard-r4.PLAN.md`, "Result"). Base: 100 trials, 0 infra errors, 4 reached
+    1800 s (4.0%, passes), median trial 360 s (fails, above 216 s). Adapter: 100, 0 infra, 4 at 1800 s (passes), median 284 s (fails). Cause: load. vLLM had a median 15
+    requests in flight against 4 in `hard-r2`; median request 10.1 s against 4.2 s; decode 9.9 against 25.3 tok/s (`monitor/requests.jsonl`; a recount over the run window
+    gives 13, 9.2 s and 10.6 tok/s). Hypotheses not evaluated; the solve counts (66 base, 86 adapter) are descriptive only.
   - The plan file says it was written at 09:55; the file time (09:51:08 UTC) and the launch coincide, and the first result is from 09:53.
+- **`hard-r5`** (`devbench/cfg/hard-r5.yaml`, `hard-r5-adapter.yaml`: `hard-r2` exactly, 4 trials per config, 8 in flight, with the `inference_only` default; plan `cfg/hard-r5.PLAN.md`
+  written about 15:40 UTC while `hard-r4` was running; code main `5813622`, which includes PR #16 and #19). Same gate as `hard-r4`, plus infra errors at most 5%.
+  - **Result (base 16:31-19:35 UTC, adapter 16:32-18:42 UTC): INVALID by the gate.** Base: 100 trials, 0 infra, 2 at 1800 s, median 222 s (fails by 6 s). Adapter: 100, 0 infra, 2 at
+    1800 s, median 163 s (passes). The load was not `hard-r2`'s: median 7 requests in flight against 4, median request 6.3 s against 4.2 s, decode 16.3 against 25.3 tok/s.
+  - **Exploratory only, not confirmatory** (`analysis/pair-*.txt`, `analysis/paired.py`, 10,000 resamples, seed 0; the gate failed, so no hypothesis is evaluated). Adapter minus base:
+    +0.20, 95% CI [+0.06, +0.38], adapter better on 6 tasks, base on 0, 4 ties, sign test p = 0.031. Base `hard-r5` minus `hard-r2`: -0.19 [-0.37, -0.05] (`tablib-dbf-yaml-rst`
+    1.0 to 0.1, `tablib-dbf-df-ods` 0.5 to 0.1). Adapter `hard-r5` minus `hard-r2`: +0.02 [-0.03, +0.07]. Solved: 66 base, 86 adapter (the same totals as `hard-r4`, with different per-task counts).
+    Read with the tablib entry below: the base's fall is on the two tasks where its `hard-r2` trials had run `pip`/`git` commands to fetch upstream code; whether that explains it is not known.
+- **Load.** `hard-r2` ran on code from before PR #15, where `n_concurrent` was rarely reached, and vLLM saw a median of 4 requests in flight. On one MI325X vLLM, decode falls from 25 tok/s
+  at 4 requests in flight to 16 at 7 (`hard-r5`) and 10 at 15 (`hard-r4`). So an equal `n_concurrent` is not an equal load across PR #15, and a gate on trial time mixes load with the agent's
+  behaviour (without internet the agent acts differently, which is what the comparison measures). Combined throughput is flat too: 80.7 trials per hour at 8 in flight (`hard-r2`), 90.2 at 16
+  (`hard-r4`), computed from the manifests.
+- **`hard-r6`** (plan `devbench/cfg/hard-r6.PLAN.md`, written 19:36 UTC; the same configs with `n_concurrent` 2 per config, 4 in flight; the gate is on the server: median requests in flight at most 5 and
+  median request time at most 1.5 times `hard-r2`'s, plus infra errors and limit hits at most 5%): **running, result pending.** It is the confirmatory test; `hard-r5`'s +0.20 was seen before the plan.
 
 ### 2026-12-02: why two tablib tasks swing in opposite directions (post hoc analysis of `hard-r1`/`hard-r2`)
 
@@ -124,11 +145,10 @@ never committed.
   11 SWE-bench Pro repositories, and no 27B solve rate for any set.
 - **Chosen by the owner:** SWE-Gym and SWE-smith-py (PR #14; rules and counts in docs/DATASETS.md). Checked against the data on disk: 2,438 SWE-Gym task directories; 46,778
   SWE-smith-py (50,908 rows less 373 Terminal-Bench 2.1 and 3,757 copyleft); the validation shares (145 of 2,438 = 5.9%, 3,346 of 46,778 = 7.2%) match the first split files.
-- **Not yet safe for RL** (docs/DATASETS.md): the answer is readable from git history in the images, and the Dockerfiles and verifiers use the network. Task #13 is rebuilding the
-  sets (`datasets/out-final`: 2,176 SWE-Gym and 37,040 SWE-smith-py tasks after dropping tasks without an image, with a broken environment or with a pull-request mirror); it is not merged.
-  **The split files at `datasets/splits/` were rewritten at 14:08 UTC** (SWE-Gym validation now 141 of 2,176, SWE-smith validation without dask), so the hashes in docs/DATASETS.md, the
-  selections and `configs/datasets/swe*-val-eval.yaml` of PR #17 refer to the first build and must be regenerated when #13 lands.
-- **Plans (PR #17):** `docs/plans/swe-baseline-eval.md` and `swe-grpo-run1.md`, not run yet; GPUs 4 and 5 only; full plan 18.6 GPU-hours.
+- **Not safe for RL at first** (docs/DATASETS.md): the answer was readable from git history in the images, and the Dockerfiles and verifiers used the network. PR #21 rebuilt the sets (no
+  answer in the image, graded in a separate no-network container); the split was drawn again with the same seed: SWE-Gym 1,790 tasks / 9 repositories (validation 141 of dask/dask), SWE-smith-py
+  36,590 / 106 (validation 2,758 of 6 repositories, no dask). Hashes and counts of the first build in this entry's earlier numbers (2,438, 46,778, 145, 3,346) are void.
+- **Plans (PR #17, amended by #22):** `docs/plans/swe-baseline-eval.md` and `swe-grpo-run1.md`, not run yet; GPUs 4 and 5 only; the full plan is estimated at 26 GPU-hours (25.9) with a hard cap of 32.
 
 ### 2026-12-02: devbench hard tier, Pi base vs adapter with 10 attempts (`hard-r2`)
 
