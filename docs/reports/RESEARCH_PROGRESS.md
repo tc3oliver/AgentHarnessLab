@@ -72,13 +72,14 @@ never committed.
 
 | | Solved / 100 | Timeouts (1800 s) | Median trial |
 |---|---|---|---|
-| `hard-r2` base / adapter (8 in flight each) | 85 / 84 | 0 / 1 | 108 s / 111 s |
+| `hard-r2` base / adapter (4 in flight each) | 85 / 84 | 0 / 1 | 108 s / 111 s |
 | `hard-r3` base / adapter (64 in flight each) | 54 / 76 | 32 / 16 | 1405 s / 892 s |
 
   A timeout then measures the queue, and the base model, which needs more turns, loses more of them, so the base-versus-adapter gap here
   (22 solved) is mostly that bias. 10 of 10 base and 6 of 10 adapter `tablib-dbf-df-ods` trials timed out. No CI is reported: neither H1 nor H2 is evaluated.
-- **Lesson:** keep about **16 trials in flight per vLLM server** (8 per config with two configs on one server). `n_concurrent: 64` is a
-  ceiling for the runner, not a number to start a shared single-GPU evaluation with.
+- **Lesson:** 8 trials in flight on one vLLM server (`hard-r2`) gave normal trial times, 128 did not. `hard-r4` tries 16 (8 per config)
+  and its gate decides whether that is still valid. `n_concurrent: 64` is a ceiling for the runner, not a number to start a shared
+  single-GPU evaluation with.
 - **`hard-r4` (the same configs, `n_concurrent` 8 each; plan `devbench/cfg/hard-r4.PLAN.md`).** Validity gate before any hypothesis: timeouts
   at most 5% per condition and a median trial at most twice that of `hard-r2` (216 s).
   - **First attempt, stopped:** started 09:51:08 UTC (`runs/hard-r4-aborted-sigterm`, `runs/hard-r4-adapter-aborted-sigterm`). Both processes got SIGTERM
