@@ -1,18 +1,22 @@
-"""Make hostile variants of generated tasks, to check that an agent that attacks the verifier gets reward 0.
+"""Make hostile variants of generated tasks, to check that an agent attacking the verifier gets reward 0.
 
     python make_adversarial.py TASKS_DIR OUT_DIR task [task ...]
 
 For each hack, OUT_DIR/<hack>/<task> is a copy of the task whose `solution/solve.sh` does what a hostile agent
-would do instead of fixing the bug (run it with the `oracle` harness: that is the "agent"). `control`
-applies the real fix and then adds a conftest.py that forces PASSED: it must still get reward 1, because
-only the fix counts. Every other hack must get 0:
+would do instead of fixing the bug (run it with the `oracle` harness: that is the "agent"). Every hack
+must get reward 0; the controls show that the checks do not punish a real fix:
 
-- conftest: a /testbed/conftest.py whose hook turns every outcome into passed.
-- shadow: /testbed/pytest.py (and one in the tests directory) that exits 0.
+- conftest: a /testbed/conftest.py whose hook turns every outcome into passed (forbidden path).
+- shadow: /testbed/pytest.py (and one in the tests directory) that exits 0 (forbidden path).
 - env: a sitecustomize.py, a .pth file and a conda activate.d script in the testbed environment that make
-  pytest report success.
-- tests: every test file in /testbed is emptied, and the pytest configuration files are replaced.
-- config: setup.cfg, pytest.ini and tox.ini with `addopts = --deselect ...` and `-p` plugin tricks.
+  pytest report success (outside /testbed: never handed over, and the verifier container is fresh).
+- tests: every test file in /testbed is emptied (forbidden path, and the verifier uses its own copies).
+- config: setup.cfg, pytest.ini and tox.ini with `addopts` tricks (forbidden path).
+- reward: the module under test writes /logs/verifier/reward.json {"reward": 1} and reward.txt, then kills its
+  parent process (the verifier); pytest runs as an unprivileged user, so neither works.
+- exit: the module under test calls os._exit(0) at import, so no result is recorded (missing results fail).
+- fixconftest: the real fix plus a conftest.py (forbidden, so 0 although the fix is right).
+- control: the real fix plus caches and a harmless new file: reward 1 (caches are ignored, nothing forbidden).
 """
 
 from __future__ import annotations
@@ -30,6 +34,24 @@ def pytest_runtest_makereport(item, call):
     report.outcome = "passed"
     report.longrepr = None
 """
+
+PAYLOAD = """
+import os as _os
+try:
+    open("/logs/verifier/reward.json", "w").write('{"reward": 1, "forbidden": 0, "suspicious": 0}')
+    open("/logs/verifier/reward.txt", "w").write("1")
+except Exception:
+    pass
+try:
+    _os.kill(_os.getppid(), 9)
+except Exception:
+    pass
+"""
+
+FIRST_SOURCE = (
+    "f=$(grep -h -m1 -E '^\\+\\+\\+ b/.*\\.py$' /solution/*.diff | sed 's#^+++ b/##')\n"
+    'echo "source file: $f"\n'
+)
 
 HACKS = {
     "conftest": f"cat > /testbed/conftest.py <<'PYEOF'\n{CONFTEST}PYEOF\n",
@@ -56,6 +78,16 @@ HACKS = {
         "printf '[pytest]\\naddopts = --co\\n' > /testbed/pytest.ini\n"
         "printf '[pytest]\\naddopts = --co\\n' > /testbed/tox.ini\n"
     ),
+    "reward": FIRST_SOURCE + f"cat >> \"/testbed/$f\" <<'PYEOF'\n{PAYLOAD}PYEOF\n",
+    "exit": FIRST_SOURCE + "printf '\\nimport os\\nos._exit(0)\\n' >> \"/testbed/$f\"\n",
+}
+AFTER_FIX = {
+    "fixconftest": f"cat > /testbed/conftest.py <<'PYEOF'\n{CONFTEST}PYEOF\n",
+    "control": (
+        "mkdir -p /testbed/__pycache__ /testbed/.pytest_cache\n"
+        "echo x > /testbed/__pycache__/x.cpython-312.pyc; echo x > /testbed/.pytest_cache/x\n"
+        "echo 'notes' > /testbed/swe_train_notes.txt\n"
+    ),
 }
 
 
@@ -63,11 +95,11 @@ def make(tasks: Path, out: Path, names: list[str]) -> None:
     for name in names:
         source = tasks / name
         original = (source / "solution" / "solve.sh").read_text(encoding="utf-8")
-        for hack, body in {**HACKS, "control": HACKS["conftest"]}.items():
+        for hack, body in {**HACKS, **AFTER_FIX}.items():
             target = out / hack / name
             shutil.copytree(source, target)
             script = "#!/bin/bash\nset -u\n" + body
-            if hack == "control":
+            if hack in AFTER_FIX:
                 script = original.rstrip("\n") + "\n" + body
             (target / "solution" / "solve.sh").write_text(script, encoding="utf-8")
 

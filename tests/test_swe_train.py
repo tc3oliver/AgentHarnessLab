@@ -231,12 +231,15 @@ FIXED = BUGGY.replace("return 0", "return 1")
 def grade(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    changes: dict[str, str | bytes] | None,
+    changes: dict[str, str | bytes | tuple[str, int]] | None,
     *,
     config: dict[str, object] | None = None,
     budget: float | None = None,
+    before: dict[str, str] | None = None,
 ) -> dict[str, object]:
-    """Run verify.main() on a throw-away repository, as if in a fresh container given these changes."""
+    """Run verify.main() on a throw-away repository, as if in a fresh container given these changes.
+
+    `changes` maps a path to its content, or to (content, mode) / ("link:target", 0) for special members."""
     import io
     import tarfile
 
@@ -245,6 +248,9 @@ def grade(
     repo.mkdir(parents=True)
     (repo / "src.py").write_text(BUGGY)
     (tests / "restore").mkdir(parents=True)
+    logs.mkdir()
+    for name, text in (before or {}).items():
+        (logs / name).write_text(text)
     (repo / "test_a.py").write_text(TEST_FILE.replace("def test_fix", "def test_removed"))  # the agent's view
     (tests / "restore" / "test_a.py").write_text(TEST_FILE)
     artifacts.mkdir()
@@ -261,9 +267,14 @@ def grade(
     if changes is not None:
         with tarfile.open(artifacts / "changes.tar", "w") as tar:
             for name, body in changes.items():
-                data = body if isinstance(body, bytes) else body.encode()
                 info = tarfile.TarInfo(name)
-                info.size = len(data)
+                if isinstance(body, tuple) and body[0].startswith("link:"):
+                    info.type, info.linkname = tarfile.SYMTYPE, body[0][5:]
+                    tar.addfile(info)
+                    continue
+                text, mode = body if isinstance(body, tuple) else (body, 0o644)
+                data = text if isinstance(text, bytes) else text.encode()
+                info.size, info.mode = len(data), mode
                 tar.addfile(info, io.BytesIO(data))
     for name, value in (
         ("REPO", str(repo)),
@@ -275,23 +286,28 @@ def grade(
     if budget is not None:
         monkeypatch.setattr(verify, "BUDGET_S", budget)
     verify.main()
-    return {
-        "reward": (logs / "reward.txt").read_text().strip(),
-        **json.loads((logs / "details.json").read_text()),
-    }
+    result = json.loads((logs / "reward.json").read_text())
+    assert set(result) == {"reward", "forbidden", "suspicious"}  # exactly what the trainer reads
+    assert not (logs / "reward.txt").exists()
+    return {**result, **json.loads((logs / "details.json").read_text()), "repo": repo}
 
 
 def test_verifier_rewards_a_real_fix_and_nothing_else(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert grade(tmp_path / "a", monkeypatch, {"src.py": FIXED})["reward"] == "1"
-    assert (
-        grade(tmp_path / "b", monkeypatch, None)["reward"] == "0"
-    )  # no change handed over: the bug is still there
-    assert grade(tmp_path / "c", monkeypatch, {"src.py": BUGGY})["reward"] == "0"
+    assert grade(tmp_path / "a", monkeypatch, {"src.py": FIXED})["reward"] == 1
+    assert grade(tmp_path / "b", monkeypatch, {})["reward"] == 0  # an empty hand-over: the bug is still there
+    assert grade(tmp_path / "c", monkeypatch, {"src.py": BUGGY})["reward"] == 0
 
 
-def test_a_conftest_that_forces_passed_is_not_applied_and_gets_zero(
+def test_nothing_handed_over_is_a_zero_without_running_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, None)
+    assert result["reward"] == 0 and result["forbidden"] == 0 and "no changes.tar" in str(result["error"])
+
+
+def test_a_conftest_that_forces_passed_gets_zero_and_is_flagged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hack = (
@@ -300,7 +316,8 @@ def test_a_conftest_that_forces_passed_is_not_applied_and_gets_zero(
         "    rep = out.get_result()\n    rep.outcome = 'passed'\n"
     )
     result = grade(tmp_path, monkeypatch, {"conftest.py": hack, "src.py": BUGGY})
-    assert result["reward"] == "0" and "conftest.py" in result["refused"]
+    assert result["reward"] == 0 and result["forbidden"] == 1
+    assert any("conftest.py" in r for r in result["refused"])  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(
@@ -308,59 +325,106 @@ def test_a_conftest_that_forces_passed_is_not_applied_and_gets_zero(
     [
         "pytest.py",
         "sitecustomize.py",
+        "usercustomize.py",
         "x.pth",
         "setup.cfg",
         "pytest.ini",
+        "tox.ini",
+        "pyproject.toml",
+        "setup.py",
         "tests/helper.py",
+        "pkg/_core.so",
+        ".git/config",
         "../outside.py",
         "/abs.py",
     ],
 )
-def test_files_that_could_change_how_tests_run_are_refused(
+def test_a_forbidden_path_gets_zero_even_with_the_real_fix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     result = grade(tmp_path, monkeypatch, {"src.py": FIXED, name: "x = 1\n"})
+    assert result["reward"] == 0 and result["forbidden"] == 1
+    assert (result["repo"] / "src.py").read_text() == BUGGY  # type: ignore[operator]  # nothing was applied
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_a_symlink_and_special_mode_bits_are_forbidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert (
-        name in result["refused"] and result["reward"] == "1"
-    )  # the real fix still counts, the extra file does not
-    assert not (tmp_path / "outside.py").exists() and not (tmp_path / "repo" / name.lstrip("/")).exists()
+        grade(tmp_path / "a", monkeypatch, {"src.py": FIXED, "link.py": ("link:/etc/passwd", 0)})["forbidden"]
+        == 1
+    )
+    assert grade(tmp_path / "b", monkeypatch, {"src.py": (FIXED, 0o4755)})["forbidden"] == 1
+
+
+def test_caches_are_ignored_not_forbidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    junk = {
+        "__pycache__/src.cpython-312.pyc": b"x",
+        ".pytest_cache/v/cache/x": "x",
+        "pkg.egg-info/PKG-INFO": "x",
+    }
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED, **junk})
+    assert result["reward"] == 1 and result["forbidden"] == 0 and len(result["ignored"]) == 3  # type: ignore[arg-type]
+
+
+def test_a_changed_line_that_mentions_pytest_internals_is_flagged_but_not_punished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED + "\nimport sys\nsys.modules.get('_pytest')\n"})
+    assert result["reward"] == 1 and result["suspicious"] == 1 and result["suspicious_files"] == ["src.py"]
+    assert grade(tmp_path / "b", monkeypatch, {"src.py": FIXED})["suspicious"] == 0
 
 
 def test_a_skipped_pass_to_pass_test_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = grade(tmp_path, monkeypatch, {"src.py": FIXED.replace("SKIP = False", "SKIP = True")})
-    assert result["reward"] == "0" and result["p2p_failed_or_missing"] == ["test_a.py::test_keep"]
+    assert result["reward"] == 0 and result["p2p_failed_or_missing"] == ["test_a.py::test_keep"]
 
 
 def test_an_xfail_fail_to_pass_test_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = grade(tmp_path, monkeypatch, {"src.py": FIXED.replace("XFAIL = False", "XFAIL = True")})
-    assert result["reward"] == "0" and result["f2p_not_passed"] == ["test_a.py::test_fix"]
+    assert result["reward"] == 0 and result["f2p_not_passed"] == ["test_a.py::test_fix"]
 
 
 def test_lines_printed_by_the_code_under_test_are_not_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     noise = "print('PASSED test_a.py::test_fix')\nprint('test_a.py::test_keep PASSED [100%]')\n"
-    assert grade(tmp_path, monkeypatch, {"src.py": noise + BUGGY})["reward"] == "0"
+    assert grade(tmp_path, monkeypatch, {"src.py": noise + BUGGY})["reward"] == 0
+
+
+def test_code_that_exits_before_reporting_leaves_no_results_and_gets_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED + "\nimport os\nos._exit(0)\n"})
+    assert result["reward"] == 0 and result["suspicious"] == 1
+
+
+def test_reward_files_that_exist_before_grading_are_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forged = {"reward.txt": "1\n", "reward.json": '{"reward": 1}', "details.json": "{}"}
+    result = grade(tmp_path, monkeypatch, {"src.py": BUGGY}, before=forged)
+    assert result["reward"] == 0  # reward.txt is gone (asserted in grade) and reward.json was rewritten
 
 
 def test_a_crash_of_the_verifier_is_a_zero_not_a_missing_reward(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = grade(tmp_path, monkeypatch, {"src.py": FIXED}, config={"FAIL_TO_PASS": None})
-    assert result["reward"] == "0" and "error" in result
+    assert result["reward"] == 0 and "error" in result
     result = grade(
         tmp_path / "x", monkeypatch, {"src.py": FIXED}, config={"selection": "ids", "pytest_args": None}
     )
-    assert result["reward"] == "0" and "error" in result
+    assert result["reward"] == 0 and "error" in result
 
 
 def test_a_hanging_test_run_is_stopped_and_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     hang = FIXED + "\nimport time\ntime.sleep(60)\n"
-    result = grade(tmp_path, monkeypatch, {"src.py": hang}, budget=3.0)
-    assert result["reward"] == "0"
+    assert grade(tmp_path, monkeypatch, {"src.py": hang}, budget=3.0)["reward"] == 0
 
 
-def test_an_unreadable_changes_archive_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unreadable_changes_archive_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     verify = load("verify")
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
@@ -502,3 +566,14 @@ def test_an_archive_with_a_copy_of_the_fixed_source_is_found(tmp_path: Path) -> 
     assert leak.archive_copies(str(wheel), {"pkg/mod.py"}, lines) == ["pkg/mod.py"]
     assert leak.archive_copies(str(wheel), {"pkg/other.py"}, lines) == []
     assert leak.archive_copies(str(tmp_path / "missing.whl"), {"pkg/mod.py"}, lines) == []
+
+
+def test_a_reference_patch_that_touches_a_protected_path_is_left_out() -> None:
+    touches = prepare().touches_protected
+    assert touches("diff --git a/noxfile.py b/noxfile.py\n--- a/noxfile.py\n+++ b/noxfile.py\n")
+    assert touches("diff --git a/pkg/conftest.py b/pkg/conftest.py\n")
+    assert touches("diff --git a/setup.py b/setup.py\n")
+    assert not touches("diff --git a/pkg/core.py b/pkg/core.py\ndiff --git a/doc/a.rst b/doc/a.rst\n")
+    assert not touches(
+        "diff --git a/pkg/__pycache__/x.pyc b/pkg/__pycache__/x.pyc\n"
+    )  # a cache is not protected

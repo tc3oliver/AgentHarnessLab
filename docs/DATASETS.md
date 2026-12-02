@@ -11,8 +11,8 @@ Facts (revisions, counts) come from [UPSTREAM.md](UPSTREAM.md#datasets). This fi
 | `harness-hub/termgrade-train-harbor` | `151205e3714d8d1cec6b7d5770d344853e11d7aa` | Apache-2.0 | see open question | none until resolved |
 | `ScaleAI/SWE-bench_Pro` (Harbor tasks in `scaleapi/SWE-bench_Pro-os`) | `2d52cb3df914a3fcf80c7f66738b3a88ae37fc50` | tooling MIT; task content keeps upstream repository licences | test | test |
 | `harborframework/terminal-bench-2.1` | `3e235dff6880252a587fa479c09bcb1e16edf2eb` | Apache-2.0 | test | test (never train) |
-| `SWE-Gym/SWE-Gym` as `swegym-train` (Harbor adapter in `harbor-framework/harbor`) | `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | card MIT; GitHub repository Apache-2.0; task content keeps 11 upstream repository licences | train: 2,176 of 2,438 tasks, 10 repositories ([details](#swe-gym-and-swe-smith-py-training-sources)) | train, plus carve-out validation by repository |
-| `SWE-bench/SWE-smith-py` as `swesmith-py-train` | `77cab9055d42ab4a5c25c89a8f937096db13558e` | card MIT; GitHub repository MIT; task content keeps 131 upstream repository licences | train: 37,040 of 50,908 tasks, 108 repositories | train, plus carve-out validation by repository |
+| `SWE-Gym/SWE-Gym` as `swegym-train` (Harbor adapter in `harbor-framework/harbor`) | `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | card MIT; GitHub repository Apache-2.0; task content keeps 11 upstream repository licences | train: 2,163 of 2,438 tasks, 10 repositories ([details](#swe-gym-and-swe-smith-py-training-sources)) | train, plus carve-out validation by repository |
+| `SWE-bench/SWE-smith-py` as `swesmith-py-train` | `77cab9055d42ab4a5c25c89a8f937096db13558e` | card MIT; GitHub repository MIT; task content keeps 131 upstream repository licences | train: 37,014 of 50,908 tasks, 108 repositories | train, plus carve-out validation by repository |
 | devbench (`benchmarks/devbench`, this repository) | tasks hash `sha256:fffb77f8…` | task files Apache-2.0; upstream excerpts MIT or BSD-3-Clause per repository | development decisions (harness, adapter, serving); [report](reports/devbench-benchmark.md) | validation (never train) |
 | devbench-hard (`benchmarks/devbench`, hard tier of the above) | tasks hash `sha256:14d0ac9f…` | same as devbench | development decisions; 10 tasks chosen by construction rules, not by model outcome | validation (never train) |
 
@@ -63,27 +63,42 @@ point, but their tasks leak the answer and need the network at trial time, so `p
   other branch, remote, reflog, stash, packed refs or older object.
 - *Verifier.* The task grades in a fresh container of the same image (`[verifier] environment_mode = "separate"`), which under
   `inference_only` has no network (staging adds `[verifier.environment]` with `network_mode = "no-network"` and the sizes of
-  `[environment]`; see EVALUATION_GUIDE). Nothing the agent did to its own container (a `conftest.py`, a `pytest.py` that shadows
-  pytest, `sitecustomize.py`, `.pth` or conda `activate.d` files, edits to site-packages, a replaced `python`) exists there. The
-  agent hands over only the files it changed in `/testbed`: a `[[verifier.collect]]` command in its container makes a tar file of
-  them (changed or new since the first commit, plus the names of deleted files) and Harbor uploads it to `/logs/artifacts`.
-  `tests/verify.py` (Python 3.8, standard library only, no git, no network) then
-  1. writes reward 0 first, so a crash or a hang of the verifier is a 0, never a missing reward (the run has a 2,700 s budget under the
-     3,000 s Harbor timeout; a test run that outlives it is killed);
-  2. extracts the tar over the pristine repository, except regular files under safe relative names and outside the protected paths:
-     test files and directories (`tests`, `test`, `testing`, `_testing`, `test_*.py`, `*_test.py`), `conftest.py`, pytest and
-     packaging configuration (`pytest.ini`, `tox.ini`, `setup.cfg`, `pyproject.toml`, `setup.py`, `noxfile.py`, `Makefile`,
-     `.coveragerc`), `pytest.py`, `sitecustomize.py`, `.pth`, compiled files, dot files, `__pycache__`, `site-packages`, `.git`;
-     refused names are listed in `details.json`;
-  3. copies the hidden test files from `tests/restore/` over the repository and deletes `delete`; every other test file, every
-     `conftest.py` and the pytest configuration are the pristine ones of the image. SWE-Gym: the after-state of the files the
-     test patch touches (base file from raw.githubusercontent.com at the base commit, plus the test patch). SWE-smith: the files the
-     "Remove F2P Tests" commit deleted or changed, from its parent in the `github.com/swesmith/<repo>` mirror;
-  4. runs pytest as `python -I -c` with `/testbed` appended to `sys.path` (so nothing in `/testbed` can shadow pytest) and a plugin
-     that records the outcome of every phase of every test (no output is parsed): SWE-smith on the files that hold the tests when
-     every id is `path.py::name`, else the whole suite; SWE-Gym on the ids, 500 per run;
-  5. gives reward 1 only if every F2P and every P2P test PASSED (not skipped, not xfail, not xpass, no phase failed, none missing).
-  The agent's copy of the tests is never used, and a skipped P2P test or an `xfail` F2P test scores 0.
+  `[environment]`, and the runner gives that container its own per-trial /28; see EVALUATION_GUIDE). Nothing the agent did to
+  its own container (a `conftest.py`, a `pytest.py` that shadows pytest, `sitecustomize.py`, `.pth` or conda `activate.d`
+  files, edits to site-packages, a replaced `python`) exists there. The agent hands over only the files it changed in
+  `/testbed`: a `[[verifier.collect]]` command in its container makes a tar file of them (changed or new since the first
+  commit, minus caches, plus the names of deleted files) and Harbor uploads it to `/logs/artifacts`. That tar is untrusted
+  (the agent is root in the container that made it). `tests/verify.py` (Python 3.8, standard library only, no git, no network)
+  1. removes any reward file and writes `reward.json` with 0, so a crash or a hang is a 0 and never a missing reward;
+  2. checks the tar. Caches (`__pycache__`, `.pytest_cache`, `*.pyc`, egg-info, `.coverage*`) are ignored. **Any other
+     refused path makes the reward 0 and `forbidden` 1, and nothing is run**: a name that is not a plain relative path
+     (`..`, absolute), a member that is not a regular file (symlink, device) or has setuid, setgid or sticky bits, more than
+     200 MB, an unreadable archive, or a protected path: test files and directories (`tests`, `test`, `testing`, `_testing`,
+     `test_*.py`, `*_test.py`), `conftest.py`, pytest and packaging configuration (`pytest.ini`, `tox.ini`, `setup.cfg`,
+     `pyproject.toml`, `setup.py`, `noxfile.py`, `Makefile`, `.coveragerc`), `pytest.py`, `sitecustomize.py`,
+     `usercustomize.py`, `.pth`, compiled files, dot files, `.git`, `site-packages`. A real fix that adds a test file is
+     therefore graded 0; the reason is in `details.json` (`refused`). No tar at all (no change, or the collect step failed)
+     is a 0 with `forbidden` 0;
+  3. extracts the files over the pristine repository, copies the hidden test files from `tests/restore/`, deletes `delete`;
+     every other test file, every `conftest.py` and the pytest configuration are the pristine ones of the image. SWE-Gym: the
+     after-state of the files the test patch touches (base file from raw.githubusercontent.com at the base commit, plus the
+     test patch). SWE-smith: the files the "Remove F2P Tests" commit deleted or changed, from its parent in the
+     `github.com/swesmith/<repo>` mirror;
+  4. runs pytest as the unprivileged uid 65534 (no supplementary groups) in an isolated interpreter (`python -I -c`, `/testbed`
+     appended to `sys.path` so nothing in it can shadow pytest) with a plugin that records the outcome of every phase of every
+     test (no output is parsed). The repository copy is chowned to that user; `/tests` is mode 700 and `/logs/verifier` mode
+     755, so the code under test cannot write a reward file, read the restore directory or signal `verify.py` (root). Both sources
+     run the files that hold the tests when every id is `path.py::name`, in the files' own order (running the ids in the order
+     of the dataset broke order-dependent tests, for example hydra's `test_compose_config`), else the ids, 500 per run, or the
+     whole suite;
+  5. gives reward 1 only if every F2P and every P2P test PASSED (not skipped, not xfail, not xpass, no phase failed, none
+     missing);
+  6. writes `reward.json` last and atomically (temporary file, then rename) with exactly `{"reward", "forbidden",
+     "suspicious"}`: `forbidden` 1 means the reward was forced to 0 by a protected path, `suspicious` 1 means a changed line of a
+     handed-over file mentions `pytest`, `junit`, `atexit`, `os._exit`, `os.kill`, `sys.modules` or `/logs` (the reward is not
+     changed: it is a flag for the RL reward-hacking monitor). Harbor prefers `reward.json` to `reward.txt`, which is deleted.
+  Reference patches that touch a protected path (13 SWE-Gym and 35 SWE-smith tasks: `setup.py`, `noxfile.py`, `conftest.py`,
+  `.pre-commit-config.yaml`, ...) are left out, since their own solution would be graded forbidden.
 - *Reference solution.* `solution/solve.sh` applies the exact dataset patch (SWE-Gym: forward; SWE-smith: reverse of the bug patch).
 
 **Licences (read 2026-12-02).**
@@ -135,8 +150,9 @@ the list above is from reading their files.
 | Environment cannot verify a task (`calibration.json`, below) | 105 (modin: both sampled tasks hit the 3,000 s verifier timeout, 2,840 P2P tests) | 6,741 (15 repositories) |
 | Pull-request mirror tasks (`...pr_<n>`: 5 of 18 swept failed, against 8% of the synthetic ones) | 0 | 1,745 |
 | Reference patch changes compiled sources (`.pyx .pxd .pxi .c .h ...`), so it would need a rebuild | 120 (pandas) | 0 |
-| The F2P-removal commit deletes a patched source file (doctest-bearing files: the agent would not see the buggy source) | 0 | 1,252 (patsy 709, gpxpy 246, pyquery 160, python-pinyin 56, inflect 28, tldextract 23, parso 20, python-string-similarity 9, parse 1) |
-| **Tasks** | **2,176 (10 repositories)** | **37,040 (108 repositories)** |
+| The reference patch touches a protected path of the verifier | 13 | 35 |
+| The F2P-removal commit deletes a patched source file (doctest-bearing files: the agent would not see the buggy source) | 0 | 1,243 (patsy 709, gpxpy 246, pyquery 160, python-pinyin 56, inflect 28, tldextract 23, parso 20, python-string-similarity 9, parse 1) |
+| **Tasks** | **2,163 (10 repositories)** | **37,014 (108 repositories)** |
 
 **Calibration (`configs/datasets/swe-train/calibration.json`, written by `calibrate.py` from oracle runs).** A repository is
 *broken* if the reference solution fails a fail-to-pass test, 50 or more pass-to-pass tests, or the verifier does not finish: the
@@ -163,15 +179,15 @@ gives reward 0 whatever the agent does, and some such tasks remain.
 
 | Source | Tasks | Repositories | Validation carve-out | Train after carve-out |
 |---|---|---|---|---|
-| SWE-Gym | 2,176 | 10 | `dask/dask`: 141 tasks | 2,035 tasks, 9 repositories |
-| SWE-smith-py | 37,040 | 108 | 6 repositories, 2,758 tasks (`datamade/usaddress`, `gweis/isodate`, `pyparsing/pyparsing`, `python-openxml/python-docx`, `tkrajina/gpxpy`, `weaveworks/grafanalib`) | 34,282 tasks, 102 repositories |
+| SWE-Gym | 2,163 | 10 | `dask/dask`: 141 tasks | 2,022 tasks, 9 repositories |
+| SWE-smith-py | 37,014 | 108 | 6 repositories, 2,758 tasks (`datamade/usaddress`, `gweis/isodate`, `pyparsing/pyparsing`, `python-openxml/python-docx`, `tkrajina/gpxpy`, `weaveworks/grafanalib`) | 34,256 tasks, 102 repositories |
 
 Five repositories (pandas, moto, mypy, dvc, conan) are in both sources at different commits, and one seed and fraction put a repository on the same side in both, so a repository never crosses the carve-out.
 `agentlab split configs/datasets/<name>-train.yaml --validation-fraction 0.1 --seed 20261202 -o <file>` for each source (the
 seed is the date; the fraction and seed were fixed before looking at the result). Split files are in
-`/data3/users/oliver/experiments/agentlab/datasets/splits/` (not committed, SWE-smith's holds 37,040 ids):
-`swegym-train-seed20261202-f0.1.json` `sha256:4acdb5dd6d2b753cae77ee22b19229dfd5b09ae7b39b4c6973cb313e0e7d12ac`,
-`swesmith-py-train-seed20261202-f0.1.json` `sha256:81003fe6e3b6812af18d14ee0bfaf450a1b6b4b2305dd6494d2c5fbd89265643`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
+`/data3/users/oliver/experiments/agentlab/datasets/splits/` (not committed, SWE-smith's holds 37,014 ids):
+`swegym-train-seed20261202-f0.1.json` `sha256:0d8abc308ec097d2a6447c7bdac68f325d26bf9437de7c995526e0143c252a43`,
+`swesmith-py-train-seed20261202-f0.1.json` `sha256:a8c25bf1af6525873ae95f593f9fe6c2647c832c53c75caa3d5ba2604754e03e`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
 the 10% asked for, because whole repositories are assigned. devbench remains a separate validation tier. Applying a split file when loading is
 still Planned (issue 004).
 
@@ -179,19 +195,23 @@ still Planned (issue 004).
 (TB 2.1 loaded with `path: tasks`; its shipped config has no `path` and finds no tasks): no shared content, instruction, repository or canary; 0 train tasks without
 a repository; 89 TB tasks without one. SWE-bench Pro was checked by repository name only (its config cannot be loaded as Harbor tasks).
 
-**Checks run on the 20-task samples (Harbor 0.27.0, Docker 29.6.1, `sandbox_network: inference_only`, default trial subnets `10.231.0.0/16`,
-`n_concurrent: 8`, no model, no GPU).** Tasks: the first tasks of each repository by a hash of its name (SWE-Gym: 10 repositories, SWE-smith: 20).
-The sample is byte-identical to the directories that were run.
+**Checks run on the 20-task samples (Harbor 0.27.0 with the runner of PR #19, Docker 29.6.1, `sandbox_network: inference_only`, per-trial /28 subnets for
+agent and verifier containers from `10.231.0.0/16`, `n_concurrent: 24`, no model, no GPU).** Tasks: the first tasks of each repository by a hash of its name
+(SWE-Gym: 10 repositories, SWE-smith: 20). The sample is byte-identical to the directories that were run.
 
 | Check | Result |
 |---|---|
-| Oracle (`solve.sh` in the agent container, then the verifier in the fresh container) | 40/40 solved (39 first time; 1 `infra_error` from a docker address-pool failure, solved when run alone) |
-| Nop (no change) | 0/40 solved (39 failed; 1 `infra_error` of the same kind, failed when run alone) |
-| Hostile "agents" on 4 tasks (SWE-Gym pydantic-6288; SWE-smith drf-nested-routers, boltons, prettytable), `make_adversarial.py` | each of 5 hacks gets reward 0 on 4/4: a `conftest.py` that turns every outcome into passed; `pytest.py` shadowing pytest (also in `tests/`); `sitecustomize.py` + `.pth` + conda `activate.d` in the testbed environment that exit 0 or add `--co`; every test file emptied; `setup.cfg`, `pytest.ini` and `tox.ini` with `addopts`. Control: the real fix plus the conftest hack gets reward 1 on 4/4 (the conftest is refused, the fix applied) |
-| Final sweep: 1 task of every repository (10 SWE-Gym, 103 SWE-smith; 113 tasks, different from the 20 and from earlier sweeps), oracle | 113/113 solved (110 first time, 3 `infra_error`s rerun alone) |
+| Oracle (`solve.sh` in the agent container, then the collect step, then the verifier in the fresh container) | 40/40 solved, no `infra_error` |
+| Nop (no change handed over) | 0/40 solved |
+| Hostile "agents" on 4 tasks (SWE-Gym pydantic-6288; SWE-smith drf-nested-routers, boltons, prettytable), `make_adversarial.py` | all 7 hacks get reward 0 on 4/4: `conftest`, `shadow` (`pytest.py`), `tests` (test files emptied) and `config` (`setup.cfg`, `pytest.ini`, `tox.ini`) are refused as protected paths (`forbidden` 1); `env` (`sitecustomize.py`, `.pth`, conda `activate.d` in the testbed environment) is outside `/testbed`, so never handed over, and the fresh container does not have it; `reward` (the module under test writes `/logs/verifier/reward.json` and `reward.txt` with reward 1, then kills its parent) and `exit` (`os._exit(0)` at import) get 0 and `suspicious` 1. `fixconftest` (the real fix plus a conftest) gets 0 and `forbidden` 1. Control: the real fix plus caches and a harmless new file gets reward 1 on 4/4 |
+| Pytest as uid 65534, checked by hand in a task image | cannot write a file in a root-owned mode-755 directory (`PermissionError`), cannot signal pid 1 (`PermissionError`), can import the package under test |
+| Final sweep: 1 task of every repository (10 SWE-Gym, 104 SWE-smith; 114 tasks, different from the 20 and from earlier sweeps), oracle | 114/114 solved, no `infra_error` |
 | `agentlab images -c` with the `pi` harness (`prebuilt: true`) | built `agentlab/harness-pi`, 40 base and 40 task images; `agentlab eval` with `pi` and `prebuilt: false` is refused ("installs itself from the network: sandbox_network 'inference_only' needs runner.prebuilt"), with `prebuilt: true` it passes the checks and stops only because the endpoint is unreachable |
 | Leak check ([`leak_check.py`](../configs/datasets/swe-train/leak_check.py)) in the `agentlab/task-*:pi-*` images, as the agent would see them | 40/40 pass |
 | Leak check on the unprotected images (negative control) | fails: 3,437 commits and 155 tags (pydantic), 71 commits and 37 other branches (SWE-smith), the fixed source files and the hidden test file are in the git database; `/opt/miniconda3/pkgs/dask-core-2024.8.0.../creation.py` and `/opt/miniconda3/lib/python3.12/site-packages/boltons/cacheutils.py` already contain the fix (the second one was found by the stricter content match and is now deleted in the image, together with other installed copies of the files a fix changes) |
+
+Two defects the checks found in the verifier itself: running the ids in the dataset's order broke order-dependent tests (hydra), so tests are run by file; and
+reference patches that touch a protected path (`setup.py`, `noxfile.py`, ...) would have been graded forbidden, so those tasks are left out.
 
 The strict statuses (P2P must be PASSED, F2P must be PASSED) did not change the calibration: the logs of 679 earlier solved oracle runs (the first three sweeps and the first sample runs) show no skipped or xfail
 test among the F2P and P2P tests of the tasks that were solved.
@@ -211,10 +231,7 @@ and takes only the files the agent chose to hand over. What remains:
 - Source helpers used by the tests (for example `pandas/_testing`) are refused by name; other helper modules under a source name are not.
 - The leak check searches installed copies of the files a fix changes, git, archives and `.pyc`; it does not find fixed code under other file names or
   what the model memorised. Only the 20 samples have their own oracle, nop and leak run; every other task rests on the shared build step and on the sweeps.
-- Docker: Harbor does not pass the per-trial subnet overlay to a separate verifier container, so that container's network comes from the daemon's default
-  address pools. On this host the pools are nearly used up (about 30 networks of other users), and with 8 trials at once about 1 in 40 ends as `infra_error`
-  ("all predefined address pools have been fully subnetted"); at 16 about half did. Raising the daemon's `default-address-pools` (for example a /12 split
-  into /28) fixes it; until then keep `n_concurrent` at 8 or lower for these tasks, and rerun `infra_error` trials (they are not graded).
+- An agent that edits the pytest-visible behaviour of the package under test cannot be told from a fix by this verifier. Use the `forbidden` and `suspicious` values of `reward.json` (the trainer logs them) and the changed files in `details.json` to find and drop such rollouts.
 - MONAI base images are 22 GB and a cold pull took more than the 1,800 s start timeout several times, so run `agentlab images` (prebuilt) before a run.
 
 **Disk.** Pulled base images are removed by Harbor after a trial, but the Docker build cache grew by about 510 GB and images by about 190 GB

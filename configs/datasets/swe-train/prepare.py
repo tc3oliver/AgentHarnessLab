@@ -21,6 +21,7 @@ Output: OUT/swegym/<task>/ and OUT/swesmith-py/<task>/ (Harbor task directories)
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import re
@@ -93,6 +94,25 @@ def needs_build(patch: str) -> bool:
     return any(m["b"].endswith(COMPILED) for m in DIFF_FILE.finditer(patch))
 
 
+@functools.lru_cache(maxsize=1)
+def _verifier() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("swe_train_verify", HERE / "verify.py")
+    if spec is None or spec.loader is None:
+        raise SystemExit("verify.py cannot be loaded")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def touches_protected(patch: str) -> bool:
+    """The reference patch changes a file the verifier refuses to take from an agent (tests, conftest.py,
+    pytest or packaging configuration, ...), so the reference solution itself would be graded forbidden."""
+    module = _verifier()
+    return any(module.denied(m["b"]) and not module.JUNK.search(m["b"]) for m in DIFF_FILE.finditer(patch))
+
+
 def calibration() -> dict[str, Any]:
     """Results of the oracle runs (calibrate.py): repositories whose environment cannot verify a task, and
     pass-to-pass tests that fail in the sandbox even with the reference solution."""
@@ -126,7 +146,9 @@ def select(
     counts["excluded:pr_mirror"] = int(pr_mirror.sum())
     compiled = frame["patch"].map(needs_build) & ~gone & ~no_img & ~broken & ~pr_mirror
     counts["excluded:needs_build"] = int(compiled.sum())
-    kept = frame[~(gone | no_img | broken | pr_mirror | compiled)]
+    protected = frame["patch"].map(touches_protected) & ~gone & ~no_img & ~broken & ~pr_mirror & ~compiled
+    counts["excluded:protected_paths"] = int(protected.sum())
+    kept = frame[~(gone | no_img | broken | pr_mirror | compiled | protected)]
     counts["kept"] = len(kept)
     chosen = bool(sample or per_repo)
     ids = pick_sample(kept, sample or 0, per_repo, start) if chosen else sorted(kept["instance_id"])
@@ -205,6 +227,8 @@ COLLECT = (
     "root=$(git rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1); "
     '{ git diff --name-only --no-renames -z --diff-filter=AMT "$root" 2>/dev/null; '
     "git ls-files -o --exclude-standard -z 2>/dev/null; } | sort -z -u | "
+    "grep -zvE '(^|/)(__pycache__|\\.pytest_cache|\\.hypothesis|\\.mypy_cache|\\.ruff_cache|\\.tox)(/|$)"
+    "|\\.py[co]$|\\.egg-info(/|$)|(^|/)\\.coverage[^/]*$' | "
     "tar --null -T - -cf /logs/artifacts/changes.tar 2>/dev/null; "
     'git diff --name-only --no-renames -z --diff-filter=D "$root" 2>/dev/null | tr "\\0" "\\n" '
     "> /logs/artifacts/deleted.txt; true"
@@ -519,7 +543,7 @@ def build_gym(hf: Path, cache: Path, out: Path, ids: list[str], revision: str) -
                     "instance_id": iid,
                     "FAIL_TO_PASS": list(row["FAIL_TO_PASS"]),
                     "PASS_TO_PASS": p2p(row["PASS_TO_PASS"], row["repo"]),
-                    "selection": "ids",
+                    "selection": selection(list(row["FAIL_TO_PASS"]) + list(row["PASS_TO_PASS"])),
                     "pytest_args": GYM_PYTEST,
                     "delete": delete,
                 },

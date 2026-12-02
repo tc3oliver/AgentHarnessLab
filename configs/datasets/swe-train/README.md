@@ -5,8 +5,8 @@ counts and the checks that were run). The task directories are generated, not st
 
 | Config | Source (pinned) | Tasks | Repositories |
 |---|---|---|---|
-| `swegym-train.yaml` | `SWE-Gym/SWE-Gym` @ `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | 2,176 (of 2,438) | 10 |
-| `swesmith-py-train.yaml` | `SWE-bench/SWE-smith-py` @ `77cab9055d42ab4a5c25c89a8f937096db13558e` | 37,040 (of 50,908) | 108 (of 131) |
+| `swegym-train.yaml` | `SWE-Gym/SWE-Gym` @ `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | 2,163 (of 2,438) | 10 |
+| `swesmith-py-train.yaml` | `SWE-bench/SWE-smith-py` @ `77cab9055d42ab4a5c25c89a8f937096db13558e` | 37,014 (of 50,908) | 108 (of 131) |
 | `*-train-sample.yaml` | twenty tasks of the above | 20 each | 10 and 20 |
 
 Both run under Harbor 0.27.0 with `runner.sandbox_network: inference_only` (the default): nothing needs the network at
@@ -52,7 +52,9 @@ Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does no
   `restore/` (the hidden test files). Harbor uploads it only after the agent has finished.
 - `task.toml`: `[verifier] environment_mode = "separate"`, a `[[verifier.collect]]` command that tars the files the agent changed in `/testbed` and
   `[[artifacts]]` that move the tar to a fresh container of the same image, where `verify.py` grades. Under `inference_only` that container has no
-  network (staging writes `[verifier.environment]` with `network_mode = "no-network"`). docs/DATASETS.md has the details.
+  network (staging writes `[verifier.environment]` with `network_mode = "no-network"`, the runner gives it its own /28). `verify.py` treats the tar as
+  untrusted, runs pytest as an unprivileged user and writes `reward.json` `{reward, forbidden, suspicious}` last: any protected path (tests, conftest, pytest or
+  packaging configuration, ...) gives reward 0 and `forbidden` 1, so even a correct fix that adds a test file scores 0. docs/DATASETS.md has the details.
 - `solution/`: the dataset patch and `solve.sh` (SWE-Gym: forward; SWE-smith: reverse of the bug patch). Used by the oracle only.
 - `task.toml` metadata: `repository` (`owner/name`, read by the leakage audit and `agentlab split`), `source`, `source_revision`,
   `repository_license_at_head`. Directory names replace `.` by `-` (Harbor names containers after the first 32 characters and a trailing `.` gave an invalid Docker tag on 0.25.0).
@@ -75,8 +77,6 @@ the 1,800 s start timeout.
 ## Known limits
 
 - The code under test runs in the pytest process. A fix that detects pytest or patches `_pytest` is not stopped, so RL needs a reward-hacking monitor (docs/DATASETS.md).
-- Harbor gives the verifier container a docker network from the daemon's default address pools (the per-trial subnets do not reach it): on this host keep
-  `n_concurrent` at 8 or lower for these tasks, or enlarge `default-address-pools`; `infra_error` trials are not graded and can be rerun.
-- Calibration came from oracle runs of 2 to 6 tasks per repository, then a final sweep of one more task per repository (113/113 solved). A few tasks whose
+- Calibration came from oracle runs of 2 to 6 tasks per repository, then a final sweep of one more task per repository (114/114 solved). A few tasks whose
   reference solution fails in the sandbox may remain; they give reward 0 whatever the agent does.
 - The leak check cannot see fixed code under other file names, nor what the model memorised.
