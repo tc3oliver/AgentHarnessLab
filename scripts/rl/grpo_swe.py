@@ -139,7 +139,7 @@ def write_history(trainer, out):
 
 def main() -> None:
     server, split, out = sys.argv[1], sys.argv[2], sys.argv[3]
-    ledger = RewardLedger(os.path.join(out, "STOP_INFRA"))
+    ledger = RewardLedger(os.path.join(out, "STOP_INFRA"), log_file=os.path.join(out, "rollouts.jsonl"))
     os.makedirs(out, exist_ok=True)
     make = partial(
         HarborSessionFactory,

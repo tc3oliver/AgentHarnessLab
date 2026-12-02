@@ -1,9 +1,11 @@
 import ast
 import inspect
+import json
 import subprocess
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import ROOT
@@ -173,7 +175,11 @@ def test_the_ledger_needs_a_full_window_and_survives_pickling(tmp_path: Path) ->
 class FakeSession:
     def __init__(self, script: str) -> None:
         self.script, self.closed = script, False
-        self.result: float | None = 1.0
+        flags = {"forbidden": 1.0, "suspicious": 0.0}
+        self.result = SimpleNamespace(
+            rewards={"reward": 1.0, **flags, **({"verifier_failed": 1.0} if script == "vfail" else {})}
+        )
+        self._task_index = 3
 
     def wait_for_completion(self, timeout_s: float | None = None) -> int:
         if self.script == "raise":
@@ -183,7 +189,7 @@ class FakeSession:
         return 3 if self.script == "exit" else 0
 
     def verify(self, transcript: list[object]) -> Outcome:
-        return Outcome(None if self.script == "noreward" else 1.0)
+        return Outcome(None if self.script == "noreward" else 0.0 if self.script == "vfail" else 1.0)
 
     def close(self) -> None:
         self.closed = True
@@ -357,3 +363,39 @@ def test_the_stop_margin_grows_with_the_longest_step() -> None:
     assert run.soft_limit_for(1500) == 7200 - 1800
     assert stop_reason([], elapsed_s=5300, longest_step_s=1500) is None
     assert "30 min" in (stop_reason([], elapsed_s=5400, longest_step_s=1500) or "")
+
+
+def test_a_verifier_that_failed_is_a_verdict_and_more_than_5_percent_of_them_stop_the_run(
+    tmp_path: Path,
+) -> None:
+    stop, log = tmp_path / "STOP_INFRA", tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(stop), log_file=str(log))
+    scripts = ["vfail" if i in (5, 20, 40) else "ok" for i in range(50)]  # 3 of 50 is 6%
+    factory = grpo.ledgered(lambda: FakeFactory(scripts), ledger)
+    for _ in range(49):
+        rollout(factory)
+    assert not stop.exists()
+    rollout(factory)
+    assert "verifier that started and failed" in stop.read_text() and "3 of the last 50" in stop.read_text()
+    assert not any(ledger.recent)  # a failed verifier is scored 0, so it has a verdict: nothing was dropped
+
+
+def test_every_rollout_leaves_its_reward_flags_and_exit_code_in_the_log(tmp_path: Path) -> None:
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    factory = grpo.ledgered(lambda: FakeFactory(["ok", "vfail"]), ledger)
+    rollout(factory)
+    rollout(factory)
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [
+        (r["reward"], r["forbidden"], r["suspicious"], r["verifier_failed"], r["exit_code"]) for r in rows
+    ] == [
+        (1.0, 1.0, 0.0, False, 0),
+        (0.0, 1.0, 0.0, True, 0),
+    ]
+    assert rows[0]["task_index"] == 3
+
+
+def test_screening_rows_carry_the_verifier_flags() -> None:
+    row = screening_row("t", 1, 0, 1.0, {"forbidden": 0.0, "suspicious": 1.0, "verifier_failed": None})
+    assert row["suspicious"] == 1.0 and row["outcome"] == "solved"

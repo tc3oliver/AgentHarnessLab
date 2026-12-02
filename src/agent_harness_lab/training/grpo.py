@@ -7,9 +7,11 @@ docs/plans/swe-grpo-run1.md.
 
 from __future__ import annotations
 
+import json
 import math
 import statistics
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -179,9 +181,18 @@ class RewardLedger:
     to    grade is not training on anything.
     """
 
-    def __init__(self, stop_file: str, window: int = 50, limit: float = 0.2) -> None:
+    def __init__(
+        self,
+        stop_file: str,
+        window: int = 50,
+        limit: float = 0.2,
+        failed_limit: float = 0.05,
+        log_file: str | None = None,
+    ) -> None:
         self.stop_file, self.window, self.limit = stop_file, window, limit
+        self.failed_limit, self.log_file = failed_limit, log_file
         self.recent: deque[bool] = deque(maxlen=window)
+        self.failed: deque[bool] = deque(maxlen=window)
         self._lock = threading.Lock()
 
     def __getstate__(self) -> dict[str, Any]:
@@ -191,13 +202,30 @@ class RewardLedger:
         self.__dict__.update(state)
         self._lock = threading.Lock()
 
-    def record(self, verdict: bool) -> None:
+    def record(self, verdict: bool, verifier_failed: bool = False) -> None:
+        """One rollout. `verifier_failed`: a verifier that started and crashed (scored 0, so a verdict)."""
         with self._lock:
             self.recent.append(not verdict)
-            missing = sum(self.recent)
+            self.failed.append(verifier_failed)
+            missing, crashed = sum(self.recent), sum(self.failed)
             if len(self.recent) == self.window and missing / self.window > self.limit:
-                with open(self.stop_file, "w", encoding="utf-8") as file:  # noqa: PTH123
-                    file.write(f"{missing} of the last {self.window} rollouts had no verdict\n")
+                self._stop(f"{missing} of the last {self.window} rollouts had no verdict\n")
+            elif len(self.failed) == self.window and crashed / self.window > self.failed_limit:
+                self._stop(
+                    f"{crashed} of the last {self.window} rollouts had a verifier that started and failed "
+                    "(scored 0): a verifier or infrastructure problem as much as a policy that breaks it\n"
+                )
+
+    def _stop(self, message: str) -> None:
+        with open(self.stop_file, "w", encoding="utf-8") as file:  # noqa: PTH123
+            file.write(message)
+
+    def log(self, row: dict[str, Any]) -> None:
+        """One line per rollout (reward, the verifier's flags, exit code) to `log_file`, if there is one."""
+        if self.log_file is None:
+            return
+        with self._lock, open(self.log_file, "a", encoding="utf-8") as file:  # noqa: PTH123
+            file.write(json.dumps({"time": round(time.time(), 1), **row}) + "\n")
 
 
 class LedgeredSession:
@@ -218,6 +246,7 @@ class LedgeredSession:
         self._session, self._ledger = session, ledger
         self._lock = threading.Lock()
         self._waited = self._recorded = self._closed = False
+        self._exit_code: int | None = None
 
     def _record(self, verdict: bool) -> None:
         with self._lock:
@@ -238,11 +267,28 @@ class LedgeredSession:
             raise
         # OpenEnv's wait returns 1 instead of raising when the trainer closed the session under it.
         self._waited = not self._closed
+        self._exit_code = code
         return code  # not a verdict: `verify` decides
 
     def verify(self, *args: Any, **kwargs: Any) -> Any:
         result = self._session.verify(*args, **kwargs)
-        self._record(getattr(result, "env_reward", None) is not None)
+        reward = getattr(result, "env_reward", None)
+        rewards = getattr(getattr(self._session, "result", None), "rewards", None) or {}
+        failed = bool(rewards.get("verifier_failed"))
+        with self._lock:
+            first, self._recorded = not self._recorded, True
+        if first:
+            self._ledger.record(reward is not None, verifier_failed=failed)
+            self._ledger.log(
+                {
+                    "task_index": getattr(self._session, "_task_index", None),
+                    "reward": reward,
+                    "forbidden": rewards.get("forbidden"),
+                    "suspicious": rewards.get("suspicious"),
+                    "verifier_failed": failed,
+                    "exit_code": self._exit_code,
+                }
+            )
         return result
 
     def close(self) -> None:
@@ -313,13 +359,16 @@ def _number(row: dict[str, Any], key: str, default: float = 0.0) -> float:
     return float(value) if isinstance(value, (int, float)) else default
 
 
-def screening_row(task_id: str, attempt: int, exit_code: int, reward: float | None) -> dict[str, Any]:
+def screening_row(
+    task_id: str, attempt: int, exit_code: int, reward: float | None, flags: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """One results.jsonl row of a screening rollout.
 
     The outcome comes from the reward alone: a rollout the verifier graded is solved or failed even if the
     agent timed out or hit an API error (the exit code is OpenEnv's `ok`, not the agent's status), and one
     without a verdict is an infrastructure error, never a failure: the policy is not blamed for a sandbox that
-    did not start. The exit code is kept as its own column.
+    did not start. The exit code and the verifier's flags (`forbidden`, `suspicious`, `verifier_failed`) are
+    kept as their own columns.
     """
     outcome = "infra_error" if reward is None else ("solved" if float(reward) >= 1.0 else "failed")
     return {
@@ -328,4 +377,5 @@ def screening_row(task_id: str, attempt: int, exit_code: int, reward: float | No
         "outcome": outcome,
         "reward": reward,
         "exit_code": exit_code,
+        **(flags or {}),
     }

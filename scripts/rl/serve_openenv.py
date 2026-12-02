@@ -10,12 +10,16 @@ Three things on top of `rollout_bridge.py` of the pilot (OpenEnv itself stays un
   `agent_harness_lab.training.openenv_net`.
 - `openenv.harbor.rollout.build_trial_config` is wrapped so that the installed Pi in the prebuilt task image is
   used (`skip_install`): under the allowlist nothing can be installed, and the image's version is the pinned one.
+- A task graded in a separate verifier container gets two /28s and its own copy of the staged task (see
+  `openenv_net.prepare_trial`); `override_error_policy` is the runner's; a verifier that started and failed scores 0
+  with `verifier_failed` (`zero_failed_verifier`).
 - Tasks staged by `training.selection stage` carry `[environment] network_mode = "allowlist"` with the forwarder as the only
   allowed host, so the capture proxy's port is reachable and nothing else, verifier included.
 
 Usage: python -I serve_openenv.py STAGED_TASKS_DIR [openenv harbor serve options]
 """
 
+import logging
 import os
 import sys
 from pathlib import Path
@@ -59,10 +63,11 @@ forwarding.DirectExposure.__init__ = lambda self, advertise_host=BRIDGE, scheme=
 )
 
 import openenv.harbor.rollout as rollout
+from harbor.models.verifier.result import VerifierResult
 from harbor.trial.trial import Trial
 
 from agent_harness_lab.evaluation import networks
-from agent_harness_lab.training.openenv_net import TrialNetworks
+from agent_harness_lab.training.openenv_net import NOT_VERIFIED, TrialNetworks, zero_failed_verifier
 
 _build = rollout.build_trial_config
 _run_trial = rollout._run_trial
@@ -83,13 +88,17 @@ def trial_networks() -> TrialNetworks:
 def build_trial_config(**kwargs):
     """Each rollout gets its own subnet and a forwarder to the capture proxy; the agent uses the forwarder's name."""
 
-    def make(url, overlay):
-        config = _build(**{**kwargs, "intercept_url": url})
+    def make(url, overlay, task_dir):
+        config = _build(**{**kwargs, "intercept_url": url, "task_dir": task_dir})
         config.agent.kwargs = {**config.agent.kwargs, "skip_install": True}
         config.environment.extra_docker_compose = [overlay]
+        # As the evaluation runner: Harbor 0.27.0 skips the verifier after errors it may only have guessed.
+        config.override_error_policy = {n: {"should_grade": True} for n in NOT_VERIFIED}
         return config
 
-    return trial_networks().build(kwargs["trial_name"], kwargs["intercept_url"], make)
+    return trial_networks().build(
+        kwargs["trial_name"], kwargs["intercept_url"], Path(kwargs["task_dir"]), make
+    )
 
 
 _create = Trial.create.__func__
@@ -102,7 +111,12 @@ async def create_trial(cls, config):
 
 async def run_trial(trial, on_trial_created):
     try:
-        return await _run_trial(trial, on_trial_created)
+        result = await _run_trial(trial, on_trial_created)
+        if zero_failed_verifier(result, VerifierResult):
+            logging.getLogger("serve_openenv").warning(
+                "verifier failed, scored 0: %s", trial.config.trial_name
+            )
+        return result
     finally:
         trial_networks().release(trial.config.trial_name)
 

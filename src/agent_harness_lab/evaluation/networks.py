@@ -207,3 +207,25 @@ def write_overlay(path: Path, text: str) -> None:
     temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     temp.write_text(text, encoding="utf-8")
     temp.replace(path)
+
+
+def needs_verifier_net(task_dir: Path) -> bool:
+    """Whether a staged task takes its verifier's network from `AHL_VERIFIER_SUBNET` (`images.stage_task`)."""
+    import tomllib
+
+    try:
+        meta = tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    env = meta.get("verifier", {}).get("environment", {}).get("env", {})
+    return isinstance(env, dict) and env.get("AHL_SUBNET") == f"${{{VERIFIER_SUBNET_VAR}}}"
+
+
+def bind_subnets(task_toml: str, main: Network, verifier: Network) -> str:
+    """The staged task.toml with the two placeholders replaced by this trial's subnets."""
+    out = task_toml.replace(f"${{{MAIN_SUBNET_VAR}}}", str(main)).replace(
+        f"${{{VERIFIER_SUBNET_VAR}}}", str(verifier)
+    )
+    if "${AHL_" in out:
+        raise ConfigError("the staged task.toml has a subnet placeholder that was not expected")
+    return out
