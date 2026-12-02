@@ -34,7 +34,7 @@ Checked before the run starts: a task that sets any network key in `task.toml` (
 either; the devbench ones do not.
 
 Staged copies of the tasks (including `tests/` and `solution/`, which Harbor needs at trial time) are in
-`<run>/harbor/tasks/<harness>/<dataset>/<task>`, one per harness, dataset and task, shared by all attempts. The agent never sees them.
+`<run>/harbor/tasks/<harness>/<dataset>/<task>`, one per harness, dataset and task, shared by all attempts and concurrent trials. The agent never sees them.
 
 What the allowlist does not stop (checked with Harbor 0.27.0 on docker):
 - It allows an address, not a port: every port on the gateway (172.17.0.1) is reachable, including SSH and any other host service.
@@ -42,6 +42,27 @@ What the allowlist does not stop (checked with Harbor 0.27.0 on docker):
 - A TCP connect to any host succeeds, because the sidecar accepts it, but no data flows. Do not test with a bare connect.
 - Other protocols than TCP, DNS and ICMP are rejected.
 Bind the endpoint to a dedicated address or add a firewall rule if other host services must stay out of reach.
+
+## Concurrency and trial networks
+
+`runner.n_concurrent` trials run at once, whatever their harness, task or attempt: the runner starts one Harbor job
+per trial and a freed slot takes the next trial immediately. A job's files are
+`<run>/harbor/<harness>-attempt<N>-<dataset>-<task>.{config.json,log}` and the job directory of the same name. Each job is a
+Harbor process, so `n_concurrent: 64` means 64 of them; results still map to (harness, task, attempt).
+Every 60 s at most, and after a trial, the endpoint is checked; five jobs in a row without a result stop the run.
+
+Harbor gives each trial a docker network, and Docker takes its address from the daemon's default pools. A shared host can
+use them up ("all predefined address pools have been fully subnetted"). With Harbor 0.27.0 on docker, the trials therefore take
+one /28 each from `runner.trial_subnets` (default `10.231.0.0/16`, 4096 slots) through a compose overlay that
+the runner writes (`<run>/harbor/networks/`). It sets the address range of the trial's default network and nothing else; tasks with
+their own compose files are still refused. The Docker daemon is not reconfigured.
+
+- Pick a range that no network or route on the host uses: `ip route` and `docker network inspect $(docker network ls -q)`.
+  The run skips slots that overlap one and stops if fewer than `n_concurrent` remain.
+- A slot is leased with a file lock (`$TMPDIR/agentlab-subnet-locks`) while a trial uses it, so runs on one host never share a
+  slot. Two runs need a range with room for both.
+- Harbor removes a trial's network when the trial ends. `trial_subnets: null` leaves the choice to Docker; Harbor 0.25.0 always does.
+- The sandbox still reaches the endpoint on the docker gateway (172.17.0.1) from these subnets.
 
 ## 1. Serve the model
 

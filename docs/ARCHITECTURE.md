@@ -61,7 +61,7 @@ sequenceDiagram
   E->>F: manifest.json (completed or failed)
 ```
 
-`HarborRunner` writes a Harbor `JobConfig` to `<run>/harbor/`, starts Harbor as a subprocess with a minimal environment
+`HarborRunner` writes a Harbor `JobConfig` per trial to `<run>/harbor/`, starts Harbor as a subprocess (up to `n_concurrent` at once) with a minimal environment
 and telemetry off, reads each trial's `result.json` as it appears and maps it to `TrialResult`. Harbor keeps its raw
 outputs there; they are traces, so review them before sharing. On an error, Ctrl-C or SIGTERM Harbor is interrupted so
 that it can remove its containers. Why a subprocess: [ADR 0006](DECISIONS/0006-harbor-subprocess.md).

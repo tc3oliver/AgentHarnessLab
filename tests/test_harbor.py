@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from conftest import ROOT, eval_dict
 from pydantic import ValidationError
 from scripted_endpoint import KEY, MODEL, ScriptedEndpoint
@@ -21,7 +22,7 @@ from agent_harness_lab.core.registry import HARNESSES
 from agent_harness_lab.core.results import Outcome
 from agent_harness_lab.dataset.loaders import LocalDataset
 from agent_harness_lab.errors import AgentLabError, ConfigError, RunError
-from agent_harness_lab.evaluation import harbor
+from agent_harness_lab.evaluation import harbor, networks
 from agent_harness_lab.evaluation.harbor_results import (
     HarborTrial,
     agent_acted,
@@ -30,6 +31,7 @@ from agent_harness_lab.evaluation.harbor_results import (
     trajectory_counts,
 )
 from agent_harness_lab.evaluation.images import build_images
+from agent_harness_lab.evaluation.networks import SubnetPool, parse_pool
 from agent_harness_lab.inference.openai import OpenAICompatibleBackend
 from agent_harness_lab.reporting.writers import read_results
 
@@ -305,8 +307,14 @@ job = json.loads(pathlib.Path(sys.argv[3]).read_text())
 base = json.loads(pathlib.Path({fixture!r}).read_text())
 if mode == "crash":
     print("boom"); sys.exit(7)
-tasks = job["tasks"][:-1] if mode == "partial" else job["tasks"]
-for i, task in enumerate(tasks):
+if mode == "slow":
+    ev = pathlib.Path(__file__).with_name("events")
+    with ev.open("a") as f: f.write("+\\n")
+    time.sleep(0.5)
+    with ev.open("a") as f: f.write("-\\n")
+tasks = [t for t in job["tasks"] if not (mode == "partial" and "t3" in t["path"])]
+for task in tasks:
+    i = int(pathlib.Path(task["path"]).name[1:] or 0) if pathlib.Path(task["path"]).name[1:].isdigit() else 0
     d = pathlib.Path(job["jobs_dir"], job["job_name"], "t%d" % i)
     d.mkdir(parents=True)
     base.update(trial_name="t%d" % i, task_id=dict(path=task["path"]))
@@ -381,6 +389,11 @@ def harbor_dict(tasks: Path, out: Path, fake: Path, **over: Any) -> dict[str, An
     )
 
 
+def jobs(run_dir: Path) -> list[dict[str, Any]]:
+    """The Harbor job configs of a run, one per trial."""
+    return [json.loads(p.read_text()) for p in sorted((run_dir / "harbor").glob("*.config.json"))]
+
+
 def run(tasks: Path, tmp_path: Path, fake: Path, mode: str = "ok", **over: Any) -> Path:
     (fake / "mode").write_text(mode)
     return run_evaluation(EvalConfig.model_validate(harbor_dict(tasks, tmp_path / "runs", fake, **over)))
@@ -400,8 +413,9 @@ def test_run(tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.Monkey
     manifest = Manifest.read(run_dir)
     assert manifest.runtime == {"harbor": "0.25.0", "sandbox_network": "open"} and not manifest.simulated
     assert manifest.harnesses[0].observed_versions == ["1.0.0"]
-    job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
-    assert job["retry"] == {"max_retries": 0} and job["n_attempts"] == 1
+    assert len(jobs(run_dir)) == 12
+    job = jobs(run_dir)[0]
+    assert job["retry"] == {"max_retries": 0} and job["n_attempts"] == 1 and len(job["tasks"]) == 1
     assert "override_error_policy" not in job
     newer = config_for("0.27.0", manifest.config)
     policy = harbor.job_config(newer, {}, [], "n", tmp_path)["override_error_policy"]
@@ -423,19 +437,17 @@ def restricted(tasks: Path, tmp_path: Path, fake: Path, **over: Any) -> dict[str
 def test_sandbox_network_is_restricted_by_default(tasks: Path, tmp_path: Path, fake: Path) -> None:
     run_dir = run_evaluation(EvalConfig.model_validate(restricted(tasks, tmp_path, fake, n_attempts=2)))
     assert Manifest.read(run_dir).runtime == {"harbor": "0.27.0", "sandbox_network": "inference_only"}
-    job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
-    assert job["agents"][0]["extra_allowed_hosts"] == []
-    assert job["environment"] == {"type": "fake", "extra_allowed_hosts": []}
-    staged = [Path(t["path"]) for t in job["tasks"]]
-    assert len(staged) == 6 and all(run_dir / "harbor/tasks/oracle" in p.parents for p in staged)
-    # One directory per dataset under the harness, so equal task ids in two datasets cannot collide.
-    assert all(p.parent.parent == run_dir / "harbor/tasks/oracle" for p in staged)
-    for path in staged:
-        env = tomllib.loads((path / "task.toml").read_text())["environment"]
-        assert env == {"network_mode": "allowlist"}
-    # The second attempt reuses the copies instead of staging again.
-    second = json.loads((run_dir / "harbor/oracle-attempt2.config.json").read_text())
-    assert [t["path"] for t in second["tasks"]] == [t["path"] for t in job["tasks"]]
+    all_jobs = jobs(run_dir)
+    assert len(all_jobs) == 12
+    for job in all_jobs:
+        assert job["agents"][0]["extra_allowed_hosts"] == []
+        assert job["environment"] == {"type": "fake", "extra_allowed_hosts": []}
+        path = Path(job["tasks"][0]["path"])
+        # One directory per dataset under the harness, so equal task ids in two datasets cannot collide.
+        assert path.parent.parent == run_dir / "harbor/tasks/oracle"
+        assert tomllib.loads((path / "task.toml").read_text())["environment"] == {"network_mode": "allowlist"}
+    # The attempts of a task share one staged copy.
+    assert len({j["tasks"][0]["path"] for j in all_jobs}) == 6
 
 
 def test_restricted_run_allows_the_endpoint_host_in_agent_and_environment(
@@ -489,9 +501,8 @@ def test_a_harness_that_installs_itself_cannot_be_restricted(
 
 def test_open_sandbox_network_stages_nothing(tasks: Path, tmp_path: Path, fake: Path) -> None:
     run_dir = run(tasks, tmp_path, fake)
-    job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
-    assert "extra_allowed_hosts" not in job["agents"][0]
-    assert all(str(tasks) in t["path"] for t in job["tasks"])
+    assert "extra_allowed_hosts" not in jobs(run_dir)[0]["agents"][0]
+    assert all(str(tasks) in j["tasks"][0]["path"] for j in jobs(run_dir))
     assert not (run_dir / "harbor/tasks").exists()
 
 
@@ -519,7 +530,12 @@ def test_version_drift_is_never_graded(tasks: Path, tmp_path: Path, fake: Path) 
 
 @pytest.mark.parametrize(
     ("mode", "message"),
-    [("crash", "code 7"), ("garbage", "no results"), ("stranger", "unplanned"), ("touch", "changed while")],
+    [
+        ("crash", "code 7"),
+        ("garbage", "no result for"),
+        ("stranger", "unplanned"),
+        ("touch", "changed while"),
+    ],
 )
 def test_broken_runs(tasks: Path, tmp_path: Path, fake: Path, mode: str, message: str) -> None:
     with pytest.raises(RunError, match=message):
@@ -609,12 +625,11 @@ def test_results_settle_before_they_are_read(
 ) -> None:
     job = tmp_path / "job"
     (job / "t").mkdir(parents=True)
-    collect = harbor.HarborRunner._collect
-    seen: set[Path] = set()
+    running: Any = harbor._Job(None, tmp_path, None, tmp_path / "log", job, None, None)  # type: ignore[arg-type]
     (job / "t" / "result.json").write_text(json.dumps({"not": "harbor"}))
-    assert list(collect(config, job, {}, seen, 3600, {})) == []
+    assert list(running.collect(config, 3600)) == []
     with pytest.raises(RunError, match="unexpected Harbor result"):
-        list(collect(config, job, {}, seen, 0, {}))
+        list(running.collect(config, 0))
 
 
 def test_agent_activity_without_usage_stays_graded(tmp_path: Path) -> None:
@@ -796,3 +811,57 @@ def test_manifests_from_before_the_sandbox_option_were_open(tmp_path: Path) -> N
     old["config"]["runner"]["version"] = "0.27.0"
     (tmp_path / "manifest.json").write_text(json.dumps(old))
     assert Manifest.read(tmp_path).config.runner.sandbox_network == "inference_only"  # type: ignore[union-attr]
+
+
+def peak(events: Path) -> int:
+    now = most = 0
+    for mark in events.read_text().split():
+        now += 1 if mark == "+" else -1
+        most = max(most, now)
+    return most
+
+
+@pytest.mark.parametrize("n", [1, 3, 12])
+def test_trials_run_concurrently_across_attempts(tasks: Path, tmp_path: Path, fake: Path, n: int) -> None:
+    """12 trials (6 tasks, 2 attempts) fill `n_concurrent` slots whatever their attempt."""
+    data = harbor_dict(tasks, tmp_path / "runs", fake, n_attempts=2)
+    data["runner"]["n_concurrent"] = n
+    (fake / "mode").write_text("slow")
+    run_dir = run_evaluation(EvalConfig.model_validate(data))
+    results = read_results(run_dir)
+    assert len(results) == 12 and {r.outcome for r in results} == {Outcome.SOLVED}
+    assert {(r.task_id, r.attempt) for r in results} == {(f"t{i}", a) for i in range(6) for a in (1, 2)}
+    assert peak(fake / "events") == n
+
+
+def test_a_run_gives_every_trial_its_own_subnet(
+    tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_output = harbor._output
+    monkeypatch.setattr(
+        harbor, "_output", lambda command, env: "29" if command[0] == "docker" else real_output(command, env)
+    )
+    monkeypatch.setattr(networks, "taken", lambda: [])
+    monkeypatch.setattr(networks, "_LOCKS", tmp_path / "locks")
+    (fake / "mode").write_text("slow")
+    (fake / "version").write_text("0.27.0")
+    data = harbor_dict(tasks, tmp_path / "runs", fake, n_attempts=2)
+    data["runner"] = {
+        **data["runner"],
+        "version": "0.27.0",
+        "environment": "docker",
+        "n_concurrent": 4,
+        "trial_subnets": "10.231.8.0/24",
+    }
+    run_dir = run_evaluation(EvalConfig.model_validate(data))
+    assert Manifest.read(run_dir).runtime["trial_subnets"] == "10.231.8.0/24"
+    assert peak(fake / "events") == 4
+    overlays = {j["environment"]["extra_docker_compose"][0] for j in jobs(run_dir)}
+    assert len(overlays) == 4  # twelve trials, four slots, each slot reused by whichever trial came next
+    subnets = {
+        yaml.safe_load(Path(o).read_text())["networks"]["default"]["ipam"]["config"][0]["subnet"]
+        for o in overlays
+    }
+    assert subnets == {f"10.231.8.{16 * i}/28" for i in range(4)}
+    pool = SubnetPool(parse_pool("10.231.8.0/24"), [], tmp_path / "locks")
+    assert str(pool.acquire().subnet) == "10.231.8.0/28"  # every lease was given back

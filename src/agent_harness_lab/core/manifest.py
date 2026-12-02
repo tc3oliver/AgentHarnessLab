@@ -88,8 +88,10 @@ class Manifest(BaseModel):
         if not isinstance(data, dict) or not isinstance(data.get("config"), dict):
             return data
         runner = data["config"].get("runner")
-        if isinstance(runner, dict) and runner.get("type") == "harbor" and "sandbox_network" not in runner:
-            data = {**data, "config": {**data["config"], "runner": {**runner, "sandbox_network": "open"}}}
+        if isinstance(runner, dict) and runner.get("type") == "harbor":
+            # Runs from before each option: open, and on Docker's own subnets.
+            old = {"sandbox_network": "open", "trial_subnets": None}
+            data = {**data, "config": {**data["config"], "runner": {**old, **runner}}}
         return data
 
     def comparability(self) -> dict[str, Any]:
@@ -107,7 +109,7 @@ class Manifest(BaseModel):
             "observed_harness_versions": sorted((h.name, tuple(h.observed_versions)) for h in self.harnesses),
             "sampling": c.inference.sampling.model_dump(),
             "server_args": c.inference.server_args,
-            "runner": None if self.simulated else c.runner.model_dump(),
+            "runner": None if self.simulated else c.runner.model_dump(exclude={"trial_subnets"}),
             "cost": c.cost.model_dump() if c.cost else None,
             "hardware": c.hardware.model_dump(),
             "packages": self.packages,
