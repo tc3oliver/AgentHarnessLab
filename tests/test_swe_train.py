@@ -674,15 +674,41 @@ def test_a_task_is_marked_unrecorded_if_any_inexact_id_lacks_a_record(
     assert written["unrecorded_ids"] is True and written["expanded"] == {ids[0]: ["a.py::t[long one]"]}
 
 
-def test_pytest_runs_without_new_privileges() -> None:
+def test_no_new_privileges_is_set_first_and_a_refusal_is_an_error() -> None:
     import inspect
 
-    source = inspect.getsource(load("verify").drop_privileges)
-    assert "prctl(38, 1, 0, 0, 0)" in source and source.index("prctl") < source.index("os.setuid(")
+    verify = load("verify")
+    source = inspect.getsource(verify.drop_privileges)
+    assert source.index("set_no_new_privs()") < source.index("os.setuid(")
+
+    class Libc:
+        def __init__(self, result: int) -> None:
+            self.result, self.calls = result, []
+
+        def prctl(self, *args: int) -> int:
+            self.calls.append(args)
+            return self.result
+
+    ok = Libc(0)
+    verify.set_no_new_privs(ok)
+    assert ok.calls == [(38, 1, 0, 0, 0)]
+    with pytest.raises(OSError, match="PR_SET_NO_NEW_PRIVS"):
+        verify.set_no_new_privs(Libc(-1))
 
 
-def test_a_reference_patch_to_a_file_that_holds_graded_tests_is_left_out() -> None:
-    holds = prepare().patches_a_test_file
-    patch = "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n"
-    assert holds(patch, ["pkg/mod.py::pkg.mod.func"])  # a doctest in the patched source file
-    assert not holds(patch, ["tests/test_mod.py::test_func"])
+def test_a_dropped_change_to_a_source_file_that_holds_graded_tests_is_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A doctest P2P id lives in `src.py` itself: a change to it is not applied, and the count says so."""
+    result = grade(
+        tmp_path,
+        monkeypatch,
+        {"src.py": FIXED},
+        config={"PASS_TO_PASS": ["src.py::src.g"]},
+    )
+    assert result["ignored"] == ["src.py"]  # type: ignore[comparison-overlap]
+    assert result["ignored_protected_source"] == 1
+    clean = grade(tmp_path / "b", monkeypatch, {"src.py": FIXED})
+    assert clean["ignored_protected_source"] == 0
+    conventional = grade(tmp_path / "c", monkeypatch, {"src.py": FIXED, "tests/x.py": "x = 1\n"})
+    assert conventional["ignored_protected_source"] == 0  # a test file is not a source file

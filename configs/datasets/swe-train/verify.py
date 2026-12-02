@@ -153,8 +153,16 @@ def apply_changes(config, repo=None, artifacts=None):
     repo, artifacts = repo or REPO, artifacts or ARTIFACTS
     protected = set(config.get("restore", [])) | set(config.get("delete", []))
     # every file that holds a test that is graded, whatever its name (tests.py, app/tests.py, unittests/...)
-    protected |= {i.split("::")[0] for i in config.get("FAIL_TO_PASS", []) + config.get("PASS_TO_PASS", [])}
-    stats = {"applied": [], "ignored": [], "refused": [], "deleted": [], "suspicious": []}
+    holders = {i.split("::")[0] for i in config.get("FAIL_TO_PASS", []) + config.get("PASS_TO_PASS", [])}
+    protected |= holders
+    stats = {
+        "applied": [],
+        "ignored": [],
+        "refused": [],
+        "deleted": [],
+        "suspicious": [],
+        "protected_source": [],
+    }
     archive = os.path.join(artifacts, "changes.tar")
     pending = []
     base = os.path.realpath(repo)
@@ -168,6 +176,9 @@ def apply_changes(config, repo=None, artifacts=None):
                         stats["refused"].append("%s (unsafe name)" % rel[:200])
                         continue
                     kind = "ignored" if rel in protected else classify(rel)
+                    if kind == "ignored" and rel in holders and classify(rel) == "ok":
+                        # a source file that also holds graded tests (doctests, a README): a change to it is dropped
+                        stats["protected_source"].append(rel)
                     if kind == "forbidden":
                         stats["refused"].append("%s (protected path)" % rel)
                     elif kind in ("junk", "ignored"):
@@ -342,11 +353,20 @@ def kill_grader_processes():
     raise RuntimeError("processes of the unprivileged user survive")
 
 
-def drop_privileges():
-    """Applied in the pytest child: no new privileges (setuid binaries cannot elevate), no groups, then the uid."""
-    import ctypes
+def set_no_new_privs(libc=None):
+    """PR_SET_NO_NEW_PRIVS: setuid binaries of the image cannot elevate. Raises if the kernel refuses."""
+    if libc is None:
+        import ctypes
 
-    ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0)  # PR_SET_NO_NEW_PRIVS
+        libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(38, 1, 0, 0, 0) != 0:
+        raise OSError("prctl(PR_SET_NO_NEW_PRIVS) failed")
+
+
+def drop_privileges():
+    """Applied in the pytest child: no new privileges, no supplementary groups, then the unprivileged uid and gid.
+    An exception here fails the child's start, which grade() turns into reward 0."""
+    set_no_new_privs()
     os.setgroups([])
     os.setgid(GRADER_ID)
     os.setuid(GRADER_ID)
@@ -445,6 +465,7 @@ def grade():
     base = {
         "applied": stats["applied"][:100],
         "ignored": stats["ignored"][:50],
+        "ignored_protected_source": len(stats["protected_source"]),
         "refused": stats["refused"][:100],
         "suspicious_files": stats["suspicious"][:50],
         "deleted": stats["deleted"][:100],
