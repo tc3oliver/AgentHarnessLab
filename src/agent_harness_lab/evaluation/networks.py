@@ -159,6 +159,12 @@ class SubnetPool:
         lease.release()
 
 
+MAIN_SUBNET_VAR = "AHL_MAIN_SUBNET"
+VERIFIER_SUBNET_VAR = "AHL_VERIFIER_SUBNET"
+STAGED_COMPOSE = "networks:\n  default:\n    ipam:\n      config:\n        - subnet: ${AHL_SUBNET:?}\n"
+"""Added to the staged copy of a task with a separate verifier, which Harbor builds without the job's overlay.
+Both of its environments read it; each gets its own `AHL_SUBNET` from its `env` table (`stage_task`)."""
+
 PROXY_HOST = "ahl-inference-fwd"
 """Name of the forwarder in a trial's network; the only host an `inference_only` sandbox may reach."""
 

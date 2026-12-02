@@ -679,7 +679,7 @@ def test_results_settle_before_they_are_read(
 ) -> None:
     job = tmp_path / "job"
     (job / "t").mkdir(parents=True)
-    running: Any = harbor._Job(None, tmp_path, None, tmp_path / "log", job, None, None)  # type: ignore[arg-type]
+    running: Any = harbor._Job(None, tmp_path, None, tmp_path / "log", job, None, [])  # type: ignore[arg-type]
     (job / "t" / "result.json").write_text(json.dumps({"not": "harbor"}))
     assert list(running.collect(config, 3600)) == []
     with pytest.raises(RunError, match="unexpected Harbor result"):
@@ -997,7 +997,7 @@ def test_every_job_is_stopped_at_once_and_its_subnet_kept_until_it_is_gone(
             tmp_path / "log",
             tmp_path,
             None,
-            pool.acquire(),
+            [pool.acquire()],
         )
         for _ in range(4)
     ]
@@ -1005,7 +1005,7 @@ def test_every_job_is_stopped_at_once_and_its_subnet_kept_until_it_is_gone(
     begun = time.monotonic()
     harbor._stop_all(started)
     assert time.monotonic() - begun < 4  # one shared deadline, not four
-    assert all(job.process.poll() is not None and job.lease is None for job in started)
+    assert all(job.process.poll() is not None and not job.leases for job in started)
     # The four slots are free again: the rest of the round, then the first ones.
     assert [str(pool.acquire().subnet) for _ in range(12)][:1] == ["10.231.8.64/28"]
     assert {str(pool.acquire().subnet) for _ in range(4)} == {f"10.231.8.{16 * i}/28" for i in range(4)}
@@ -1025,3 +1025,21 @@ def test_directory_names_that_collide_are_refused(tasks: Path, tmp_path: Path, f
     harbor._check_names([spec("a b", "t"), spec("a b", "u"), spec("c", "t")])
     with pytest.raises(ConfigError, match="same directory name"):
         harbor._check_names([spec("a b", "t"), spec("a_b", "t")])
+
+
+def test_both_networks_of_a_separate_verifier_trial_are_released_when_its_job_is_gone(tmp_path: Path) -> None:
+    pool = SubnetPool(parse_pool("10.231.9.0/26"), [], tmp_path, scan=lambda: [])
+    leases = [pool.acquire(), pool.acquire()]
+    job = harbor._Job(
+        None,  # type: ignore[arg-type]
+        tmp_path,
+        subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True),
+        tmp_path / "log",
+        tmp_path,
+        None,
+        leases,
+    )
+    harbor._stop_all([job])
+    assert job.leases == []
+    taken = {str(pool.acquire().subnet) for _ in range(4)}
+    assert {"10.231.9.0/28", "10.231.9.16/28"} <= taken  # both are free again

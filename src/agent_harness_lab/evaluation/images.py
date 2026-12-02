@@ -24,6 +24,7 @@ from agent_harness_lab.core.config import HarnessConfig
 from agent_harness_lab.dataset.base import TaskRef
 from agent_harness_lab.dataset.loaders import IGNORED, hash_task
 from agent_harness_lab.errors import ConfigError, RunError
+from agent_harness_lab.evaluation import networks
 
 BASE = "python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
 """Only used to run the installers; the glibc Node build it fetches works on any newer glibc image."""
@@ -135,6 +136,11 @@ def check_network(task: TaskRef) -> None:
         )
 
 
+def separate_verifier(task: TaskRef) -> bool:
+    """Whether the task grades in a fresh container (which then needs a network of its own)."""
+    return _separate_verifier(tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8")))
+
+
 def _separate_verifier(meta: dict[str, Any]) -> bool:
     """A fresh container of the task's own environment grades the trial, so the agent cannot alter it."""
     verifier = meta.get("verifier", {})
@@ -148,6 +154,7 @@ def stage_task(
     image: str | None = None,
     inference_only: bool = False,
     allowed_hosts: Sequence[str] = (),
+    verifier_subnet: bool = False,
 ) -> Path:
     """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
 
@@ -156,6 +163,12 @@ def stage_task(
     container no network. The
     allowed hosts come from the job's environment config, or from `allowed_hosts`, which writes them into the
     task for callers that have no job config (OpenEnv builds its own).
+
+    `verifier_subnet` is for a separate verifier whose network must come from `runner.trial_subnets`: Harbor
+    drops the job's compose overlay for that container, so the staged copy gets a compose file of ours (never
+    the task's; `check_network` refuses those) that takes the subnet from `AHL_SUBNET`, and each of the two
+    environments gets its own value of that variable through its `env` table (`AHL_MAIN_SUBNET` and
+    `AHL_VERIFIER_SUBNET`, set per job).
     """
     if inference_only:
         check_network(task)
@@ -184,6 +197,18 @@ def stage_task(
             **before["verifier"],
             "environment": {**sizes, "network_mode": "no-network"},
         }
+    if inference_only and verifier_subnet and _separate_verifier(before):
+        if "env" in before.get("environment", {}):
+            raise ConfigError(f"task {task.task_id}: has [environment.env], which the verifier network needs")
+        text += f'\n[environment.env]\nAHL_SUBNET = "${{{networks.MAIN_SUBNET_VAR}}}"\n'
+        text += f'\n[verifier.environment.env]\nAHL_SUBNET = "${{{networks.VERIFIER_SUBNET_VAR}}}"\n'
+        expected["environment"] = {
+            **expected.get("environment", {}),
+            "env": {"AHL_SUBNET": f"${{{networks.MAIN_SUBNET_VAR}}}"},
+        }
+        expected["verifier"]["environment"]["env"] = {"AHL_SUBNET": f"${{{networks.VERIFIER_SUBNET_VAR}}}"}
+        (target / "environment").mkdir(exist_ok=True)
+        (target / "environment" / "docker-compose.yaml").write_text(networks.STAGED_COMPOSE, encoding="utf-8")
     if tomllib.loads(text) != expected:
         raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
     path.write_text(text, encoding="utf-8")

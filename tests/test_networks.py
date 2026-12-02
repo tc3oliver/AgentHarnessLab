@@ -186,3 +186,31 @@ def test_a_shared_overlay_is_replaced_whole_and_leaves_no_temp_file(tmp_path: Pa
         networks.write_overlay(target, text)
         assert target.read_text() == text
     assert [p.name for p in tmp_path.iterdir()] == ["no-subnet.yaml"]
+
+
+def specs(*separate: bool) -> list[Any]:
+    from types import SimpleNamespace
+
+    return [SimpleNamespace(task=SimpleNamespace(sep=s)) for s in separate]
+
+
+def test_only_a_separate_verifier_needs_a_second_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_harness_lab.evaluation import images
+
+    monkeypatch.setattr(images, "separate_verifier", lambda task: task.sep)
+    config = EvalConfig.model_validate(
+        eval_dict(tmp_path, tmp_path, **runner(trial_subnets="10.231.0.0/24", n_concurrent=4))
+    )
+    plain, sep = specs(False, True)
+    assert harbor._leases_needed(config, plain) == 1 and harbor._leases_needed(config, sep) == 2
+    # Worst case in flight: the 4 trials with the most networks. Three separate ones and one plain: 7 /28s.
+    plan = specs(True, True, True, False, False, False)
+    monkeypatch.setattr(networks, "taken", lambda: [net("10.231.0.112/28"), net("10.231.0.128/25")])  # 7 free
+    assert harbor._subnet_pool(config, plan) is not None
+    monkeypatch.setattr(networks, "taken", lambda: [net("10.231.0.96/27"), net("10.231.0.128/25")])  # 6 free
+    with pytest.raises(ConfigError, match="7 are needed at once"):
+        harbor._subnet_pool(config, plan)
+    # Devbench-style tasks (none separate) keep one network per concurrent trial.
+    assert harbor._subnet_pool(config, specs(False, False, False, False, False)) is not None

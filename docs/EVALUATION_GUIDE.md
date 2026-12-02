@@ -85,6 +85,17 @@ one /28 each from `runner.trial_subnets` (default `10.231.0.0/16`, 4096 slots) t
 the runner writes (`<run>/harbor/networks/`). It sets the address range of the trial's default network and nothing else; tasks with
 their own compose files are still refused. The Docker daemon is not reconfigured.
 
+A task that grades in a fresh container (`[verifier] environment_mode = "separate"`) has a second network, the verifier's, and
+Harbor does not give that container the job's overlay. For such a task (and only when `trial_subnets` is set) the staged copy
+gets `environment/docker-compose.yaml` with one fixed content, a default network whose subnet is `${AHL_SUBNET}`, and each of
+its two environments gets its own value through its `env` table: `[environment.env]` reads `AHL_MAIN_SUBNET` and
+`[verifier.environment.env]` reads `AHL_VERIFIER_SUBNET`, which the runner sets in the environment of that trial's Harbor
+process from two leased /28s. The job's overlay then carries only the forwarder. A task's own compose file, `[environment.env]`
+or `[verifier.environment]` is still refused. Such a trial holds two slots, so the pool check counts two for each separate-verifier
+trial among the `n_concurrent` that could run together (one for the others, devbench among them). Checked with Harbor 0.27.0
+(`docker network inspect` during grading): main in the first /28, verifier in the second, both networks and both leases gone
+after the trial and after a SIGTERM of the runner.
+
 - Pick a range that no network or route on the host uses: `ip route` and `docker network inspect $(docker network ls -q)`.
   Slots that overlap one are skipped, checked again each time a slot is leased, and the run stops before it starts if fewer than
   `n_concurrent` remain.
