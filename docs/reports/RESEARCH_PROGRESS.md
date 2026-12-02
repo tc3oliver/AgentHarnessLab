@@ -76,7 +76,7 @@ never committed.
 - **Rerun** (`runs/hard-r3`, `runs/hard-r3-adapter`, configs `cfg/hard-r3*.yaml`, code `3c3934b`, 09:01-09:50 UTC): 200 trials, no infra or
   verifier errors, so the pipeline works: sandboxes had no internet and the per-trial subnets held up. This code predates the forwarder of PR #16, so every
   port of 172.17.0.1 was still reachable from a sandbox (no internet is still true). **The result is invalid.** Both
-  configs were set to `n_concurrent` 64 (128 configured) on one vLLM server, and the median trial was about 13 times slower than in `hard-r2` for base (about 8 times for the adapter):
+  configs were set to `n_concurrent` 64 (128 configured; after PR #15 the slots fill: median 113 requests in flight at vLLM, at most 129) on one vLLM server, and the median trial was about 13 times slower than in `hard-r2` for base (about 8 times for the adapter):
 
 | | Solved / 100 | Unsolved timeouts (trials that hit the 1800 s limit) | Median trial |
 |---|---|---|---|
@@ -120,7 +120,7 @@ never committed.
     median request 3.29 s, decode 36.3 tok/s. Median trial 86 s base, 87 s adapter (reported, not gated).
   - **H1 supported:** adapter minus base +0.27, 95% CI [+0.11, +0.45], adapter better on 6 tasks, base on 0, 4 ties, sign test p = 0.031 (`analysis/pair-r6-adapter-vs-base.txt`). Solved 63 base, 90 adapter.
   - **H2 (CI only):** base `hard-r6` minus `hard-r2` -0.22 [-0.39, -0.07] (`tablib-dbf-yaml-rst` 1.0 to 0.2, `tablib-dbf-df-ods` 0.5 to 0.0); adapter +0.06 [-0.01, +0.14].
-    Without the internet the base model loses about 0.2 per task, mostly on the two tablib tasks where it had fetched upstream code in `hard-r2`; the adapter does not.
+    Without the internet the base model loses about 0.2 per task, mostly on the two tablib tasks where it had fetched upstream code in `hard-r2` (-1.3 of -2.2 task-rate units; 6 tasks fell, 1 rose); the adapter does not.
 
 ### 2026-12-02: why two tablib tasks swing in opposite directions (post hoc analysis of `hard-r1`/`hard-r2`)
 
