@@ -63,7 +63,7 @@ never committed.
 
 ## Log
 
-### 2026-12-02: devbench hard tier with the sandbox cut off from the internet (`hard-r3`, `hard-r4`, `hard-r5` invalid; `hard-r6` pending)
+### 2026-12-02: devbench hard tier with the sandbox cut off from the internet (`hard-r3`, `hard-r4`, `hard-r5` invalid; `hard-r6`: adapter +0.27 [+0.11, +0.45])
 
 - **Why:** in `hard-r1`/`hard-r2` the agents could reach PyPI and GitHub, and base Pi fetched upstream tablib in all 13
   `tablib-dbf-df-ods` trials (see the tablib entry below). PR #13 made `inference_only` the default; `hard-r3` repeats `hard-r2` with it.
@@ -114,8 +114,13 @@ never committed.
   to 16 at **7** (`hard-r5`, configured 4+4) and 10 at **15** (`hard-r4`, configured 8+8 = 16). So an equal `n_concurrent` is not an equal load across PR #15, and a gate on trial time mixes load with the agent's
   behaviour (without internet the agent acts differently, which is what the comparison measures). Combined throughput is roughly flat (+12%): 80.7 trials per hour for `hard-r2` (configured 8) and 90.2 for `hard-r4` (configured 16), each computed as
   200 trials over the combined window from the first start to the last finish in the manifests; each window includes about 35 minutes with one config running alone (base 04:21 and adapter 04:56 for `hard-r2`; adapter 15:56 and base 16:31 for `hard-r4`).
-- **`hard-r6`** (plan `devbench/cfg/hard-r6.PLAN.md`, written 19:36 UTC; the same configs with `n_concurrent` 2 per config, 4 in flight; the gate is on the server: median requests in flight at most 5 and
-  median request time at most 1.5 times `hard-r2`'s, plus infra errors and limit hits at most 5%): **running, result pending.** It is the confirmatory test; `hard-r5`'s +0.20 was seen before the plan.
+- **`hard-r6`** (plan `devbench/cfg/hard-r6.PLAN.md`, written 19:36 UTC before the run; the same configs with `n_concurrent` 2+2 (4 configured); code `5813622`; the gate is on the server:
+  median requests in flight at most 5 and median request time at most 1.5 times `hard-r2`'s (6.3 s), plus infra errors and 1800 s hits at most 5%). It is the confirmatory test; `hard-r5`'s +0.20 was seen before the plan.
+  - **Result (base 19:36-23:13 UTC, adapter 19:36-21:59 UTC): gate PASSED.** 0 infra errors in both; 1800 s hits base 1, adapter 0; 5,251 requests in the window, median 2 in flight,
+    median request 3.29 s, decode 36.3 tok/s. Median trial 86 s base, 87 s adapter (reported, not gated).
+  - **H1 supported:** adapter minus base +0.27, 95% CI [+0.11, +0.45], adapter better on 6 tasks, base on 0, 4 ties, sign test p = 0.031 (`analysis/pair-r6-adapter-vs-base.txt`). Solved 63 base, 90 adapter.
+  - **H2 (CI only):** base `hard-r6` minus `hard-r2` -0.22 [-0.39, -0.07] (`tablib-dbf-yaml-rst` 1.0 to 0.2, `tablib-dbf-df-ods` 0.5 to 0.0); adapter +0.06 [-0.01, +0.14].
+    Without the internet the base model loses about 0.2 per task, mostly on the two tablib tasks where it had fetched upstream code in `hard-r2`; the adapter does not.
 
 ### 2026-12-02: why two tablib tasks swing in opposite directions (post hoc analysis of `hard-r1`/`hard-r2`)
 
