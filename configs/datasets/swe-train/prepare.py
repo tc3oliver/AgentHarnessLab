@@ -1,12 +1,18 @@
 """Build the Harbor task directories for the SWE-Gym and SWE-smith-py training sets.
 
-Not part of the package: it needs `datasets`, `swebench`, `swesmith==0.0.6` and `toml`, which the project does
-not depend on (see README.md in this directory). It reads the pinned Hugging Face snapshots and the pinned
-harbor-framework/harbor checkout, runs the harbor adapters in-process, drops every task of an excluded
-repository, and adds the `repository` metadata that the leakage audit and `agentlab split` need.
+Not part of the package: it needs `pandas`, `pyarrow` and `tomli_w` (see README.md in this directory) and
+`git`. It reads the pinned Hugging Face snapshots, drops every task of an excluded repository and writes
+Harbor
+tasks whose agent-visible repository is one commit with no history, tags or other branches, and whose verifier
+needs no network. Everything the verifier needs beyond that (the test files) lives in the task's `tests/`
+directory,
+which is uploaded only after the agent has finished.
 
-    python prepare.py --harbor HARBOR_CHECKOUT --hf HF_ROOT --out OUT [--sample N]
+    python prepare.py --hf HF_ROOT --mirrors MIRRORS --cache CACHE --out OUT [--sample N] [--only SOURCE]
 
+Inputs besides the snapshots: for SWE-smith, bare mirrors of `github.com/swesmith/<owner>__<repo>.<sha>`
+(`git clone --mirror`, one directory `<owner>__<repo>.<sha>.git` each) in MIRRORS; for SWE-Gym, the
+test files at each base commit, downloaded from raw.githubusercontent.com into CACHE.
 Refuses to run if OUT/swegym or OUT/swesmith-py already holds files; nothing is overwritten.
 
 Output: OUT/swegym/<task>/ and OUT/swesmith-py/<task>/ (Harbor task directories) and OUT/manifest.json.
@@ -16,12 +22,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib
 import json
 import re
+import shutil
+import subprocess
 import sys
-import tomllib
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from textwrap import dedent
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -32,6 +42,9 @@ HERE = Path(__file__).resolve().parent
 GYM_DIR = "SWE-Gym__SWE-Gym"
 SMITH_DIR = "SWE-bench__SWE-smith-py"
 SMITH_ID = re.compile(r"^swesmith/(?P<owner>.+?)__(?P<name>.+)\.[0-9a-f]{8}$")
+SMITH_PYTEST = ["--disable-warnings", "--color=no", "--tb=no", "--verbose"]
+GYM_PYTEST = ["-rA", "--color=no", "-p", "no:pretty", "--tb=no", "--disable-warnings"]
+GIT_IDENTITY = ["-c", "user.name=swe-train", "-c", "user.email=swe-train@invalid"]
 
 
 def excluded_repositories() -> dict[str, str]:
@@ -53,45 +66,74 @@ def read(root: Path, columns: list[str]) -> pd.DataFrame:
     return pd.concat([pd.read_parquet(f, columns=columns) for f in files], ignore_index=True)
 
 
-def pick_sample(frame: pd.DataFrame, n: int) -> list[str]:
-    """First task of each of the first n repositories, ordered by a hash of the repository name."""
-    frame = frame.assign(key=frame["repository"].map(lambda r: hashlib.sha256(r.encode()).hexdigest()))
-    frame = frame.assign(task=frame["instance_id"].map(lambda i: hashlib.sha256(i.encode()).hexdigest()))
-    first = frame.sort_values(["key", "task"]).drop_duplicates("repository").head(n)
-    return sorted(first["instance_id"])
+def pick_sample(frame: pd.DataFrame, n: int, per_repo: int | None = None, start: int = 0) -> list[str]:
+    """n tasks spread over the repositories: the first task of each repository (ordered by a hash of the
+    name), then the second of each, and so on, until n are chosen. With `per_repo`, the tasks of rank
+    `start` to `start + per_repo - 1` of every repository instead (n is ignored)."""
+    frame = frame.assign(
+        key=frame["repository"].map(lambda r: hashlib.sha256(r.encode()).hexdigest()),
+        task=frame["instance_id"].map(lambda i: hashlib.sha256(i.encode()).hexdigest()),
+    ).sort_values(["key", "task"])
+    frame = frame.assign(rank=frame.groupby("repository").cumcount())
+    if per_repo:
+        return sorted(frame[(frame["rank"] >= start) & (frame["rank"] < start + per_repo)]["instance_id"])
+    return sorted(frame.sort_values(["rank", "key"]).head(n)["instance_id"])
 
 
-def select(root: Path, exclude: dict[str, str], sample: int | None) -> tuple[list[str], dict[str, int]]:
-    frame = read(root, ["instance_id", "repo"])
+def no_image() -> dict[str, list[str]]:
+    data = json.loads((HERE / "exclusions.json").read_text(encoding="utf-8"))["no_image"]
+    return {k: v for k, v in data.items() if isinstance(v, list)}
+
+
+COMPILED = (".pyx", ".pxd", ".pxi", ".c", ".cc", ".cpp", ".h", ".hpp", ".cu", ".cuh")
+
+
+def needs_build(patch: str) -> bool:
+    """The reference patch changes compiled sources, so the package would have to be rebuilt after it."""
+    return any(m["b"].endswith(COMPILED) for m in DIFF_FILE.finditer(patch))
+
+
+def calibration() -> dict[str, Any]:
+    """Results of the oracle runs (calibrate.py): repositories whose environment cannot verify a task, and
+    pass-to-pass tests that fail in the sandbox even with the reference solution."""
+    path = HERE / "calibration.json"
+    if not path.exists():
+        return {"broken": {}, "ignore_p2p": {}}
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
+
+
+def select(
+    root: Path,
+    exclude: dict[str, str],
+    sample: int | None,
+    source: str = "",
+    per_repo: int | None = None,
+    start: int = 0,
+) -> tuple[list[str], dict[str, int]]:
+    frame = read(root, ["instance_id", "repo", "patch"])
     frame["repository"] = frame["repo"].map(repository_of)
-    dropped = frame[frame["repository"].str.lower().isin(exclude)]
-    counts = {
-        f"excluded:{reason}": int((dropped["repository"].str.lower().map(exclude) == reason).sum())
-        for reason in sorted(set(exclude.values()))
-    }
-    counts["total"] = len(frame)
-    kept = frame.drop(dropped.index)
+    lower = frame["repository"].str.lower()
+    counts: dict[str, int] = {"total": len(frame)}
+    gone = lower.isin(exclude)
+    for reason in sorted(set(exclude.values())):
+        counts[f"excluded:{reason}"] = int((gone & (lower.map(exclude) == reason)).sum())
+    no_img = frame["instance_id"].isin(no_image().get(source, [])) & ~gone
+    counts["excluded:no_image"] = int(no_img.sum())
+    broken = lower.isin({r.lower() for r in calibration()["broken"].get(source, [])}) & ~gone & ~no_img
+    counts["excluded:broken_environment"] = int(broken.sum())
+    pr_mirror = frame["instance_id"].str.contains(r"\.pr_\d+$", regex=True) & ~gone & ~no_img & ~broken
+    counts["excluded:pr_mirror"] = int(pr_mirror.sum())
+    compiled = frame["patch"].map(needs_build) & ~gone & ~no_img & ~broken & ~pr_mirror
+    counts["excluded:needs_build"] = int(compiled.sum())
+    kept = frame[~(gone | no_img | broken | pr_mirror | compiled)]
     counts["kept"] = len(kept)
-    ids = pick_sample(kept, sample) if sample else sorted(kept["instance_id"])
+    chosen = bool(sample or per_repo)
+    ids = pick_sample(kept, sample or 0, per_repo, start) if chosen else sorted(kept["instance_id"])
     for iid in ids:  # ids become directory names below
         if Path(iid).name != iid or iid in {"", ".", ".."}:
             raise SystemExit(f"refusing instance_id {iid!r}: not a plain directory name")
     return ids, counts
-
-
-def annotate(task_dir: Path, repository: str, source: str, revision: str, licence: str | None) -> None:
-    """Add the fields the loader and the audit read; keep everything else the adapter wrote."""
-    import tomli_w
-
-    path = task_dir / "task.toml"
-    task: dict[str, Any] = tomllib.loads(path.read_text(encoding="utf-8"))
-    meta = task.setdefault("metadata", {})
-    meta["repository"] = repository
-    meta["source"] = source
-    meta["source_revision"] = revision
-    if licence:
-        meta["repository_license_at_head"] = licence
-    path.write_text(tomli_w.dumps(task), encoding="utf-8")
 
 
 def licences() -> dict[str, str]:
@@ -103,110 +145,380 @@ def licences() -> dict[str, str]:
     return table
 
 
-class _Versions(dict[str, Any]):
-    def get(self, version: str, default: Any = None) -> Any:
-        return {"test_cmd": "pytest -rA --color=no -p no:pretty"}
+# ------------------------------------------------------------
+# Files every task needs
+# ------------------------------------------------------------
+
+DOCKERFILE = """FROM {image}
+
+WORKDIR /testbed
+
+# The agent's repository is one commit with the buggy state: no history, tags, other branches, reflog or
+# stash, so the fix cannot be read from git. The conda package cache goes too: it can hold a later release
+# of the package under test, fix included. The nearest version tag is put back on the one commit because
+# packages that take their version from git (pandas, versioneer) otherwise report 0+untagged. Everything
+# is done at build time; trials need no network.
+RUN set -eu; \\
+{checkout}    tag=$(git describe --tags --abbrev=0 2>/dev/null || true); \\
+    find . -name __pycache__ -type d -prune -exec rm -rf {{}} + ; rm -rf .pytest_cache .git; \\
+    rm -rf /opt/miniconda3/pkgs /root/.cache/pip /root/.cache/uv /root/.conda/pkgs; \\
+    git init -q -b main; git add -A; \\
+    git {identity} commit -q -m "Initial commit"; \\
+    if [ -n "$tag" ]; then git tag "$tag"; fi; \\
+    mkdir -p /logs
+"""
+SMITH_CHECKOUT = "    git fetch -q origin; git checkout -q {instance_id}; \\\n"
+
+TEST_SH = """#!/bin/bash
+# Offline verifier: see /tests/verify.py. Reward goes to /logs/verifier/reward.txt.
+mkdir -p /logs/verifier
+source /opt/miniconda3/bin/activate
+conda activate testbed
+python /tests/verify.py
+"""
 
 
-class _Specs:
-    """swebench has no entry for any SWE-Gym repository, so the adapter would run a bare `pytest`.
+def task_toml(source: str, iid: str, repository: str, revision: str, licence: str | None, heavy: bool) -> str:
+    import tomli_w
 
-    Its verifier reads per-test PASSED lines, which pytest prints only with -rA (and colour codes break its
-    line match on dask, hence --color=no, and the pydantic images' pytest-pretty plugin replaces the report,
-    hence -p no:pretty); without them FAIL_TO_PASS is never seen and the oracle scores 0
-    (observed on moto, dask and pydantic). Entries swebench does have are kept.
-    """
+    meta: dict[str, Any] = {
+        "benchmark": source,
+        "instance_id": iid,
+        "repository": repository,
+        "source": source,
+        "source_revision": revision,
+        "difficulty": "hard",
+        "category": "debugging",
+    }
+    if licence:
+        meta["repository_license_at_head"] = licence
+    task = {
+        "schema_version": "1.0",
+        "task": {"name": f"swe-train/{source.split('/')[-1].lower()}__{iid.lower()}"[:120]},
+        "metadata": meta,
+        "verifier": {"timeout_sec": 3000.0},
+        "agent": {"timeout_sec": 3000.0},
+        "environment": {
+            "build_timeout_sec": 1800.0,
+            "cpus": 2,
+            "memory_mb": 8192 if heavy else 4096,
+            "storage_mb": 10240,
+        },
+    }
+    return tomli_w.dumps(task)
 
-    def __init__(self, real: Any) -> None:
-        self.real = real
 
-    def get(self, repo: str, default: Any = None) -> Any:
-        return self.real.get(repo) or _Versions()
+def write_task(
+    out: Path,
+    name: str,
+    *,
+    toml: str,
+    problem: str,
+    dockerfile: str,
+    config: dict[str, Any],
+    restore: dict[str, bytes],
+    solution_name: str,
+    solution: str,
+    solve: str,
+) -> None:
+    task = out / name
+    for sub in ("environment", "tests", "solution"):
+        (task / sub).mkdir(parents=True)
+    (task / "task.toml").write_text(toml, encoding="utf-8")
+    (task / "instruction.md").write_text(dedent(problem).strip() + "\n", encoding="utf-8")
+    (task / "environment" / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+    (task / "tests" / "test.sh").write_text(TEST_SH, encoding="utf-8")
+    (task / "tests" / "test.sh").chmod(0o755)
+    shutil.copyfile(HERE / "verify.py", task / "tests" / "verify.py")
+    config = dict(config, restore=sorted(restore))
+    (task / "tests" / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
+    for rel, data in restore.items():
+        target = task / "tests" / "restore" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    (task / "solution" / solution_name).write_text(solution, encoding="utf-8")
+    (task / "solution" / "solve.sh").write_text(solve, encoding="utf-8")
+    (task / "solution" / "solve.sh").chmod(0o755)
 
 
-def build_gym(harbor: Path, hf: Path, out: Path, ids: list[str], revision: str) -> list[str]:
-    sys.path.insert(0, str(harbor / "adapters" / "swegym"))
-    utils = importlib.import_module("utils")
-    utils.MAP_REPO_VERSION_TO_SPECS = _Specs(utils.MAP_REPO_VERSION_TO_SPECS)
-    adapter = importlib.import_module("adapter")
-    converter = adapter.SWEGymToHarbor(out, dataset=str(hf / GYM_DIR))
-    repos = {r["instance_id"]: r["repo"] for r in converter.loader.all_records()}
+# ------------------------------------------------------------
+# SWE-smith-py
+# ------------------------------------------------------------
+
+
+PYTEST_ID = re.compile(r"^[^\s:.][^\s:]*\.py::")
+
+
+def selection(ids: list[str]) -> str:
+    """`files` if every id is a plain `path.py::name` (pytest gets the files), else the whole suite."""
+    return "files" if all(PYTEST_ID.match(i) for i in ids) else "all"
+
+
+def p2p(ids: Any, repository: str) -> list[str]:
+    """Pass-to-pass tests minus those that fail in the sandbox with the reference solution."""
+    ignored = set(calibration()["ignore_p2p"].get(repository.lower(), []))
+    return [i for i in ids if i not in ignored]
+
+
+def git(git_dir: Path, *args: str) -> bytes:
+    done = subprocess.run(["git", f"--git-dir={git_dir}", *args], capture_output=True, check=False)  # noqa: S603, S607
+    if done.returncode:
+        raise RuntimeError(
+            f"git {' '.join(args)} in {git_dir.name}: {done.stderr.decode(errors='replace')[:300]}"
+        )
+    return done.stdout
+
+
+def smith_restore(mirror: Path, iid: str) -> tuple[dict[str, bytes], list[str]]:
+    """Test files the F2P-removal commit deleted or changed (restored from its parent), and files it added."""
+    ref = f"refs/heads/{iid}"
+    subject = git(mirror, "log", "-1", "--format=%s", ref).decode().strip()
+    if subject != "Remove F2P Tests":
+        raise RuntimeError(f"{iid}: last commit is {subject!r}, not 'Remove F2P Tests'")
+    listing = git(mirror, "diff-tree", "--no-commit-id", "--name-status", "-r", "-z", f"{ref}^", ref).split(
+        b"\0"
+    )
+    restore: dict[str, bytes] = {}
+    delete: list[str] = []
+    for status, path in zip(listing[0::2], listing[1::2], strict=False):
+        rel = path.decode()
+        if status == b"A":
+            delete.append(rel)
+        else:
+            restore[rel] = git(mirror, "cat-file", "blob", f"{ref}^:{rel}")
+    return restore, delete
+
+
+def build_smith(
+    hf: Path, mirrors: Path, out: Path, ids: list[str], revision: str
+) -> tuple[list[str], list[str]]:
+    frame = read(
+        hf / SMITH_DIR,
+        ["instance_id", "patch", "FAIL_TO_PASS", "PASS_TO_PASS", "image_name", "repo", "problem_statement"],
+    )
+    rows = frame.set_index("instance_id")
     table = licences()
-    done, failures = converter.generate_many(ids, name_fn=str.lower, overwrite=True)
-    if failures:
-        raise SystemExit(f"swegym conversion failed: {failures[:3]}")
-    for iid in ids:
-        annotate(out / iid.lower(), repos[iid], "SWE-Gym/SWE-Gym", revision, table.get(repos[iid].lower()))
-    return [p.name for p in done]
+
+    def prepare(iid: str) -> tuple[str, dict[str, bytes], list[str]] | str:
+        row = rows.loc[iid]
+        mirror = mirrors / f"{row['repo'].split('/')[1]}.git"
+        try:
+            restore, delete = smith_restore(mirror, iid)
+        except RuntimeError as exc:
+            return str(exc)
+        patched = {m["b"] for m in DIFF_FILE.finditer(row["patch"])}
+        if patched & (set(restore) | set(delete)):
+            # SWE-smith deletes whole files that hold F2P tests, doctest-bearing source files included; the
+            # agent
+            # would not see the buggy source at all, and restoring it would overwrite the agent's fix.
+            return f"{iid}: the F2P removal commit touches a patched source file"
+        return iid, restore, delete
+
+    names: list[str] = []
+    skipped: list[str] = []
+    with ThreadPoolExecutor(8) as pool:
+        for result in pool.map(prepare, ids):
+            if isinstance(result, str):
+                skipped.append(result)
+                continue
+            iid, restore, delete = result
+            row = rows.loc[iid]
+            repository = repository_of(row["repo"])
+            # Harbor names containers after the first 32 characters of the task directory and strips only `_-`
+            # from them; a prefix ending in `.` gives an invalid Docker image name (1,966 of 46,778 tasks).
+            name = iid.lower().replace(".", "-")
+            patch = row["patch"]
+            write_task(
+                out,
+                name,
+                toml=task_toml(
+                    "SWE-bench/SWE-smith-py", iid, repository, revision, table.get(repository.lower()), False
+                ),
+                problem=row["problem_statement"],
+                dockerfile=DOCKERFILE.format(
+                    image=row["image_name"],
+                    checkout=SMITH_CHECKOUT.format(instance_id=iid),
+                    identity=" ".join(GIT_IDENTITY),
+                ),
+                config={
+                    "instance_id": iid,
+                    "FAIL_TO_PASS": list(row["FAIL_TO_PASS"]),
+                    "PASS_TO_PASS": p2p(row["PASS_TO_PASS"], repository),
+                    "selection": selection(list(row["FAIL_TO_PASS"]) + list(row["PASS_TO_PASS"])),
+                    "pytest_args": SMITH_PYTEST,
+                    "delete": delete,
+                },
+                restore=restore,
+                solution_name="bug_patch.diff",
+                solution=patch,
+                solve="#!/bin/bash\nset -euo pipefail\ncd /testbed\ngit apply -R /solution/bug_patch.diff\n",
+            )
+            names.append(name)
+    return names, skipped
 
 
-def fix_solution(task_dir: Path, patch: str) -> None:
-    """Write the exact patch into solution/solve.sh.
+# ------------------------------------------------------------
+# SWE-Gym
+# ------------------------------------------------------------
 
-    The adapter writes `patch.strip()`, which drops a final whitespace-only context line. The patch is then
-    corrupt and the oracle fails (7,080 of 50,908 patches; seen on line_profiler).
-    """
-    path = task_dir / "solution" / "solve.sh"
-    text = path.read_text(encoding="utf-8")
-    start = text.index("<< '__SOLUTION__'\n") + len("<< '__SOLUTION__'\n")
-    end = text.index("\n__SOLUTION__", start)
-    body = patch[:-1] if patch.endswith("\n") else patch
-    path.write_text(text[:start] + body + text[end:], encoding="utf-8")
+DIFF_FILE = re.compile(r"^diff --git a/(?P<a>.+?) b/(?P<b>.+)$", re.MULTILINE)
 
 
-def build_smith(harbor: Path, hf: Path, out: Path, ids: list[str], revision: str) -> list[str]:
-    from datasets import load_dataset  # imported late: the adapter patches it below
+def patch_files(patch: str) -> list[tuple[str, str, bool, bool]]:
+    """(path after, path before, is_new, is_deleted) for each file a patch touches."""
+    result = []
+    for part in re.split(r"(?m)^(?=diff --git )", patch):
+        match = DIFF_FILE.match(part)
+        if match:
+            header = part.split("\n@@")[0]
+            result.append(
+                (match["b"], match["a"], "\nnew file mode" in header, "\ndeleted file mode" in header)
+            )
+    return result
 
-    sys.path.insert(0, str(harbor / "adapters" / "swesmith" / "src"))
-    module = importlib.import_module("swesmith_adapter.adapter")
-    local = str(hf / SMITH_DIR)
 
-    def local_load(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name != "SWE-bench/SWE-smith":
-            raise ValueError(f"unexpected dataset {name}")
-        return load_dataset(local, *args, **kwargs)
+def fetch_base(repo: str, commit: str, path: str, cache: Path) -> bytes:
+    target = cache / repo.replace("/", "__") / commit / path
+    if target.exists():
+        return target.read_bytes()
+    url = f"https://raw.githubusercontent.com/{repo}/{commit}/{path}"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        data: bytes = response.read()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return data
 
-    module.load_dataset = local_load
-    adapter = module.SWESmithAdapter(task_dir=out, overwrite=True, task_ids=ids)
-    adapter.run()
+
+def apply_patch(files: dict[str, bytes], patch: str, work: Path) -> dict[str, bytes]:
+    """Apply `patch` to `files` in a scratch directory and return the changed files."""
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    for rel, data in files.items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_bytes(data)
+    (work / "p.diff").write_text(patch, encoding="utf-8")
+    done = subprocess.run(
+        ["git", "apply", "--unsafe-paths", "--directory=.", "p.diff"],  # noqa: S607
+        cwd=work,
+        capture_output=True,
+        check=False,
+    )
+    if done.returncode:
+        raise RuntimeError(f"test patch does not apply: {done.stderr.decode(errors='replace')[:300]}")
+    return {after: (work / after).read_bytes() for after, _, _, deleted in patch_files(patch) if not deleted}
+
+
+def gym_restore(rec: Any, cache: Path, scratch: Path) -> tuple[dict[str, bytes], list[str]]:
+    touched = patch_files(rec["test_patch"])
+    base = {
+        before: fetch_base(rec["repo"], rec["base_commit"], before, cache)
+        for _, before, new, _ in touched
+        if not new
+    }
+    after = apply_patch(base, rec["test_patch"], scratch)
+    delete = [before for new_path, before, _, deleted in touched if deleted or new_path != before]
+    return after, delete
+
+
+def build_gym(hf: Path, cache: Path, out: Path, ids: list[str], revision: str) -> tuple[list[str], list[str]]:
+    frame = read(
+        hf / GYM_DIR,
+        [
+            "instance_id",
+            "repo",
+            "base_commit",
+            "patch",
+            "test_patch",
+            "FAIL_TO_PASS",
+            "PASS_TO_PASS",
+            "problem_statement",
+        ],
+    )
+    rows = frame.set_index("instance_id")
     table = licences()
-    names = []
-    for iid in ids:
-        repo = repository_of(adapter.task_loader.load(iid).repo)
-        # Harbor names containers after the first 32 characters of the task directory and strips only `_-`
-        # from them; a prefix ending in `.` gives an invalid Docker image name (1,966 of 46,778 tasks).
-        # The Dockerfile and the verifier use `instance_id` from the task files, not the directory name.
-        fix_solution(out / iid.lower(), adapter.task_loader.load(iid).patch)
-        safe = (out / iid.lower()).rename(out / iid.lower().replace(".", "-"))
-        annotate(safe, repo, "SWE-bench/SWE-smith-py", revision, table.get(repo.lower()))
-        names.append(safe.name)
-    return names
+    scratch_root = cache / "scratch"
+
+    def prepare(iid: str) -> tuple[str, dict[str, bytes], list[str]] | str:
+        try:
+            restore, delete = gym_restore(rows.loc[iid], cache, scratch_root / iid)
+        except (RuntimeError, urllib.error.URLError) as exc:
+            return f"{iid}: {exc}"
+        shutil.rmtree(scratch_root / iid, ignore_errors=True)
+        return iid, restore, delete
+
+    names: list[str] = []
+    skipped: list[str] = []
+    with ThreadPoolExecutor(16) as pool:
+        for result in pool.map(prepare, ids):
+            if isinstance(result, str):
+                skipped.append(result)
+                continue
+            iid, restore, delete = result
+            row = rows.loc[iid]
+            image = "xingyaoww/sweb.eval.x86_64." + iid.replace("__", "_s_").lower()
+            name = iid.lower()
+            write_task(
+                out,
+                name,
+                toml=task_toml(
+                    "SWE-Gym/SWE-Gym", iid, row["repo"], revision, table.get(row["repo"].lower()), True
+                ),
+                problem=row["problem_statement"],
+                dockerfile=DOCKERFILE.format(image=image, checkout="", identity=" ".join(GIT_IDENTITY)),
+                config={
+                    "instance_id": iid,
+                    "FAIL_TO_PASS": list(row["FAIL_TO_PASS"]),
+                    "PASS_TO_PASS": p2p(row["PASS_TO_PASS"], row["repo"]),
+                    "selection": "ids",
+                    "pytest_args": GYM_PYTEST,
+                    "delete": delete,
+                },
+                restore=restore,
+                solution_name="solution.diff",
+                solution=row["patch"],
+                solve=(
+                    "#!/bin/bash\nset -euo pipefail\ncd /testbed\n"
+                    "git apply --whitespace=nowarn /solution/solution.diff"
+                    " || patch --fuzz=5 -p1 < /solution/solution.diff\n"
+                ),
+            )
+            names.append(name)
+    return names, skipped
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--harbor", type=Path, required=True)
     parser.add_argument("--hf", type=Path, required=True)
+    parser.add_argument("--mirrors", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--sample", type=int, default=None, help="only this many tasks, one per repository")
+    parser.add_argument(
+        "--sample", type=int, default=None, help="only this many tasks, spread over repositories"
+    )
+    parser.add_argument("--per-repo", type=int, default=None, help="this many tasks of every repository")
+    parser.add_argument("--rank-start", type=int, default=0, help="with --per-repo: skip this many")
     parser.add_argument("--only", choices=["swegym", "swesmith-py"], default=None)
     args = parser.parse_args()
     revisions = json.loads((HERE / "exclusions.json").read_text(encoding="utf-8"))["revisions"]
     exclude = excluded_repositories()
     manifest: dict[str, Any] = {"revisions": revisions, "sources": {}}
-    for name, root, build in (
-        ("swegym", GYM_DIR, build_gym),
-        ("swesmith-py", SMITH_DIR, build_smith),
-    ):
+    for name, root in (("swegym", GYM_DIR), ("swesmith-py", SMITH_DIR)):
         if args.only not in (None, name):
             continue
         target = args.out / name
         if target.exists() and any(target.iterdir()):
             raise SystemExit(f"{target} is not empty; use a new --out directory (nothing is overwritten)")
-        ids, counts = select(args.hf / root, exclude, args.sample)
-        names = build(args.harbor, args.hf, args.out / name, ids, revisions[name])
-        manifest["sources"][name] = {"counts": counts, "tasks": len(names)}
-        print(name, counts, len(names))
+        target.mkdir(parents=True, exist_ok=True)
+        ids, counts = select(args.hf / root, exclude, args.sample, name, args.per_repo, args.rank_start)
+        if name == "swegym":
+            names, skipped = build_gym(args.hf, args.cache, target, ids, revisions[name])
+        else:
+            names, skipped = build_smith(args.hf, args.mirrors, target, ids, revisions[name])
+        manifest["sources"][name] = {"counts": counts, "tasks": len(names), "skipped": skipped}
+        print(name, counts, len(names), "skipped", len(skipped))
+        for line in skipped[:10]:
+            print("  skipped:", line, file=sys.stderr)
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
 
 

@@ -51,5 +51,47 @@
    "paramiko/paramiko",
    "pylint-dev/astroid"
   ]
+ },
+ "no_image": {
+  "swegym": [
+   "Project-MONAI__MONAI-7604",
+   "bokeh__bokeh-13239",
+   "conan-io__conan-11803",
+   "conan-io__conan-13622",
+   "conan-io__conan-13623",
+   "conan-io__conan-14185",
+   "dask__dask-10723",
+   "dask__dask-10800",
+   "dask__dask-6683",
+   "dask__dask-6871",
+   "facebookresearch__hydra-1540",
+   "facebookresearch__hydra-609",
+   "iterative__dvc-10386",
+   "iterative__dvc-1603",
+   "iterative__dvc-4190",
+   "iterative__dvc-4872",
+   "iterative__dvc-6982",
+   "iterative__dvc-9533",
+   "modin-project__modin-6649",
+   "modin-project__modin-7042",
+   "pandas-dev__pandas-47585",
+   "pandas-dev__pandas-47763",
+   "pandas-dev__pandas-47851",
+   "pandas-dev__pandas-47900",
+   "pandas-dev__pandas-50719",
+   "pandas-dev__pandas-50964",
+   "pandas-dev__pandas-52074",
+   "pandas-dev__pandas-52337",
+   "pandas-dev__pandas-52364",
+   "pandas-dev__pandas-53257",
+   "pandas-dev__pandas-53638",
+   "pandas-dev__pandas-53809",
+   "pandas-dev__pandas-53938",
+   "pandas-dev__pandas-55764",
+   "pandas-dev__pandas-57060",
+   "pydantic__pydantic-5362",
+   "pydantic__pydantic-8262"
+  ],
+  "note": "xingyaoww/sweb.eval.x86_64.<id> has no manifest on Docker Hub (checked 2026-12-02 with an anonymous HEAD request); the 131 SWE-smith base images all exist"
  }
 }
