@@ -126,11 +126,19 @@ def check_network(task: TaskRef) -> None:
     if _sets_network(meta):
         raise ConfigError(f"task {task.task_id}: sets its own network policy in task.toml")
     verifier = meta.get("verifier", {})
-    if isinstance(verifier, dict) and ({"environment", "environment_mode"} & verifier.keys()):
-        # A separate verifier sandbox does not inherit the allowlist and would grade with a public network.
+    if isinstance(verifier, dict) and (
+        "environment" in verifier or verifier.get("environment_mode") not in {None, "shared", "separate"}
+    ):
+        # Its own [verifier.environment] has its own network settings, which staging does not control.
         raise ConfigError(
             f"task {task.task_id}: a separate verifier environment bypasses the network restriction"
         )
+
+
+def _separate_verifier(meta: dict[str, Any]) -> bool:
+    """A fresh container of the task's own environment grades the trial, so the agent cannot alter it."""
+    verifier = meta.get("verifier", {})
+    return isinstance(verifier, dict) and verifier.get("environment_mode") == "separate"
 
 
 def stage_task(
@@ -143,7 +151,9 @@ def stage_task(
 ) -> Path:
     """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
 
-    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too). The
+    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too) and,
+    for a task that grades in a separate container (`[verifier] environment_mode = "separate"`), gives that
+    container no network. The
     allowed hosts come from the job's environment config, or from `allowed_hosts`, which writes them into the
     task for callers that have no job config (OpenEnv builds its own).
     """
@@ -164,10 +174,33 @@ def stage_task(
             hosts = json.dumps(list(allowed_hosts))
             text = _add(text, tomllib.loads(text), "environment", f"allowed_hosts = {hosts}")
             env["allowed_hosts"] = list(allowed_hosts)
-    if tomllib.loads(text) != {**before, **({"environment": env} if env else {})}:
+    expected = {**before, **({"environment": env} if env else {})}
+    if inference_only and _separate_verifier(before):
+        # The fresh verifier container gets no network at all, not even the model endpoint. Harbor builds it
+        # from [verifier.environment], which does not inherit [environment], so the sizes are copied.
+        sizes = {k: v for k, v in env.items() if k not in _NOT_COPIED}
+        text += _table("verifier.environment", {**sizes, "network_mode": "no-network"}, task.task_id)
+        expected["verifier"] = {
+            **before["verifier"],
+            "environment": {**sizes, "network_mode": "no-network"},
+        }
+    if tomllib.loads(text) != expected:
         raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
     path.write_text(text, encoding="utf-8")
     return target
+
+
+_NOT_COPIED = frozenset({"docker_image", "network_mode", "allowed_hosts"})
+
+
+def _table(name: str, values: dict[str, Any], task_id: str) -> str:
+    """A TOML table of scalars and lists of scalars, appended to a task.toml."""
+    lines = []
+    for key, value in values.items():
+        if isinstance(value, dict) or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            raise ConfigError(f"task {task_id}: cannot copy [environment].{key} to the verifier environment")
+        lines.append(f"{key} = {json.dumps(value)}")
+    return f"\n[{name}]\n" + "\n".join(lines) + "\n"
 
 
 def _add(text: str, parsed: dict[str, Any], section: str, line: str) -> str:

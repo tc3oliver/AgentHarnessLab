@@ -340,12 +340,27 @@ def test_compose_tasks_are_refused_when_restricted(tmp_path: Path, name: str) ->
 
 @pytest.mark.parametrize(
     "toml",
-    ['[verifier.environment]\ndocker_image = "x"\n', '[verifier]\nenvironment_mode = "separate"\n'],
+    ['[verifier.environment]\ndocker_image = "x"\n', '[verifier]\nenvironment_mode = "elsewhere"\n'],
 )
-def test_separate_verifier_environment_is_refused_when_restricted(tmp_path: Path, toml: str) -> None:
+def test_a_verifier_environment_of_its_own_is_refused_when_restricted(tmp_path: Path, toml: str) -> None:
     ref = task(tmp_path, toml=toml)
     with pytest.raises(ConfigError, match="separate verifier"):
         images.check_network(ref)
+
+
+def test_a_separate_verifier_container_gets_no_network_and_the_sizes_of_the_environment(
+    tmp_path: Path,
+) -> None:
+    toml = '[environment]\ncpus = 2\nmemory_mb = 4096\n[verifier]\nenvironment_mode = "separate"\n'
+    ref = task(tmp_path, toml=toml)
+    images.check_network(ref)  # allowed: a fresh container of the same image
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True)
+    new = tomllib.loads((copy / "task.toml").read_text())
+    assert new["environment"]["network_mode"] == "allowlist"
+    assert new["verifier"]["environment_mode"] == "separate"
+    assert new["verifier"]["environment"] == {"cpus": 2, "memory_mb": 4096, "network_mode": "no-network"}
+    open_copy = images.stage_task(ref, tmp_path / "out" / "u", image="sha256:abc")
+    assert "environment" not in tomllib.loads((open_copy / "task.toml").read_text())["verifier"]
 
 
 def test_staging_can_write_the_allowed_hosts_into_the_task(tmp_path: Path) -> None:
