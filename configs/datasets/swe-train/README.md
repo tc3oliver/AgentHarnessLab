@@ -1,64 +1,84 @@
 # SWE-Gym and SWE-smith-py training sets
 
-Training sources chosen by the project owner after the dataset survey (docs/DATASETS.md has the rules, licences
-and counts). The task directories are generated, not stored in git:
+Training sources chosen by the project owner after the dataset survey (docs/DATASETS.md has the rules, licences,
+counts and the checks that were run). The task directories are generated, not stored in git:
 
 | Config | Source (pinned) | Tasks | Repositories |
 |---|---|---|---|
-| `swegym-train.yaml` | `SWE-Gym/SWE-Gym` @ `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | 2,438 | 11 |
-| `swesmith-py-train.yaml` | `SWE-bench/SWE-smith-py` @ `77cab9055d42ab4a5c25c89a8f937096db13558e` | 46,778 (50,908 minus exclusions) | 124 (of 131) |
-| `*-train-sample.yaml` | five tasks of five repositories of the above | 5 each | 5 |
+| `swegym-train.yaml` | `SWE-Gym/SWE-Gym` @ `bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb` | 1,790 (of 2,438) | 9 |
+| `swesmith-py-train.yaml` | `SWE-bench/SWE-smith-py` @ `77cab9055d42ab4a5c25c89a8f937096db13558e` | 36,590 (of 50,908) | 106 (of 131) |
+| `*-train-sample.yaml` | twenty tasks of the above | 20 each | 9 and 20 |
 
-Adapters: `harbor-framework/harbor` @ `a24266b4c248cfe73c33f9d30aa939e087e54131` (`adapters/swegym`,
-`adapters/swesmith`, Apache-2.0 repository licence; the adapters carry no licence file of their own).
+Both run under Harbor 0.27.0 with `runner.sandbox_network: inference_only` (the default): nothing needs the network at
+trial time, the images work with `agentlab images` (prebuilt harness images), and the verifier runs in a fresh container that the agent cannot alter.
 
 ## Files
 
-- `exclusions.json`: pinned dataset revisions and the repositories removed from train, in four groups:
-  `swe_bench_pro` (the 11 test repositories), `terminal_bench_2_1` (every GitHub repository named in a
-  Terminal-Bench 2.1 task file; only `bottlepy/bottle` occurs in the data), `devbench` (the six devbench
-  repositories plus `lark-parser/lark`, which was a devbench candidate) and `copyleft` (six repositories whose licence at HEAD or at the
-  task commit is GPL or LGPL; chardet is 0BSD at HEAD but LGPL at its task commit; removed as a precaution, the
-  owner can decide to put them back).
-- `repo-licenses.tsv`: licence of each of the 132 repositories (11 + 131, ten shared): at HEAD (GitHub API,
-  else the licence file) and from the licence files at the task commit (SWE-smith: its commit; SWE-Gym: the
-  oldest and newest base commit), classified by keyword. Checked 2026-12-02.
-- `prepare.py`: builds the task directories (below).
+- `prepare.py`: builds the task directories (below). `verify.py`: the verifier every task carries.
+- `exclusions.json`: pinned dataset revisions; repositories removed from train in four groups (`swe_bench_pro`, the 11 test
+  repositories; `terminal_bench_2_1`, every GitHub repository named in a Terminal-Bench 2.1 task file, of which only
+  `bottlepy/bottle` is in the data; `devbench`, the six devbench repositories plus lark; `copyleft`, six repositories
+  whose licence at HEAD or at the task commit is GPL or LGPL, removed as a precaution) and `no_image` (37 SWE-Gym
+  instances without a Docker Hub image).
+- `repo-licenses.tsv`: licence of each of the 132 repositories (11 + 131, ten shared) at HEAD and in the licence files at the
+  task commits, classified by keyword. Checked 2026-12-02.
+- `calibration.json`, `calibrate.py`: results of oracle runs. `broken` lists repositories whose environment cannot verify a task
+  (removed); `ignore_p2p` lists pass-to-pass tests that fail in the sandbox with the reference solution (dropped). See
+  docs/DATASETS.md for how it was derived; rerun `calibrate.py` after new oracle runs and review the diff.
+- `leak_check.py`, `run_leak_check.py`: the answer-leak check (below). `make_adversarial.py`: hostile variants of tasks.
+- `record_expansions.py`, `expansions.json`: nodeids that truncated or non-ASCII ids stand for, recorded from oracle runs (`expanded` in `tests/config.json`).
 
 ## Rebuild
 
-Needs Python with `datasets==4.0.0 pandas pyarrow tomli_w toml swebench swesmith==0.0.6` (a separate venv; the
-project does not depend on them), the two Hugging Face snapshots at the pinned revisions in a directory
-`HF_ROOT/SWE-Gym__SWE-Gym` and `HF_ROOT/SWE-bench__SWE-smith-py`, and a checkout of harbor at the pinned commit.
+Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does not depend on them) and `git`, plus:
 
-    python -I prepare.py --harbor HARBOR --hf HF_ROOT --out OUT            # full sets
-    python -I prepare.py --harbor HARBOR --hf HF_ROOT --out OUT --sample 5 # the sample
+- the Hugging Face snapshots at the pinned revisions in `HF_ROOT/SWE-Gym__SWE-Gym` and `HF_ROOT/SWE-bench__SWE-smith-py`;
+- bare mirrors of the SWE-smith repositories, one `git clone --mirror https://github.com/swesmith/<owner>__<repo>.<sha>`
+  per repository, in `MIRRORS/<owner>__<repo>.<sha>.git`;
+- network access to raw.githubusercontent.com for the SWE-Gym test files at the base commits (cached in `CACHE`).
 
-The output was identical on two runs (same `tasks_hash`). The configs point at
-`/data3/users/oliver/experiments/agentlab/datasets/out-full/...`; change `source.path` on another machine, the
-`tasks_hash` still has to match.
+    python -I prepare.py --hf HF_ROOT --mirrors MIRRORS --cache CACHE --out OUT            # full sets
+    python -I prepare.py --hf HF_ROOT --mirrors MIRRORS --cache CACHE --out OUT --sample 20 # the sample
 
-## What the script changes
+`--per-repo N --rank-start K` selects N tasks of every repository (used for the oracle sweeps). The script refuses a non-empty
+`OUT/<source>`. Two runs gave the same `tasks_hash`. The configs point at
+`/data3/users/oliver/experiments/agentlab/datasets/out-final/...`; change `source.path` on another machine, the `tasks_hash` still has to match.
 
-- Drops tasks of excluded repositories (counts in `OUT/manifest.json`).
-- Adds `repository` (`owner/name`), `source`, `source_revision` and `repository_license_at_head` to `[metadata]`
-  of every `task.toml`. The adapters write none of the first (SWE-smith writes `swesmith/owner__name.<sha>`), and
-  the leakage audit and `agentlab split` read it.
-- SWE-Gym: runs tests as `pytest -rA --color=no -p no:pretty` (the adapter ran a bare `pytest`, so its verifier
-  never saw FAIL_TO_PASS and the oracle scored 0).
-- SWE-smith: replaces `.` with `-` in task directory names (Harbor 0.25.0 builds an invalid Docker tag when the
-  32nd character is `.`; 1,966 tasks); writes the exact patch into `solution/solve.sh` (the adapter strips it and
-  corrupts 7,080 patches); and points the adapter at the pinned `SWE-smith-py` snapshot instead of the monolithic
-  `SWE-bench/SWE-smith` at an unpinned revision.
+## What a task looks like
 
-Oracle 5/5 and nop 0/5 on both samples with Harbor 0.25.0 (results in docs/DATASETS.md).
+- `environment/Dockerfile`: the upstream image, then one `RUN`: check out the buggy state (SWE-smith), take the nearest version
+  tag, delete `.git`, `__pycache__`, the conda package cache and the pip and uv caches, make a repository with a single
+  commit, and put the version tag on it. The agent cannot read the fix or the removed tests from git or from the image.
+- `tests/`: `test.sh`, `verify.py` (standard library only, offline), `config.json` (F2P and P2P ids, how to select tests, files to restore or delete) and
+  `restore/` (the hidden test files). Harbor uploads it only after the agent has finished.
+- `task.toml`: `[verifier] environment_mode = "separate"`, a `[[verifier.collect]]` command that tars the files the agent changed in `/testbed` and
+  `[[artifacts]]` that move the tar to a fresh container of the same image, where `verify.py` grades. Under `inference_only` that container has no
+  network (staging writes `[verifier.environment]` with `network_mode = "no-network"`, the runner gives it its own /28). `verify.py` treats the tar as
+  untrusted, runs pytest as an unprivileged user and writes `reward.json` `{reward, forbidden, suspicious}` last: a path that could change how pytest runs (`conftest.py`, pytest or
+  packaging configuration, `pytest.py`, `.pth`, `*.dist-info`, ...) gives reward 0 and `forbidden` 1; test files and dot files are ignored, so a
+  fix that adds a regression test still scores. docs/DATASETS.md has the details.
+- `solution/`: the dataset patch and `solve.sh` (SWE-Gym: forward; SWE-smith: reverse of the bug patch). Used by the oracle only.
+- `task.toml` metadata: `repository` (`owner/name`, read by the leakage audit and `agentlab split`), `source`, `source_revision`,
+  `repository_license_at_head`. Directory names replace `.` by `-` (Harbor names containers after the first 32 characters and a trailing `.` gave an invalid Docker tag on 0.25.0).
 
-## Known behaviour of the converted tasks
+## Checks
 
-- **The agent can read the answer from git history** in both sources (details in docs/DATASETS.md). Not fixed here.
-- Verifiers and Dockerfiles of both adapters use the network (`apt-get`, `uv`, `git fetch`), so the tasks run only
-  with `runner.sandbox_network: open` today. The default `inference_only` needs Harbor 0.27.0 and prebuilt images and
-  is untested with these tasks. The oracle and nop checks ran on Harbor 0.25.0.
-- The SWE-smith adapter names the image `jyangballin/swesmith.x86_64.*`; the dataset says
-  `swebench/swesmith.x86_64.*`. For the one image checked, both resolve to the same digest.
-- Run Harbor with `-n 2` or less on the shared host (Docker address pools run out).
+    python run_leak_check.py TASKS_DIR [names ...]                       # builds each environment/Dockerfile, checks it
+    python make_adversarial.py TASKS_DIR OUT_DIR task [task ...]        # hostile variants: each hack must get reward 0
+    python run_leak_check.py TASKS_DIR --agentlab-harness pi [names ...] # checks the images `agentlab images` built
+
+The check (inside the image, task mounted read-only) fails on any extra commit, tag, branch, remote, stash, packed ref or reflog
+entry, on fixed source files or hidden test files in the git object database (`git cat-file --batch-all-objects`), on a file
+elsewhere with the same name and content, and on another copy of a fixed source file that already contains the fix. Oracle and nop
+runs: write an experiment config with the `oracle` or `nop` harness, the sample as a dataset with `split: validation` (a `train` split is
+refused in evaluation) and `runner: {type: harbor, version: 0.27.0, command: [...], n_concurrent: 32}`.
+
+Run Harbor against these tasks with prebuilt images: the MONAI base images are 22 GB, and pulling them inside a trial can exceed
+the 1,800 s start timeout.
+
+## Known limits
+
+- The code under test runs in the pytest process. A fix that detects pytest or patches `_pytest` is not stopped, so RL needs a reward-hacking monitor (docs/DATASETS.md).
+- Calibration came from oracle runs of 2 to 6 tasks per repository, then a final sweep of one more task per repository (115/116 solved, the failure made MONAI broken). A few tasks whose
+  reference solution fails in the sandbox may remain; they give reward 0 whatever the agent does.
+- The leak check cannot see fixed code under other file names, nor what the model memorised.

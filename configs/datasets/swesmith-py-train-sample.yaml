@@ -1,16 +1,30 @@
 name: swesmith-py-train-sample
-source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swesmith-py}
+source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swesmith-py}
 split: train
 license: MIT
 redistributable: false
 task_names:
+  - aio-libs__async-timeout-d0baa9f1-func_basic__hybdwpmo
   - alanjds__drf-nested-routers-6144169d-func_basic__keyt6hfq
+  - buriy__python-readability-40256f40-combine_file__g74gcsrk
   - cantools__cantools-0c6a7871-func_basic__9m2y0cnt
+  - django__daphne-32ac73e1-func_pm_class_rm_funcs__eiae3d5i
+  - gruns__icecream-f76fef56-func_pm_ctrl_invert_if__7iujb6a9
   - instagram__monkeytype-70c3acf6-func_pm_op_change__hi4uofav
+  - jsvine__pdfplumber-02ff4313-func_pm_remove_assign__cl8sxf3o
   - mahmoud__boltons-3bfcfdd0-func_basic__qkd7exxz
+  - marshmallow-code__apispec-8b421526-func_pm_remove_loop__cmu6rrwe
+  - martinblech__xmltodict-0952f382-lm_rewrite__utqr5qya
+  - matthewwithanm__python-markdownify-6258f5c3-func_pm_ctrl_invert_if__ry70jb9q
+  - mewwts__addict-75284f95-combine_file__mtx0k9ve
+  - mozillazg__python-pinyin-e42dede5-lm_rewrite__dcat8xq7
+  - pallets__markupsafe-620c06c9-func_basic__65ioun6w
+  - prettytable__prettytable-ca90b055-combine_module__v7yc2ikf
+  - python-hyper__h11-bed0dd4a-combine_file__tjclb3yq
   - pyutils__line_profiler-a646bf0f-combine_file__uplcxzyi
-tasks_hash: sha256:937e967bd3dc1e361579a072a8b858676b9724f0c0d49b3c19cfe6d81f7fe927
+  - seatgeek__thefuzz-8a05a3ee-combine_file__x1rot2xe
+  - tobymao__sqlglot-036601ba-func_pm_ctrl_shuffle__l9vtnz6k
+tasks_hash: sha256:5c330250f292efdb0fc11aadceda5aab7790dd3c7cad5e1e0a24b84a81236348
 notes: >-
-  Five tasks of five repositories (first task of the first five repositories by a hash of the name) of
-  swesmith-py-train, for oracle and nop checks and tests. Never a result set.
-  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).
+  Twenty tasks of swesmith-py-train spread over 20 repositories (the first tasks of each repository by a hash of
+  the name), the ones the oracle, nop, leak and image checks in docs/DATASETS.md ran on. Never a result set.

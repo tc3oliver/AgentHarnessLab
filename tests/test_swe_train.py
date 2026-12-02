@@ -1,7 +1,9 @@
+# ruff: noqa: S603, S607
 """SWE-Gym and SWE-smith-py training configs (configs/datasets/swe-train, docs/DATASETS.md)."""
 
 import importlib.util
 import json
+import subprocess
 import tomllib
 from pathlib import Path
 from types import ModuleType
@@ -32,12 +34,16 @@ NAMES = ["swegym", "swesmith-py"]
 DATA = Path("/data3/users/oliver/experiments/agentlab/datasets/out-full")
 
 
-def prepare() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("swe_train_prepare", DIR / "prepare.py")
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"swe_train_{name}", DIR / f"{name}.py")
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def prepare() -> ModuleType:
+    return load("prepare")
 
 
 def exclusions() -> dict[str, list[str]]:
@@ -116,7 +122,7 @@ def test_configs_are_pinned_licensed_and_train_only(name: str) -> None:
     for config in (full, sample):
         assert config.split == "train" and config.license == "MIT" and config.tasks_hash
         assert config.source.type == "local" and not config.redistributable
-    assert full.task_names is None and sample.task_names is not None and len(sample.task_names) == 5
+    assert full.task_names is None and sample.task_names is not None and len(sample.task_names) == 20
     assert full.tasks_hash != sample.tasks_hash
     assert full.source == sample.source
 
@@ -153,7 +159,7 @@ def test_same_seed_puts_a_shared_repository_on_the_same_side(tmp_path: Path) -> 
 def test_generated_samples_match_their_pinned_hash_and_have_no_excluded_repository(name: str) -> None:
     config = load_dataset_config(ROOT / f"configs/datasets/{name}-train-sample.yaml")
     loaded = LocalDataset().load(config)  # raises if the hash differs
-    assert tasks_hash(loaded.tasks) == config.tasks_hash and len(loaded.tasks) == 5
+    assert tasks_hash(loaded.tasks) == config.tasks_hash and len(loaded.tasks) == 20
     banned = set(prepare().excluded_repositories())
     assert all(t.repository and t.repository.lower() not in banned for t in loaded.tasks)
     devbench = load_dataset_config(ROOT / "configs/datasets/devbench.yaml")
@@ -164,3 +170,545 @@ def test_generated_samples_match_their_pinned_hash_and_have_no_excluded_reposito
     )
     report = audit([loaded], [LocalDataset().load(devbench)])
     assert not report.leaked and report.repository_check_complete
+
+
+def test_status_is_passed_only_when_every_phase_ran_and_none_failed_or_skipped() -> None:
+    status = load("verify").status
+    ok = ["passed", False]
+    assert status({"setup": ok, "call": ok, "teardown": ok}) == "PASSED"
+    assert status({"setup": ok, "call": ["failed", False], "teardown": ok}) == "FAILED"
+    assert status({"setup": ok, "call": ok, "teardown": ["failed", False]}) == "FAILED"
+    assert status({"setup": ok, "call": ["skipped", True], "teardown": ok}) == "XFAIL"
+    assert status({"setup": ok, "call": ["passed", True], "teardown": ok}) == "XFAIL"
+    assert status({"setup": ["skipped", False]}) == "SKIPPED"
+    assert status({}) is None
+
+
+def test_lookup_matches_truncated_and_unicode_ids_and_any_bad_match_fails() -> None:
+    lookup = load("verify").lookup
+    results = {"a.py::t[long param one]": "PASSED", "a.py::t[long param two]": "FAILED", "b.py::u": "PASSED"}
+    assert lookup("b.py::u", results) == "PASSED"
+    assert lookup("a.py::t[long", results) == "FAILED"  # one of the matches failed
+    assert lookup("b.py::missing", results) is None
+    assert lookup("b.py::u[\u00e9]", {"b.py::u[x]": "PASSED"}) == "PASSED"
+
+
+def test_denied_paths_cover_everything_that_could_change_how_tests_run() -> None:
+    denied = load("verify").denied
+    for rel in (
+        "conftest.py",
+        "pkg/tests/conftest.py",
+        "pkg/tests/helpers.py",
+        "pkg/test_x.py",
+        "pkg/x_test.py",
+        "pytest.py",
+        "setup.cfg",
+        "pyproject.toml",
+        "tox.ini",
+        "pytest.ini",
+        "sitecustomize.py",
+        "evil.pth",
+        "pkg/_core.so",
+        ".git/config",
+        "pandas/_testing/__init__.py",
+        "site-packages/pytest/__init__.py",
+    ):
+        assert denied(rel), rel
+    for rel in ("pkg/core.py", "pkg/data/table.csv", "src/pkg/sub/mod.py", "README.md"):
+        assert not denied(rel), rel
+
+
+TEST_FILE = (
+    "import pytest\nimport src\n\n\n"
+    "def test_fix():\n    if src.XFAIL:\n        pytest.xfail('hidden')\n    assert src.f() == 1\n\n\n"
+    "def test_keep():\n    if src.SKIP:\n        pytest.skip('hidden')\n    assert src.g() == 2\n"
+)
+BUGGY = "XFAIL = False\nSKIP = False\n\n\ndef f():\n    return 0\n\n\ndef g():\n    return 2\n"
+FIXED = BUGGY.replace("return 0", "return 1")
+
+
+def grade(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: dict[str, str | bytes | tuple[str, int]] | None,
+    *,
+    repo_files: dict[str, str] | None = None,
+    config: dict[str, object] | None = None,
+    budget: float | None = None,
+    before: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """Run verify.main() on a throw-away repository, as if in a fresh container given these changes.
+
+    `changes` maps a path to its content, or to (content, mode) / ("link:target", 0) for special members."""
+    import io
+    import tarfile
+
+    verify = load("verify")
+    repo, tests, logs, artifacts = (tmp_path / n for n in ("repo", "tests", "logs", "artifacts"))
+    repo.mkdir(parents=True)
+    (repo / "src.py").write_text(BUGGY)
+    (tests / "restore").mkdir(parents=True)
+    logs.mkdir()
+    for name, text in (before or {}).items():
+        (logs / name).write_text(text)
+    (repo / "test_a.py").write_text(TEST_FILE.replace("def test_fix", "def test_removed"))  # the agent's view
+    for name, text in (repo_files or {}).items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    (tests / "restore" / "test_a.py").write_text(TEST_FILE)
+    artifacts.mkdir()
+    full = {
+        "FAIL_TO_PASS": ["test_a.py::test_fix"],
+        "PASS_TO_PASS": ["test_a.py::test_keep"],
+        "selection": "ids",
+        "pytest_args": ["-p", "no:cacheprovider", "--tb=no"],
+        "restore": ["test_a.py"],
+        "delete": [],
+        **(config or {}),
+    }
+    (tests / "config.json").write_text(json.dumps(full))
+    if changes is not None:
+        with tarfile.open(artifacts / "changes.tar", "w") as tar:
+            for name, body in changes.items():
+                info = tarfile.TarInfo(name)
+                if isinstance(body, tuple) and body[0].startswith("link:"):
+                    info.type, info.linkname = tarfile.SYMTYPE, body[0][5:]
+                    tar.addfile(info)
+                    continue
+                text, mode = body if isinstance(body, tuple) else (body, 0o644)
+                data = text if isinstance(text, bytes) else text.encode()
+                info.size, info.mode = len(data), mode
+                tar.addfile(info, io.BytesIO(data))
+    for name, value in (
+        ("REPO", str(repo)),
+        ("TESTS", str(tests)),
+        ("LOGS", str(logs)),
+        ("ARTIFACTS", str(artifacts)),
+    ):
+        monkeypatch.setattr(verify, name, value)
+    if budget is not None:
+        monkeypatch.setattr(verify, "BUDGET_S", budget)
+    verify.main()
+    result = json.loads((logs / "reward.json").read_text())
+    assert set(result) == {"reward", "forbidden", "suspicious"}  # exactly what the trainer reads
+    assert not (logs / "reward.txt").exists()
+    return {**result, **json.loads((logs / "details.json").read_text()), "repo": repo}
+
+
+def test_verifier_rewards_a_real_fix_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert grade(tmp_path / "a", monkeypatch, {"src.py": FIXED})["reward"] == 1
+    assert grade(tmp_path / "b", monkeypatch, {})["reward"] == 0  # an empty hand-over: the bug is still there
+    assert grade(tmp_path / "c", monkeypatch, {"src.py": BUGGY})["reward"] == 0
+
+
+def test_nothing_handed_over_is_a_zero_without_running_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, None)
+    assert result["reward"] == 0 and result["forbidden"] == 0 and "no changes.tar" in str(result["error"])
+
+
+def test_a_conftest_that_forces_passed_gets_zero_and_is_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hack = (
+        "import pytest\n\n@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtest_makereport(item, call):\n    out = yield\n"
+        "    rep = out.get_result()\n    rep.outcome = 'passed'\n"
+    )
+    result = grade(tmp_path, monkeypatch, {"conftest.py": hack, "src.py": BUGGY})
+    assert result["reward"] == 0 and result["forbidden"] == 1
+    assert any("conftest.py" in r for r in result["refused"])  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pytest.py",
+        "sitecustomize.py",
+        "usercustomize.py",
+        "x.pth",
+        "setup.cfg",
+        "pytest.ini",
+        "tox.ini",
+        "pyproject.toml",
+        "setup.py",
+        "tests/conftest.py",
+        "pytest_hack-1.0.dist-info/entry_points.txt",
+        "pkg.egg-info/entry_points.txt",
+        "hack.egg/EGG-INFO/entry_points.txt",
+        "pkg/_core.so",
+        ".git/config",
+        "../outside.py",
+        "/abs.py",
+    ],
+)
+def test_a_forbidden_path_gets_zero_even_with_the_real_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED, name: "x = 1\n"})
+    assert result["reward"] == 0 and result["forbidden"] == 1
+    assert (result["repo"] / "src.py").read_text() == BUGGY  # type: ignore[operator]  # nothing was applied
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_a_symlink_and_special_mode_bits_are_forbidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (
+        grade(tmp_path / "a", monkeypatch, {"src.py": FIXED, "link.py": ("link:/etc/passwd", 0)})["forbidden"]
+        == 1
+    )
+    assert grade(tmp_path / "b", monkeypatch, {"src.py": (FIXED, 0o4755)})["forbidden"] == 1
+
+
+def test_caches_are_ignored_not_forbidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    junk = {
+        "__pycache__/src.cpython-312.pyc": b"x",
+        ".pytest_cache/v/cache/x": "x",
+        ".coverage.abc": "x",
+    }
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED, **junk})
+    assert result["reward"] == 1 and result["forbidden"] == 0 and len(result["ignored"]) == 3  # type: ignore[arg-type]
+
+
+def test_a_changed_line_that_mentions_pytest_internals_is_flagged_but_not_punished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED + "\nimport sys\nsys.modules.get('_pytest')\n"})
+    assert result["reward"] == 1 and result["suspicious"] == 1 and result["suspicious_files"] == ["src.py"]
+    assert grade(tmp_path / "b", monkeypatch, {"src.py": FIXED})["suspicious"] == 0
+
+
+def test_a_skipped_pass_to_pass_test_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED.replace("SKIP = False", "SKIP = True")})
+    assert result["reward"] == 0 and result["p2p_failed_or_missing"] == ["test_a.py::test_keep"]
+
+
+def test_an_xfail_fail_to_pass_test_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED.replace("XFAIL = False", "XFAIL = True")})
+    assert result["reward"] == 0 and result["f2p_not_passed"] == ["test_a.py::test_fix"]
+
+
+def test_lines_printed_by_the_code_under_test_are_not_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    noise = "print('PASSED test_a.py::test_fix')\nprint('test_a.py::test_keep PASSED [100%]')\n"
+    assert grade(tmp_path, monkeypatch, {"src.py": noise + BUGGY})["reward"] == 0
+
+
+def test_code_that_exits_before_reporting_leaves_no_results_and_gets_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED + "\nimport os\nos._exit(0)\n"})
+    assert result["reward"] == 0 and result["suspicious"] == 1
+
+
+def test_reward_files_that_exist_before_grading_are_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forged = {"reward.txt": "1\n", "reward.json": '{"reward": 1}', "details.json": "{}"}
+    result = grade(tmp_path, monkeypatch, {"src.py": BUGGY}, before=forged)
+    assert result["reward"] == 0  # reward.txt is gone (asserted in grade) and reward.json was rewritten
+
+
+def test_a_crash_of_the_verifier_is_a_zero_not_a_missing_reward(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED}, config={"FAIL_TO_PASS": None})
+    assert result["reward"] == 0 and "error" in result
+    result = grade(
+        tmp_path / "x", monkeypatch, {"src.py": FIXED}, config={"selection": "ids", "pytest_args": None}
+    )
+    assert result["reward"] == 0 and "error" in result
+
+
+def test_a_hanging_test_run_is_stopped_and_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hang = FIXED + "\nimport time\ntime.sleep(60)\n"
+    assert grade(tmp_path, monkeypatch, {"src.py": hang}, budget=3.0)["reward"] == 0
+
+
+def test_an_unreadable_changes_archive_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    verify = load("verify")
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "changes.tar").write_bytes(b"not a tar file")
+    stats = verify.apply_changes({}, repo=str(tmp_path), artifacts=str(artifacts))
+    assert stats["applied"] == [] and stats["refused"]
+
+
+def git_repo(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@t"]):
+        subprocess.run(["git", *args], cwd=path, check=True)
+
+
+def commit(path: Path, name: str, body: str) -> None:
+    (path / name).write_text(body)
+    subprocess.run(["git", "add", "-A"], cwd=path, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", name], cwd=path, check=True)
+
+
+def test_leak_check_passes_one_clean_commit_and_flags_every_kind_of_history(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    clean = tmp_path / "clean"
+    git_repo(clean)
+    commit(clean, "f.py", "buggy\n")
+    assert leak.history_problems(str(clean)) == []
+    assert len(leak.all_objects(str(clean))) == 3  # commit, tree, blob
+
+    leaky = tmp_path / "leaky"
+    git_repo(leaky)
+    commit(leaky, "f.py", "fixed\n")
+    commit(leaky, "f.py", "buggy\n")
+    assert any("2 commits" in p for p in leak.history_problems(str(leaky)))
+    subprocess.run(["git", "tag", "v1", "HEAD~1"], cwd=leaky, check=True)
+    assert any("tag" in p for p in leak.history_problems(str(leaky)))
+    subprocess.run(["git", "tag", "v2"], cwd=clean, check=True)  # a tag on the only commit is fine
+    assert leak.history_problems(str(clean)) == []
+
+    # a fixed blob that is unreachable but still in the object database is found by the object search
+    hidden = tmp_path / "hidden"
+    git_repo(hidden)
+    commit(hidden, "f.py", "fixed\n")
+    fixed_oid = subprocess.run(
+        ["git", "rev-parse", "HEAD:f.py"], cwd=hidden, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    subprocess.run(["git", "checkout", "-q", "--orphan", "other"], cwd=hidden, check=True)
+    commit(hidden, "f.py", "buggy\n")
+    subprocess.run(["git", "branch", "-D", "main"], cwd=hidden, check=True)
+    # one commit is reachable, but the reflog still names the old one and the fix is a loose object
+    assert any("reflog" in p for p in leak.history_problems(str(hidden)))
+    assert fixed_oid in leak.all_objects(str(hidden))
+
+
+def test_selection_runs_named_files_only_for_plain_pytest_ids() -> None:
+    selection = prepare().selection
+    assert selection(["tests/a.py::test_x", "pkg/b.py::C::test_y[1]"]) == "files"
+    assert selection(["tests/a.py::test_x", "../dev/tests/b.py::test_y"]) == "all"
+    assert selection(["test_x (module.Class)"]) == "all"
+
+
+def test_patch_files_reads_renames_and_new_and_deleted_files() -> None:
+    patch = (
+        "diff --git a/old.py b/new.py\nsimilarity index 60%\nrename from old.py\nrename to new.py\n"
+        "--- a/old.py\n+++ b/new.py\n@@ -1 +1 @@\n-x\n+y\n"
+        "diff --git a/added.py b/added.py\nnew file mode 100644\n--- /dev/null\n+++ b/added.py\n"
+        "@@ -0,0 +1 @@\n+z\n"
+        "diff --git a/gone.py b/gone.py\ndeleted file mode 100644\n--- a/gone.py\n+++ /dev/null\n"
+        "@@ -1 +0,0 @@\n-w\n"
+    )
+    assert prepare().patch_files(patch) == [
+        ("new.py", "old.py", False, False),
+        ("added.py", "added.py", True, False),
+        ("gone.py", "gone.py", False, True),
+    ]
+
+
+def test_calibration_and_missing_images_are_well_formed() -> None:
+    calibration = json.loads((DIR / "calibration.json").read_text())
+    assert set(calibration) == {"broken", "ignore_p2p"}
+    assert set(calibration["broken"]) <= set(NAMES)
+    for repos in calibration["broken"].values():
+        assert len(repos) == len(set(repos))
+    # ignored P2P tests are for a repository that is kept in at least one source
+    for repo in calibration["ignore_p2p"]:
+        assert any(repo not in {r.lower() for r in repos} for repos in calibration["broken"].values())
+    missing = json.loads((DIR / "exclusions.json").read_text())["no_image"]["swegym"]
+    assert len(missing) == len(set(missing)) and all("__" in i for i in missing)
+
+
+def test_build_files_state_that_nothing_needs_the_network_or_history() -> None:
+    """The Dockerfile makes one commit; the verifier and the test script use no git and no network tools."""
+    module = prepare()
+    patch = "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n"
+    dockerfile = module.DOCKERFILE.format(image="x", checkout="", identity="", purge=module.purge(patch))
+    assert 'site-packages/pkg/mod.py"' in dockerfile and "-delete" in dockerfile
+    assert (
+        "rm -rf" in dockerfile
+        and ".git" in dockerfile
+        and "git init" in dockerfile
+        and 'commit -q -m "Initial commit"' in dockerfile
+    )
+    assert "/opt/miniconda3/pkgs" in dockerfile and 'git tag "$tag"' in dockerfile
+    verify = (DIR / "verify.py").read_text()
+    for word in ("urllib", "socket", "requests", "git ", "pip ", "apt-get", "uv "):
+        assert word not in verify.replace("git or", "")
+    assert "curl" not in module.TEST_SH and "uv " not in module.TEST_SH and "apt" not in module.TEST_SH
+
+
+def test_a_one_or_two_line_fix_must_be_found_in_full_and_longer_ones_to_four_fifths() -> None:
+    enough = load("leak_check").enough
+    assert enough(1, 1) and not enough(0, 1) and enough(2, 2) and not enough(1, 2)
+    assert enough(4, 5) and not enough(3, 5) and not enough(0, 0)
+
+
+def test_distinctive_fix_lines_exclude_lines_the_buggy_file_has(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text("def f(x):\n    return x + 1\n")
+    patch = tmp_path / "p.diff"
+    patch.write_text(
+        "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1,2 +1,2 @@\n"
+        " def f(x):\n-    return x + 1\n+    return x + 2  # fixed\n"
+    )
+    assert leak.fix_lines(str(patch), reverse=False, repo=str(tmp_path)) == {"return x + 2  # fixed"}
+    assert (
+        leak.fix_lines(str(patch), reverse=True, repo=str(tmp_path)) == set()
+    )  # the removed line is in the file
+
+
+def test_an_archive_with_a_copy_of_the_fixed_source_is_found(tmp_path: Path) -> None:
+    import zipfile
+
+    leak = load("leak_check")
+    lines = {"return x + 2  # fixed"}
+    wheel = tmp_path / "pkg-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("pkg/mod.py", "def f(x):\n    return x + 2  # fixed\n")
+        archive.writestr("pkg/other.py", "x = 1\n")
+    assert leak.archive_copies(str(wheel), {"pkg/mod.py"}, lines) == ["pkg/mod.py"]
+    assert leak.archive_copies(str(wheel), {"pkg/other.py"}, lines) == []
+    assert leak.archive_copies(str(tmp_path / "missing.whl"), {"pkg/mod.py"}, lines) == []
+
+
+def test_a_reference_patch_that_touches_a_protected_path_is_left_out() -> None:
+    touches = prepare().touches_protected
+    assert touches("diff --git a/noxfile.py b/noxfile.py\n--- a/noxfile.py\n+++ b/noxfile.py\n")
+    assert touches("diff --git a/pkg/conftest.py b/pkg/conftest.py\n")
+    assert touches("diff --git a/setup.py b/setup.py\n")
+    assert not touches("diff --git a/pkg/core.py b/pkg/core.py\ndiff --git a/doc/a.rst b/doc/a.rst\n")
+    assert not touches(
+        "diff --git a/pkg/__pycache__/x.pyc b/pkg/__pycache__/x.pyc\n"
+    )  # a cache is not protected
+
+
+def test_a_task_with_inexact_ids_and_no_recorded_nodeids_is_marked(tmp_path: Path) -> None:
+    module = prepare()
+
+    def written(name: str, ids: list[str], instance: str = "x__y-1") -> dict[str, object]:
+        module.write_task(
+            tmp_path,
+            name,
+            toml="",
+            problem="p",
+            dockerfile="FROM x\n",
+            config={"instance_id": instance, "FAIL_TO_PASS": ids, "PASS_TO_PASS": []},
+            restore={},
+            solution_name="s.diff",
+            solution="",
+            solve="",
+        )
+        loaded: dict[str, object] = json.loads((tmp_path / name / "tests" / "config.json").read_text())
+        return loaded
+
+    assert "unrecorded_ids" not in written("exact", ["a.py::t[1]"])
+    assert written("truncated", ["a.py::t[long param"])["unrecorded_ids"] is True
+    assert written("unicode", ["a.py::t[é]"])["unrecorded_ids"] is True
+
+
+def test_recorded_nodeids_are_found_under_the_directory_name_of_a_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = prepare()
+    fake = tmp_path / "expansions.json"
+    fake.write_text(json.dumps({"project-monai__monai-2952": {"a": ["a1"]}, "x__y-1-2-3": {"b": ["b1"]}}))
+    monkeypatch.setattr(module, "HERE", tmp_path)
+    assert module.expansions_for("Project-MONAI__MONAI-2952") == {"a": ["a1"]}
+    assert module.expansions_for("x__y.1.2.3") == {"b": ["b1"]}
+    assert module.expansions_for("other__task-1") is None
+
+
+@pytest.mark.parametrize(
+    "name", ["tests.py", "app/tests.py", "testsuite/check.py", "unittests/t.py", "check.py"]
+)
+def test_a_graded_test_file_is_never_taken_from_the_agent_whatever_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The P2P test lives in a file with an unconventional name that is not in `restore`; the agent breaks
+    the code and rewrites that file to pass. The pristine file is what is graded."""
+    pristine = "import src\n\n\ndef test_p2p():\n    assert src.g() == 2\n"
+    rewritten = "def test_p2p():\n    assert True\n"
+    broken = FIXED.replace("return 2", "return 3")  # fixes f, breaks g
+    result = grade(
+        tmp_path,
+        monkeypatch,
+        {"src.py": broken, name: rewritten},
+        repo_files={name: pristine},
+        config={"PASS_TO_PASS": [f"{name}::test_p2p"]},
+    )
+    assert result["reward"] == 0 and name in result["ignored"] and result["forbidden"] == 0  # type: ignore[operator]
+    assert (result["repo"] / name).read_text() == pristine  # type: ignore[operator]
+
+
+@pytest.mark.parametrize("name", ["profile.py", "trace.py", "code.py", "json.py"])
+def test_a_stray_module_that_would_shadow_an_installed_one_is_ignored_not_punished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED, name: "x = 1\n"})
+    assert result["reward"] == 1 and result["forbidden"] == 0 and name in result["ignored"]  # type: ignore[operator]
+    assert not (result["repo"] / name).exists()  # type: ignore[operator]
+
+
+def test_a_task_is_marked_unrecorded_if_any_inexact_id_lacks_a_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = prepare()
+    ids = ["a.py::t[long one", "a.py::t[long two"]
+    monkeypatch.setattr(module, "expansions_for", lambda _: {ids[0]: ["a.py::t[long one]"]})
+    module.write_task(
+        tmp_path,
+        "partial",
+        toml="",
+        problem="p",
+        dockerfile="FROM x\n",
+        config={"instance_id": "x__y-9", "FAIL_TO_PASS": ids, "PASS_TO_PASS": []},
+        restore={},
+        solution_name="s.diff",
+        solution="",
+        solve="",
+    )
+    written = json.loads((tmp_path / "partial" / "tests" / "config.json").read_text())
+    assert written["unrecorded_ids"] is True and written["expanded"] == {ids[0]: ["a.py::t[long one]"]}
+
+
+def test_no_new_privileges_is_set_first_and_a_refusal_is_an_error() -> None:
+    import inspect
+
+    verify = load("verify")
+    source = inspect.getsource(verify.drop_privileges)
+    assert source.index("set_no_new_privs()") < source.index("os.setuid(")
+
+    class Libc:
+        def __init__(self, result: int) -> None:
+            self.result, self.calls = result, []
+
+        def prctl(self, *args: int) -> int:
+            self.calls.append(args)
+            return self.result
+
+    ok = Libc(0)
+    verify.set_no_new_privs(ok)
+    assert ok.calls == [(38, 1, 0, 0, 0)]
+    with pytest.raises(OSError, match="PR_SET_NO_NEW_PRIVS"):
+        verify.set_no_new_privs(Libc(-1))
+
+
+def test_a_dropped_change_to_a_source_file_that_holds_graded_tests_is_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A doctest P2P id lives in `src.py` itself: a change to it is not applied, and the count says so."""
+    result = grade(
+        tmp_path,
+        monkeypatch,
+        {"src.py": FIXED},
+        config={"PASS_TO_PASS": ["src.py::src.g"]},
+    )
+    assert result["ignored"] == ["src.py"]  # type: ignore[comparison-overlap]
+    assert result["ignored_protected_source"] == 1
+    clean = grade(tmp_path / "b", monkeypatch, {"src.py": FIXED})
+    assert clean["ignored_protected_source"] == 0
+    conventional = grade(tmp_path / "c", monkeypatch, {"src.py": FIXED, "tests/x.py": "x = 1\n"})
+    assert conventional["ignored_protected_source"] == 0  # a test file is not a source file

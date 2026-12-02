@@ -26,6 +26,11 @@ reproducible task lists:
 - `eval` and `pool` order each repository's tasks by `sha256("<seed>:<task id>")` and take `--per-repo` of them (and `--max-repos`
   repositories, ordered by the same hash of the name). `eval` can also write a dataset config (`task_names` plus the pinned
   `tasks_hash`) that `agentlab eval` accepts. The split file must be of the dataset in the config (name and `tasks_hash`).
+- `pool` skips tasks whose `tests/config.json` has `"unrecorded_ids": true` (SWE-Gym 473, SWE-smith 385 of the generated tasks): some of their test ids are
+  truncated or non-ASCII, the verifier matches those by prefix, and a parametrised case that goes missing would be covered by its siblings, which an optimising
+  policy can exploit. `--include-unrecorded` draws them anyway; `eval` always keeps them. **TODO:** a task becomes eligible once an oracle pass has recorded the exact
+  nodeids (`configs/datasets/swe-train/record_expansions.py` writes `expansions.json`, `prepare.py` puts them into `tests/config.json` and drops the mark); the
+  screening oracle run can do that, then the dataset is regenerated and its `tasks_hash` re-pinned.
 - `band` reads screening `results.jsonl` files and keeps the pool tasks solved sometimes but not always (`--min-graded`, default 3), and checks that the pool came from the same split file.
 - `stage` writes `NNNN__<task id>` directories in selection order, each task with `[environment] network_mode = "allowlist"` and
   the allowed host (default `ahl-inference-fwd`, the forwarder of the sandbox network; `--host` replaces it), without `solution/`, optionally from prebuilt images (`--harness`). It accepts several

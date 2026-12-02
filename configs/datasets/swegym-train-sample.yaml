@@ -1,16 +1,30 @@
 name: swegym-train-sample
-source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swegym}
+source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swegym}
 split: train
 license: MIT
 redistributable: false
 task_names:
   - bokeh__bokeh-12867
+  - bokeh__bokeh-13318
+  - conan-io__conan-11799
+  - conan-io__conan-15514
   - dask__dask-8689
+  - dask__dask-8865
+  - dask__dask-9213
+  - facebookresearch__hydra-1783
+  - facebookresearch__hydra-801
   - getmoto__moto-4918
-  - project-monai__monai-2952
+  - getmoto__moto-5504
+  - iterative__dvc-5080
+  - iterative__dvc-9676
+  - pandas-dev__pandas-51206
+  - pandas-dev__pandas-51565
+  - pydantic__pydantic-5506
   - pydantic__pydantic-6288
-tasks_hash: sha256:49cb42686102b405a8bf2dad29c5c9dd9067d0d8c8fa127ca638ce01c45ccfa2
+  - pydantic__pydantic-8947
+  - python__mypy-10864
+  - python__mypy-11213
+tasks_hash: sha256:98d5b068753e98c2ae9f098ee51726550164f83ac4c0a0bb9750dea3d16f452f
 notes: >-
-  Five tasks of five repositories (first task of the first five repositories by a hash of the name) of
-  swegym-train, for oracle and nop checks and tests. Never a result set.
-  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).
+  Twenty tasks of swegym-train spread over 9 repositories (the first tasks of each repository by a hash of
+  the name), the ones the oracle, nop, leak and image checks in docs/DATASETS.md ran on. Never a result set.

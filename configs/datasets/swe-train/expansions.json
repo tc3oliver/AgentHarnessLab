@@ -1,0 +1,93 @@
+{
+ "getmoto__moto-5504": {
+  "tests/test_dynamodb/exceptions/test_dynamodb_exceptions.py::test_update_item_with_duplicate_expressions[set": [
+   "tests/test_dynamodb/exceptions/test_dynamodb_exceptions.py::test_update_item_with_duplicate_expressions[set example_column = :example_column ADD x :y set example_column = :example_column]",
+   "tests/test_dynamodb/exceptions/test_dynamodb_exceptions.py::test_update_item_with_duplicate_expressions[set example_column = :example_column, example_column = :example_column]"
+  ]
+ },
+ "getmoto__moto-6187": {
+  "tests/test_s3/test_s3.py::test_get_object_versions_with_prefix[file": [
+   "tests/test_s3/test_s3.py::test_get_object_versions_with_prefix[file another]",
+   "tests/test_s3/test_s3.py::test_get_object_versions_with_prefix[file&another]",
+   "tests/test_s3/test_s3.py::test_get_object_versions_with_prefix[file+else]",
+   "tests/test_s3/test_s3.py::test_get_object_versions_with_prefix[file]"
+  ],
+  "tests/test_s3/test_s3.py::test_key_with_special_characters[/the-key-un\u00eecode/test]": [
+   "tests/test_s3/test_s3.py::test_key_with_special_characters[/the-key-un\\xeecode/test]",
+   "tests/test_s3/test_s3.py::test_key_with_special_characters[normal]",
+   "tests/test_s3/test_s3.py::test_key_with_special_characters[test_list_keys_2/x?y]"
+  ]
+ },
+ "pandas-dev__pandas-53571": {
+  "pandas/tests/groupby/test_groupby.py::test_groups_repr_truncates[1-{0:": [
+   "pandas/tests/groupby/test_groupby.py::test_groups_repr_truncates[1-{0: [0], ...}]"
+  ],
+  "pandas/tests/groupby/test_groupby.py::test_groups_repr_truncates[4-{0:": [
+   "pandas/tests/groupby/test_groupby.py::test_groups_repr_truncates[4-{0: [0], 1: [1], 2: [2], 3: [3], ...}]"
+  ],
+  "pandas/tests/groupby/test_groupby.py::test_groups_repr_truncates[5-{0:": [
+   "pandas/tests/groupby/test_groupby.py::test_groups_repr_truncates[5-{0: [0], 1: [1], 2: [2], 3: [3], 4: [4]}]"
+  ],
+  "pandas/tests/groupby/test_groupby.py::test_shift_bfill_ffill_tz[datetime.timezone(datetime.timedelta(days=-1,": [
+   "pandas/tests/groupby/test_groupby.py::test_shift_bfill_ffill_tz[datetime.timezone(datetime.timedelta(days=-1, seconds=82800), 'foo')-bfill-expected1]",
+   "pandas/tests/groupby/test_groupby.py::test_shift_bfill_ffill_tz[datetime.timezone(datetime.timedelta(days=-1, seconds=82800), 'foo')-ffill-expected2]",
+   "pandas/tests/groupby/test_groupby.py::test_shift_bfill_ffill_tz[datetime.timezone(datetime.timedelta(days=-1, seconds=82800), 'foo')-shift-expected0]"
+  ]
+ },
+ "python-jsonschema__jsonschema-93e0caa5-lm_rewrite__8zh8b9om": {
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_date_validation_of_date_strings_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_date_validation_of_date_strings_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft201909Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_date_validation_of_date_strings_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_date_validation_of_date_strings_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft202012Format::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft4::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft4::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft4::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft4::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft4::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft4::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft6::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft6::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft6::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft6::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft6::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft6::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_date_validation_of_date_strings_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_date_validation_of_date_strings_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_ipv4_validation_of_IP_addresses_invalid_non_ASCII_\u09e8_a_Bengali_2_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_"
+  ],
+  "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion": [
+   "jsonschema/tests/test_jsonschema_test_suite.py::TestDraft7::test_ipv6_validation_of_IPv6_addresses_invalid_non_ASCII_\u09ea_a_Bengali_4_in_the_IPv4_portion"
+  ]
+ }
+}
