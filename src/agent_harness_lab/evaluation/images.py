@@ -108,28 +108,45 @@ def check_task(task: TaskRef) -> None:
         raise ConfigError(f"task {task.task_id}: the agent is not root; harnesses are installed for root")
 
 
+_NETWORK_KEYS = frozenset({"network_mode", "allowed_hosts", "allow_internet"})
+
+
+def _sets_network(node: Any) -> bool:
+    if isinstance(node, dict):
+        return bool(_NETWORK_KEYS & node.keys()) or any(_sets_network(v) for v in node.values())
+    return isinstance(node, list) and any(_sets_network(v) for v in node)
+
+
+def check_network(task: TaskRef) -> None:
+    """Refuse what would let the agent past `inference_only`: the task's own policy, or a compose file."""
+    if any((task.path / "environment").glob("*compose*.y*ml")):
+        raise ConfigError(f"task {task.task_id}: compose services can bypass the network restriction")
+    if _sets_network(tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))):
+        raise ConfigError(f"task {task.task_id}: sets its own network policy in task.toml")
+
+
 def stage_task(
     task: TaskRef, target: Path, *, image: str | None = None, inference_only: bool = False
 ) -> Path:
-    """Copy a task, name its image and, if asked, cut the agent's network. Everything else is unchanged.
+    """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
 
-    `inference_only` makes the agent phase an allowlist; the hosts come from the job's agent config.
-    A task that sets its own agent network policy is refused instead of overridden.
+    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too); the
+    allowed hosts come from the job's environment config.
     """
+    if inference_only:
+        check_network(task)
     shutil.copytree(task.path, target)
     path = target / "task.toml"
     text = path.read_text(encoding="utf-8")
     before = tomllib.loads(text)
-    expected = {**before}
+    env = dict(before.get("environment", {}))
     if image is not None:
         text = _add(text, before, "environment", f'docker_image = "{image}"')
-        expected["environment"] = {**before.get("environment", {}), "docker_image": image}
+        env["docker_image"] = image
     if inference_only:
-        if {"network_mode", "allowed_hosts"} & before.get("agent", {}).keys():
-            raise ConfigError(f"task {task.task_id}: sets its own agent network policy")
-        text = _add(text, before, "agent", 'network_mode = "allowlist"')
-        expected["agent"] = {**before.get("agent", {}), "network_mode": "allowlist"}
-    if tomllib.loads(text) != expected:
+        text = _add(text, tomllib.loads(text), "environment", 'network_mode = "allowlist"')
+        env["network_mode"] = "allowlist"
+    if tomllib.loads(text) != {**before, **({"environment": env} if env else {})}:
         raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
     path.write_text(text, encoding="utf-8")
     return target

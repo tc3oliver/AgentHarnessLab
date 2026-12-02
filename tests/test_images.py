@@ -300,21 +300,39 @@ def test_plugin_checks_the_version(monkeypatch: pytest.MonkeyPatch, name: str, o
 
 
 @pytest.mark.parametrize("toml", ["", "[agent]\ntimeout_sec = 5\n[environment]\ncpus = 1\n"])
-def test_staging_can_cut_the_agent_network(tmp_path: Path, toml: str) -> None:
+def test_staging_can_restrict_the_whole_trial(tmp_path: Path, toml: str) -> None:
     ref = task(tmp_path, toml=toml)
     copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True)
     new, old = (tomllib.loads((d / "task.toml").read_text()) for d in (copy, ref.path))
-    assert (
-        new["agent"].pop("network_mode") == "allowlist"
-        and new["environment"].pop("docker_image") == "sha256:abc"
-    )
-    assert new == {"agent": {}, "environment": {}, **old}
+    env = new.pop("environment")
+    assert env.pop("network_mode") == "allowlist" and env.pop("docker_image") == "sha256:abc"
+    assert new == {k: v for k, v in old.items() if k != "environment"} and env == old.get("environment", {})
     only = images.stage_task(ref, tmp_path / "out" / "u", inference_only=True)
     assert "docker_image" not in (only / "task.toml").read_text()
+    assert (only / "tests" / "test.sh").is_file()
 
 
-@pytest.mark.parametrize("line", ['network_mode = "public"', 'allowed_hosts = ["pypi.org"]'])
-def test_staging_does_not_override_a_task_network_policy(tmp_path: Path, line: str) -> None:
-    ref = task(tmp_path, toml=f"[agent]\n{line}\n")
-    with pytest.raises(ConfigError, match="own agent network policy"):
+@pytest.mark.parametrize(
+    "toml",
+    [
+        '[agent]\nnetwork_mode = "public"\n',
+        '[environment]\nallowed_hosts = ["pypi.org"]\n',
+        "[environment]\nallow_internet = true\n",
+        '[verifier]\nnetwork_mode = "public"\n',
+        "[verifier.environment]\nallow_internet = true\n",
+    ],
+)
+def test_staging_does_not_override_a_task_network_policy(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    with pytest.raises(ConfigError, match="own network policy"):
         images.stage_task(ref, tmp_path / "out", inference_only=True)
+    with pytest.raises(ConfigError, match="own network policy"):
+        images.check_network(ref)
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yaml", "compose.yml"])
+def test_compose_tasks_are_refused_when_restricted(tmp_path: Path, name: str) -> None:
+    ref = task(tmp_path)
+    (ref.path / "environment" / name).write_text("services: {}\n")
+    with pytest.raises(ConfigError, match="compose"):
+        images.check_network(ref)

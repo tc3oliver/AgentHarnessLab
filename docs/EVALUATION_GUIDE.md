@@ -15,23 +15,32 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 
 ## Sandbox network
 
-`runner.sandbox_network` decides what the agent can reach from its sandbox. It is written to the run manifest
-(`runtime.sandbox_network` and the config) and defaults to `inference_only`:
+`runner.sandbox_network` decides what a trial's sandbox can reach. It is written to the run manifest
+(`runtime.sandbox_network` and the config) and defaults to `inference_only`. A manifest from before the option counts as `open`.
 
-- `inference_only`: the agent phase gets Harbor's `allowlist` network policy with one entry, the host of
-  `inference.agent_base_url` (or `base_url`). PyPI, GitHub and the rest of the internet are unreachable, so an agent cannot
-  download the upstream source or fix of a task (some devbench trials did this before the option existed). Needs Harbor 0.27.0
-  and the docker environment's egress sidecar (an extra container with `NET_ADMIN` and `NET_RAW`, not privileged; Harbor builds
-  it on first use). Harbor refuses to start a trial if the environment cannot enforce the policy, so a run never falls back to open.
+- `inference_only`: every task is staged with `[environment] network_mode = "allowlist"` and the job allows one host,
+  the one in `inference.agent_base_url` (or `base_url`). Harbor 0.27.0 applies the baseline to the agent and to the verifier, so
+  the network is never reopened and a process the agent leaves running cannot fetch anything during grading. PyPI, GitHub
+  and the rest of the internet are unreachable, so an agent cannot download the upstream source or fix of a task (some
+  devbench trials did this before the option existed). Needs Harbor 0.27.0 and docker's egress sidecar (an extra container with
+  `NET_ADMIN` and `NET_RAW`, not privileged; Harbor builds it on first use). Harbor refuses a trial whose environment cannot
+  enforce an allowlist; it is not a guarantee beyond what is listed below.
 - `open`: no restriction. Required for Harbor 0.25.0, which cannot restrict the network.
 
-Installing the harness (without prebuilt images) and the verifier run with the task's own network setting, which is open unless
-`task.toml` says otherwise. A task that sets `[agent] network_mode` or `allowed_hosts` is refused under `inference_only`.
+Checked before the run starts: a task that sets any network key in `task.toml` (`network_mode`, `allowed_hosts`,
+`allow_internet`, in any section) or has a compose file is refused, and so is a harness that installs itself
+(`pi`, `opencode` without `runner.prebuilt`), because the install needs the network. The task verifiers must not need it
+either; the devbench ones do not.
 
-What the allowlist does not stop (checked with Harbor 0.27.0 on docker): the whole gateway address, not one port, is
-reachable (SSH and any other host service on 172.17.0.1 connect); DNS names still resolve; TCP to other hosts is accepted and
-then dropped, so a plain connect succeeds but no data flows. Do not rely on the sandbox to hide other services on the host.
-Use a dedicated bind address or firewall rule for the endpoint if that matters.
+Staged copies of the tasks (including `tests/` and `solution/`, which Harbor needs at trial time) are in
+`<run>/harbor/tasks/<harness>/<task>`, one per harness and task, shared by all attempts. The agent never sees them.
+
+What the allowlist does not stop (checked with Harbor 0.27.0 on docker):
+- It allows an address, not a port: every port on the gateway (172.17.0.1) is reachable, including SSH and any other host service.
+- DNS names still resolve.
+- A TCP connect to any host succeeds, because the sidecar accepts it, but no data flows. Do not test with a bare connect.
+- Other protocols than TCP, DNS and ICMP are rejected.
+Bind the endpoint to a dedicated address or add a firewall rule if other host services must stay out of reach.
 
 ## 1. Serve the model
 

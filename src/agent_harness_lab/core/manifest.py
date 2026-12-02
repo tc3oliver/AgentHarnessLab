@@ -10,7 +10,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
 from agent_harness_lab import __version__
 from agent_harness_lab.core.config import EvalConfig, canonical_hash
@@ -80,6 +80,17 @@ class Manifest(BaseModel):
     packages: dict[str, str]
     runtime: dict[str, str]
     """Versions reported by the runner at preflight: Harbor, Docker, served model, engine."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_runs_had_an_open_sandbox(cls, data: Any) -> Any:
+        """Runs from before `runner.sandbox_network` had an open sandbox, whatever the default is now."""
+        if not isinstance(data, dict) or not isinstance(data.get("config"), dict):
+            return data
+        runner = data["config"].get("runner")
+        if isinstance(runner, dict) and runner.get("type") == "harbor" and "sandbox_network" not in runner:
+            data = {**data, "config": {**data["config"], "runner": {**runner, "sandbox_network": "open"}}}
+        return data
 
     def comparability(self) -> dict[str, Any]:
         """Everything that must match between two arms. Model and adapter are the variable under test."""

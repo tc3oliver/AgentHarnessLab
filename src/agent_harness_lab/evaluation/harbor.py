@@ -111,6 +111,15 @@ def restrict_agent(config: EvalConfig, agent: dict[str, Any]) -> dict[str, Any]:
     return {**agent, "extra_allowed_hosts": [host] if host else []}
 
 
+def _environment(config: EvalConfig) -> dict[str, Any]:
+    """Under `inference_only` the baseline is an allowlist too, so the verifier gets no network."""
+    runner = _harbor(config)
+    if runner.sandbox_network == "open":
+        return {"type": runner.environment}
+    host = _inference_host(config)
+    return {"type": runner.environment, "extra_allowed_hosts": [host] if host else []}
+
+
 def job_config(
     config: EvalConfig, agent: dict[str, Any], paths: Sequence[tuple[Path, str]], name: str, jobs_dir: Path
 ) -> dict[str, Any]:
@@ -125,7 +134,7 @@ def job_config(
         "quiet": True,
         # A retry would hide the cost and the failure of the first try.
         "retry": {"max_retries": 0},
-        "environment": {"type": runner.environment},
+        "environment": _environment(config),
         "agents": [agent],
         "tasks": [{"path": str(path), "source": dataset} for path, dataset in paths],
     }
@@ -158,8 +167,15 @@ class HarborRunner:
             raise ConfigError(f"runner.version is {runner.version} but the command reports {found}")
         runtime = {"harbor": runner.version, "sandbox_network": runner.sandbox_network}
         if runner.sandbox_network == "inference_only":
-            # Harbor refuses an environment that cannot enforce the allowlist: no silent open run.
             _inference_host(config)
+            for harness in config.harnesses:
+                if harness.name in images.RECIPES and not runner.prebuilt:
+                    raise ConfigError(
+                        f"harness '{harness.name}' installs itself from the network: "
+                        "sandbox_network 'inference_only' needs runner.prebuilt"
+                    )
+            for task in {s.task.path: s.task for s in plan}.values():
+                images.check_network(task)
         if runner.environment == "docker":
             runtime["docker"] = _output(["docker", "version", "--format", "{{.Server.Version}}"], env)
         for harness in config.harnesses:
@@ -233,15 +249,18 @@ class HarborRunner:
         pending: dict[Path, TrialSpec] = {}
         image: dict[Path, str] = {}
         inference_only = _harbor(config).sandbox_network == "inference_only"
-        for i, spec in enumerate(specs):
+        for spec in specs:
             path = spec.task.path.resolve()
             if path in prebuilt or inference_only:
-                target = jobs_dir / "tasks" / name / str(i) / spec.task.task_id
+                # Once per harness and task for the whole run: attempts share the copy.
+                target = jobs_dir / "tasks" / spec.harness.name / spec.task.task_id
                 if path in prebuilt:
                     image[target] = prebuilt[path]
-                path = images.stage_task(
-                    spec.task, target, image=prebuilt.get(path), inference_only=inference_only
-                )
+                if not target.exists():
+                    images.stage_task(
+                        spec.task, target, image=prebuilt.get(path), inference_only=inference_only
+                    )
+                path = target
             if path in pending:
                 raise ConfigError("two datasets contain the same task directory")
             pending[path] = spec

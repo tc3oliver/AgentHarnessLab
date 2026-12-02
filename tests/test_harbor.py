@@ -412,19 +412,77 @@ def test_run(tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.Monkey
         run_evaluation(manifest.config, overwrite=True)
 
 
-def test_sandbox_network_is_restricted_by_default(tasks: Path, tmp_path: Path, fake: Path) -> None:
+def restricted(tasks: Path, tmp_path: Path, fake: Path, **over: Any) -> dict[str, Any]:
     (fake / "version").write_text("0.27.0")
-    data = harbor_dict(tasks, tmp_path / "runs", fake)
+    data = harbor_dict(tasks, tmp_path / "runs", fake, **over)
     data["runner"] = {**data["runner"], "version": "0.27.0"}
     del data["runner"]["sandbox_network"]
-    run_dir = run_evaluation(EvalConfig.model_validate(data))
+    return data
+
+
+def test_sandbox_network_is_restricted_by_default(tasks: Path, tmp_path: Path, fake: Path) -> None:
+    run_dir = run_evaluation(EvalConfig.model_validate(restricted(tasks, tmp_path, fake, n_attempts=2)))
     assert Manifest.read(run_dir).runtime == {"harbor": "0.27.0", "sandbox_network": "inference_only"}
     job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
     assert job["agents"][0]["extra_allowed_hosts"] == []
+    assert job["environment"] == {"type": "fake", "extra_allowed_hosts": []}
     staged = [Path(t["path"]) for t in job["tasks"]]
-    assert len(staged) == 6 and all(run_dir / "harbor/tasks" in p.parents for p in staged)
+    assert len(staged) == 6 and all(run_dir / "harbor/tasks/oracle" in p.parents for p in staged)
     for path in staged:
-        assert tomllib.loads((path / "task.toml").read_text())["agent"]["network_mode"] == "allowlist"
+        env = tomllib.loads((path / "task.toml").read_text())["environment"]
+        assert env == {"network_mode": "allowlist"}
+    # The second attempt reuses the copies instead of staging again.
+    second = json.loads((run_dir / "harbor/oracle-attempt2.config.json").read_text())
+    assert [t["path"] for t in second["tasks"]] == [t["path"] for t in job["tasks"]]
+
+
+def test_restricted_run_allows_the_endpoint_host_in_agent_and_environment(
+    tasks: Path, tmp_path: Path, fake: Path
+) -> None:
+    config = EvalConfig.model_validate(restricted(tasks, tmp_path, fake))
+    inference = InferenceConfig(
+        backend="vllm",
+        base_url="http://localhost:8000/v1",
+        agent_base_url="http://172.17.0.1:8000/v1",
+        api_key_env="K",
+    )
+    config = config.model_copy(update={"inference": inference})
+    assert harbor.restrict_agent(config, {"name": "pi"}) == {
+        "name": "pi",
+        "extra_allowed_hosts": ["172.17.0.1"],
+    }
+    body = harbor.job_config(config, {}, [], "n", tmp_path)
+    assert body["environment"] == {"type": "fake", "extra_allowed_hosts": ["172.17.0.1"]}
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [('[agent]\nnetwork_mode = "public"\n', "own network policy"), ("", "compose")],
+)
+def test_a_task_that_could_escape_is_refused_before_the_run_starts(
+    tasks: Path, tmp_path: Path, fake: Path, toml: str, message: str
+) -> None:
+    victim = tasks / "t3"
+    if toml:
+        (victim / "task.toml").write_text(toml)
+    else:
+        (victim / "environment").mkdir()
+        (victim / "environment" / "docker-compose.yaml").write_text("services: {}\n")
+    config = EvalConfig.model_validate(restricted(tasks, tmp_path, fake))
+    with pytest.raises(ConfigError, match=message):
+        run_evaluation(config)
+    assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").rglob("manifest.json"))
+
+
+def test_a_harness_that_installs_itself_cannot_be_restricted(
+    tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("K", "x")
+    over = {"harnesses": [{"name": "pi", "version": "1.0.0"}], "model": {"id": MODEL, "revision": "a" * 40}}
+    data = restricted(tasks, tmp_path, fake, **over)
+    data["inference"] = {"backend": "vllm", "base_url": "http://localhost:1/v1", "api_key_env": "K"}
+    with pytest.raises(ConfigError, match=r"needs runner\.prebuilt"):
+        harbor.HarborRunner().preflight(EvalConfig.model_validate(data), {"pi": HARNESSES.get("pi")()}, [])
 
 
 def test_open_sandbox_network_stages_nothing(tasks: Path, tmp_path: Path, fake: Path) -> None:
@@ -720,3 +778,19 @@ def test_exit_after_a_normal_end_is_graded(
     wrong = Outcome.AGENT_ERROR if exited else Outcome.FAILED
     assert result.outcome is (Outcome.SOLVED if solved else wrong), result.error
     assert not exited or "Command failed (exit 1)" in (result.error or "")
+
+
+def test_manifests_from_before_the_sandbox_option_were_open(tmp_path: Path) -> None:
+    """A real hard-r2 manifest (Harbor 0.27.0, no `sandbox_network`): it ran open."""
+    source = FIXTURES.parent / "manifests" / "hard-r2.json"
+    old = json.loads(source.read_text())
+    assert "sandbox_network" not in old["config"]["runner"]
+    (tmp_path / "manifest.json").write_text(json.dumps(old))
+    assert Manifest.read(tmp_path).config.runner.sandbox_network == "open"  # type: ignore[union-attr]
+    old["config"]["runner"]["version"] = "0.25.0"
+    (tmp_path / "manifest.json").write_text(json.dumps(old))
+    assert Manifest.read(tmp_path).config.runner.sandbox_network == "open"  # type: ignore[union-attr]
+    old["config"]["runner"]["sandbox_network"] = "inference_only"
+    old["config"]["runner"]["version"] = "0.27.0"
+    (tmp_path / "manifest.json").write_text(json.dumps(old))
+    assert Manifest.read(tmp_path).config.runner.sandbox_network == "inference_only"  # type: ignore[union-attr]

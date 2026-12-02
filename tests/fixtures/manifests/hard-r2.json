@@ -1,0 +1,161 @@
+{
+ "schema_version": 1,
+ "name": "hard-r2",
+ "status": "completed",
+ "simulated": false,
+ "created_at": "2026-12-02T02:27:40.830153Z",
+ "finished_at": "2026-12-02T04:21:30.188047Z",
+ "error": null,
+ "n_planned": 100,
+ "n_recorded": 100,
+ "seed": 0,
+ "config": {
+  "schema_version": 1,
+  "name": "hard-r2",
+  "output_dir": "runs",
+  "seed": 0,
+  "model": {
+   "id": "Qwen/Qwen3.8-27B",
+   "revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+   "adapter": null
+  },
+  "harnesses": [
+   {
+    "name": "pi",
+    "version": "1.5.2",
+    "max_turns": 100,
+    "timeout_s": 1800.0,
+    "setup_timeout_s": null,
+    "options": {}
+   }
+  ],
+  "hardware": {
+   "vendor": "amd",
+   "device": null,
+   "allocations": []
+  },
+  "kind": "eval",
+  "inference": {
+   "backend": "vllm",
+   "base_url": "http://127.0.0.1:8100/v1",
+   "agent_base_url": "http://172.17.0.1:8100/v1",
+   "served_model": null,
+   "api_key_env": "AGENTLAB_API_KEY",
+   "sampling": {
+    "temperature": 0.8,
+    "top_p": 1.0,
+    "top_k": 20,
+    "max_output_tokens": null,
+    "enable_thinking": false
+   },
+   "server_args": {
+    "image": "vllm/vllm-openai-rocm@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba",
+    "language-model-only": true,
+    "max-model-len": 131072,
+    "gpu-memory-utilization": 0.85,
+    "enable-prefix-caching": true,
+    "mamba-cache-mode": "align",
+    "tool-call-parser": "qwen3_xml",
+    "reasoning-parser": "qwen3",
+    "default-chat-template-kwargs": "{\"enable_thinking\": false}",
+    "override-generation-config": "{\"temperature\": 0.8, \"top_p\": 1.0}",
+    "attention-backend": "ROCM_AITER_UNIFIED_ATTN",
+    "enable-lora": true,
+    "max-lora-rank": 32,
+    "lora-modules": "pi-adapted=harness-hub/Qwen3.8-27B-pi-adapted",
+    "monitoring-proxy": "agent_harness_lab.monitoring.proxy on :8100, engine on :8110"
+   }
+  },
+  "datasets": [
+   {
+    "name": "devbench-hard",
+    "version": null,
+    "source": {
+     "type": "local",
+     "path": "benchmarks/devbench/tasks"
+    },
+    "split": "validation",
+    "license": "Apache-2.0 AND MIT AND BSD-3-Clause",
+    "redistributable": true,
+    "notes": "Hard tier of the development benchmark (benchmarks/devbench), 10 tasks chosen by construction rules, never by model outcome (see the README). Task files are this project's (Apache-2.0); each task's verifier carries a copy of the upstream repository's tests under that repository's licence (MIT or BSD-3-Clause). For development decisions only; not a SWE-bench result and never a training source.",
+    "task_names": [
+     "ahl-dev-hard-more-itertools-bucket-validator",
+     "ahl-dev-hard-more-itertools-strictly-n-default",
+     "ahl-dev-hard-jmespath-parse-error-expression",
+     "ahl-dev-hard-jmespath-incomplete-expression",
+     "ahl-dev-hard-semver-deprecation-message",
+     "ahl-dev-hard-markdown-setext-meta-registry",
+     "ahl-dev-hard-markdown-ancestors-html-smarty",
+     "ahl-dev-hard-tablib-dbf-yaml-rst",
+     "ahl-dev-hard-tablib-dbf-df-ods",
+     "ahl-dev-hard-semver-cli-compat-deprecated"
+    ],
+    "n_tasks": null,
+    "tasks_hash": "sha256:14d0ac9f21289acda91aae0dfafd19cc3205d87219841332fe78f12b2efaeffa"
+   }
+  ],
+  "runner": {
+   "type": "harbor",
+   "version": "0.27.0",
+   "command": [
+    "harbor"
+   ],
+   "environment": "docker",
+   "n_concurrent": 4,
+   "prebuilt": true,
+   "reward_key": "reward",
+   "pass_threshold": 1.0
+  },
+  "n_attempts": 10,
+  "trained_on": [],
+  "cost": null,
+  "report": {
+   "formats": [
+    "jsonl",
+    "markdown"
+   ]
+  }
+ },
+ "config_hash": "d0ca07e546d99844ef674f16898113ce1f362cc0cddd6bf4ec6cb1790ee9da24",
+ "code": {
+  "package_version": "0.1.0.dev0",
+  "commit": "cc92fa443f9f81765ed4e9f90c7e7996f4ce6436",
+  "dirty": false
+ },
+ "datasets": [
+  {
+   "name": "devbench-hard",
+   "split": "validation",
+   "revision": "sha256:14d0ac9f21289acda91aae0dfafd19cc3205d87219841332fe78f12b2efaeffa",
+   "license": "Apache-2.0 AND MIT AND BSD-3-Clause",
+   "n_tasks": 10,
+   "tasks_hash": "sha256:14d0ac9f21289acda91aae0dfafd19cc3205d87219841332fe78f12b2efaeffa",
+   "version": null,
+   "source_type": "local",
+   "source": "benchmarks/devbench/tasks",
+   "source_revision": null,
+   "source_path": ".",
+   "redistributable": true
+  }
+ ],
+ "harnesses": [
+  {
+   "name": "pi",
+   "requested_version": "1.5.2",
+   "observed_versions": [
+    "1.5.2"
+   ]
+  }
+ ],
+ "python": "3.13.16",
+ "platform": "Linux-x86_64",
+ "packages": {},
+ "runtime": {
+  "harbor": "0.27.0",
+  "docker": "29.6.1",
+  "image.pi": "sha256:b8ce9e077076f8fa67115c8f4a9f289dbe931d4ec4f717dd2a454c6fd26eb1ab",
+  "task_images.pi": "c27bcab991ff3b2777f9f4bdee8e5fe541aa9eb7f607febe8bcc76d9ab74fc1d",
+  "served_model": "Qwen/Qwen3.8-27B",
+  "engine": "0.33.0"
+ }
+}
