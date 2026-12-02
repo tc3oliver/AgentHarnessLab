@@ -96,7 +96,8 @@ def task_tag(task: TaskRef, harness: HarnessConfig) -> str:
 def _refuse_verifier_environment_files(task: TaskRef) -> None:
     """Harbor builds a separate verifier from `tests/` when it has a Dockerfile or a compose file, and such a
     file can ask for host networking or leave the egress sidecar, so the verifier would have a network and run
-    what the agent left. Refused in every mode, whatever the spelling."""
+    what the agent left. Checked by `check_task` (prebuilt images) and `check_network` (`inference_only`),
+    for any verifier mode and whatever the spelling."""
     tests = task.path / "tests"
     if tests.is_dir():
         for entry in tests.iterdir():

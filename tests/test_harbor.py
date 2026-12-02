@@ -554,6 +554,15 @@ def test_a_task_staging_cannot_edit_stops_the_run_before_it_starts(
     assert not (tmp_path / "runs").exists() or not any((tmp_path / "runs").rglob("manifest.json"))
 
 
+def test_a_task_with_its_own_docker_image_passes_preflight_when_nothing_is_prebuilt(
+    tasks: Path, tmp_path: Path, fake: Path
+) -> None:
+    (tasks / "t3" / "task.toml").write_text('[environment]\ndocker_image = "own:image"\n')
+    config = EvalConfig.model_validate(restricted(tasks, tmp_path, fake))
+    run_dir = run_evaluation(config)  # staging adds no image of its own, so there is no duplicate key
+    assert Manifest.read(run_dir).runtime["sandbox_network"] == "inference_only"
+
+
 def test_a_harness_that_installs_itself_cannot_be_restricted(
     tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

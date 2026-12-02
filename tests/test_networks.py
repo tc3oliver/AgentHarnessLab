@@ -249,3 +249,30 @@ def test_leases_are_released_when_a_job_cannot_be_started(
         harbor.HarborRunner._start(config, {}, spec, tmp_path / "jobs", None, pool)  # type: ignore[arg-type]
     # Both of its two slots (a /27 holds two /28) are free again.
     assert {str(pool.acquire().subnet) for _ in range(2)} == {"10.231.0.0/28", "10.231.0.16/28"}
+
+
+def test_leases_stay_with_a_job_whose_process_is_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    (task_dir / "task.toml").write_text('[verifier]\nenvironment_mode = "separate"\n')
+    spec = SimpleNamespace(
+        task=SimpleNamespace(path=task_dir, task_id="t"),
+        harness=SimpleNamespace(name="oracle"),
+        dataset="d",
+        attempt=1,
+    )
+    config = EvalConfig.model_validate(
+        eval_dict(tmp_path, tmp_path, **runner(trial_subnets="10.231.0.0/27", n_concurrent=1))
+    )
+    pool = SubnetPool(parse_pool("10.231.0.0/27"), [], tmp_path / "locks", scan=lambda: [])
+    started = SimpleNamespace(pid=1)
+    monkeypatch.setattr(harbor.subprocess, "Popen", lambda *a, **k: started)
+    (tmp_path / "jobs").mkdir()
+    job = harbor.HarborRunner._start(config, {}, spec, tmp_path / "jobs", None, pool)  # type: ignore[arg-type]
+    assert job.process is started and len(job.leases) == 2
+    with pytest.raises(ConfigError, match="no free /28"):
+        pool.acquire()  # both slots belong to the job until its process is gone

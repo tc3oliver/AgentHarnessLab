@@ -282,6 +282,7 @@ class HarborRunner:
                         f"harness '{harness.name}' installs itself from the network: "
                         "sandbox_network 'inference_only' needs runner.prebuilt"
                     )
+            prebuilt_tasks = {s.task.path for s in plan if _prebuilt(config, s.harness.name)}
             for task in {s.task.path: s.task for s in plan}.values():
                 images.check_network(task)
                 # The edit of task.toml that staging will make, without copying anything: a task it cannot
@@ -289,7 +290,7 @@ class HarborRunner:
                 images.stage_task(
                     task,
                     Path(),
-                    image="sha256:preflight",
+                    image="sha256:preflight" if task.path in prebuilt_tasks else None,
                     inference_only=True,
                     verifier_subnet=_uses_subnets(config),
                     dry_run=True,
@@ -467,7 +468,8 @@ class HarborRunner:
             job_file = jobs_dir / f"{name}.config.json"
             job_file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
             log = jobs_dir / f"{name}.log"
-            with log.open("w", encoding="utf-8") as out:
+            out = log.open("w", encoding="utf-8")
+            try:
                 process = subprocess.Popen(  # noqa: S603
                     [*_harbor(config).command, "run", "-c", str(job_file), "-y"],
                     env={**harbor_env(config), **subnet_env},
@@ -476,11 +478,15 @@ class HarborRunner:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
-            return _Job(spec, path, process, log, jobs_dir / name, image, leases)
+            finally:
+                with suppress(OSError):
+                    out.close()
         except BaseException:
             for lease in leases:  # the trial never started: nothing else will give the subnets back
                 lease.release()
             raise
+        # Past this point the process is alive: the leases belong to the job, whose cleanup stops it first.
+        return _Job(spec, path, process, log, jobs_dir / name, image, leases)
 
 
 class _Job:
