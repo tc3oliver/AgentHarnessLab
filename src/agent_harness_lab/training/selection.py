@@ -301,7 +301,14 @@ def stage(
             task = by_id[task_id]
             image = images.prebuilt_image(task, harness) if harness is not None else None
             name = f"{len(names):04d}__{task_id}"
-            images.stage_task(task, out / name, image=image, inference_only=True, allowed_hosts=list(hosts))
+            images.stage_task(
+                task,
+                out / name,
+                image=image,
+                inference_only=True,
+                allowed_hosts=list(hosts),
+                verifier_subnet=True,
+            )
             shutil.rmtree(out / name / "solution", ignore_errors=True)
             names.append(name)
     if len(set(names)) != len(names) or len({n.split("__", 1)[1] for n in names}) != len(names):

@@ -18,12 +18,13 @@ import ipaddress
 import json
 import os
 import subprocess
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from agent_harness_lab.errors import ConfigError
 
@@ -81,6 +82,23 @@ def taken() -> list[Network]:
         if dst and dst != "default":
             found.append(ipaddress.IPv4Network(dst, strict=False))
     return found
+
+
+def cached[T](
+    scan: Callable[[], T], ttl_s: float = 15.0, clock: Callable[[], float] = time.monotonic
+) -> Callable[[], T]:
+    """`scan` at most once per `ttl_s`: a long-running server leases a subnet per rollout, and each scan runs
+    `docker network inspect` and `ip route` while the one event loop waits. The lock files still keep our own
+    leases apart; a foreign network that appeared within `ttl_s` is found by Docker when it creates ours."""
+    state: list[Any] = []
+
+    def get() -> T:
+        now = clock()
+        if not state or now - state[0] >= ttl_s:
+            state[:] = [now, scan()]
+        return state[1]  # type: ignore[no-any-return]
+
+    return get
 
 
 @dataclass
@@ -207,3 +225,25 @@ def write_overlay(path: Path, text: str) -> None:
     temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     temp.write_text(text, encoding="utf-8")
     temp.replace(path)
+
+
+def needs_verifier_net(task_dir: Path) -> bool:
+    """Whether a staged task takes its verifier's network from `AHL_VERIFIER_SUBNET` (`images.stage_task`)."""
+    import tomllib
+
+    try:
+        meta = tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    env = meta.get("verifier", {}).get("environment", {}).get("env", {})
+    return isinstance(env, dict) and env.get("AHL_SUBNET") == f"${{{VERIFIER_SUBNET_VAR}}}"
+
+
+def bind_subnets(task_toml: str, main: Network, verifier: Network) -> str:
+    """The staged task.toml with the two placeholders replaced by this trial's subnets."""
+    out = task_toml.replace(f"${{{MAIN_SUBNET_VAR}}}", str(main)).replace(
+        f"${{{VERIFIER_SUBNET_VAR}}}", str(verifier)
+    )
+    if "${AHL_" in out:
+        raise ConfigError("the staged task.toml has a subnet placeholder that was not expected")
+    return out

@@ -59,7 +59,10 @@ def main() -> None:
         session = factory().create(tasks[index]["instruction"])
         try:
             code = session.wait_for_completion()
-            return screening_row(task_id, attempt, code, session.verify([]).env_reward)
+            reward = session.verify([]).env_reward
+            rewards = getattr(session.result, "rewards", None) or {}
+            flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
+            return screening_row(task_id, attempt, code, reward, flags)
         finally:
             session.close()
 

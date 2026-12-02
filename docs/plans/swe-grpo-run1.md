@@ -156,6 +156,8 @@ During S3 (`PlanStop` after every log and step, `training.grpo.stop_reason` and 
   no reward from the server, a rollout whose capture is rejected (a timed out agent is still graded, so it is a verdict). The ledger writes
   `STOP_INFRA` (it runs in TRL's rollout worker) and the trainer's callback sees the file; 40% of sandboxes failing to start trips it
   after 50 rollouts (unit-tested with a fake factory);
+- more than 5% of the last 50 rollouts with `verifier_failed` (the verifier started and failed, scored 0, see docs/RL_GUIDE.md): stop, and
+  look at the verifier and the infrastructure before blaming the policy;
 - median `rollout/duration_s` over the last 3 logged steps above 0.25 times the per-rollout limit (300 s of 1,200 s): the endpoint or the
   sandboxes are saturated at 16 in flight;
 - **time:** `max(15 min, 1.2 times the longest step so far)` before the 2 h wall limit the run stops itself, saves `final/` and writes

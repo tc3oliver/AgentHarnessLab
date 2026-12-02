@@ -92,6 +92,41 @@ open every port of the address it resolves to: use the address. A listener bound
 host is not tested (the data say the name, not the address, decides). The old "about 40 ports reachable" residual of the first draft
 of this page was the host-address allowlist, and is gone for rollouts and for `agentlab eval`.
 
+### Grading in a separate verifier container
+
+A task with `[verifier] environment_mode = "separate"` (the SWE training tasks) is graded by Harbor in a fresh container of
+the task image with no network, fed only what `[[verifier.collect]]` and `[[artifacts]]` handed over. OpenEnv runs a real Harbor
+`Trial`, so this works in the GRPO path unchanged (checked with OpenEnv 0.14.0, Harbor 0.27.0, Pi, a scripted endpoint: the
+collected file is in `/logs/artifacts` of the verifier container, and a multi-key `reward.json` comes back in `result.rewards`).
+What this repository adds, as in the evaluation runner (docs/EVALUATION_GUIDE.md, "Concurrency and trial networks"):
+
+- **The verifier's network comes from our pool too.** The one OpenEnv process runs many trials, so the subnets cannot be
+  variables of a per-job process. `TrialNetworks.prepare_trial` leases two /28s for such a trial and gives it a copy of the staged
+  task (hard links to the same files, its own `task.toml` naming the two subnets, written as a new file: the staged original is
+  never edited). The copies live next to the staged tasks (`<staged>.trials`, or `$OVERLAY_DIR`) so that they are hard links; a
+  prebuilt verifier image is not rebuilt per rollout (no build or pull in the trial log). The subnet scan is cached for 15 s: it runs
+  `docker network inspect` and `ip route` on the one event loop. Checked: main in `10.232.80.0/28`, verifier in `10.232.80.16/28`; both networks, the copy, the overlay and the
+  leases are gone after the trial. `selection stage` stages these tasks with `verifier_subnet=True`.
+- **The error policy is the runner's:** `override_error_policy` makes Harbor still grade after the four errors it may only have
+  guessed (`NOT_VERIFIED`, tested equal to the runner's list).
+- **A verifier that started and failed is reward 0 with `verifier_failed` 1, not a dropped rollout**, decided by state: Harbor keeps
+  only the first exception of a trial and grades after agent errors, so the rule is "the verifier phase began (`result.verifier` has a
+  start time) and there is no verifier result", whatever the first exception was (reward file missing or empty, unparseable, timeout, a
+  failed download of its output or upload of the artifacts the agent controls). Dropping it would let a policy avoid the penalty by
+  producing what crashes the verifier. Only a verifier container that could not be started (`EnvironmentStartTimeoutError`, "Docker
+  compose command failed") stays unscored; infrastructure that looks like the policy's doing is what the 5% stop is for. The flags are
+  read from the server's reward dict, which Harbor reads from the `reward.json` that `verify.py` writes (Harbor prefers it to
+  `reward.txt`), never from the agent's transcript. **The evaluation runner
+  does the opposite on purpose:** it reports `verifier_error` and does not score it, because measurement should not invent a
+  zero while training should not reward crashing the verifier.
+- **The verifier's flags** (`forbidden`: forbidden paths in the diff, reward 0; `suspicious`: suspicious added lines, reward
+  unchanged; written by the task's `verify.py` in `reward.json` next to `reward`) are logged per rollout in
+  `<out>/rollouts.jsonl` (`status`, `reward`, `forbidden`, `suspicious`, `verifier_failed`, `exit_code`, `task_index`, `error`; `status` is
+  `graded`, `no_reward`, `create_failed`, `wait_failed`, `no_verify` (the capture was refused) or `closed` (the trainer was stopping)), and in the
+  screening rows. Training reward is `reward` alone.
+- **Stop condition:** more than 5% of the last 50 rollouts with `verifier_failed` stops the run (`STOP_INFRA`): it can be the
+  infrastructure as much as the policy.
+
 ## Running
 
 Order and gates are in swe-grpo-run1.md. In short:
