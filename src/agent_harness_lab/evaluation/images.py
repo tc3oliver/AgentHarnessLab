@@ -17,6 +17,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 from agent_harness_lab.core.config import HarnessConfig
 from agent_harness_lab.dataset.base import TaskRef
@@ -107,22 +108,61 @@ def check_task(task: TaskRef) -> None:
         raise ConfigError(f"task {task.task_id}: the agent is not root; harnesses are installed for root")
 
 
-def stage_task(task: TaskRef, image: str, target: Path) -> Path:
-    """Copy a task and name its image. Everything else, including tests and limits, is unchanged."""
+_NETWORK_KEYS = frozenset({"network_mode", "allowed_hosts", "allow_internet"})
+
+
+def _sets_network(node: Any) -> bool:
+    if isinstance(node, dict):
+        return bool(_NETWORK_KEYS & node.keys()) or any(_sets_network(v) for v in node.values())
+    return isinstance(node, list) and any(_sets_network(v) for v in node)
+
+
+def check_network(task: TaskRef) -> None:
+    """Refuse what would let the agent past `inference_only`: the task's own policy, or a compose file."""
+    if any((task.path / "environment").glob("*compose*.y*ml")):
+        raise ConfigError(f"task {task.task_id}: compose services can bypass the network restriction")
+    meta = tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))
+    if _sets_network(meta):
+        raise ConfigError(f"task {task.task_id}: sets its own network policy in task.toml")
+    verifier = meta.get("verifier", {})
+    if isinstance(verifier, dict) and ({"environment", "environment_mode"} & verifier.keys()):
+        # A separate verifier sandbox does not inherit the allowlist and would grade with a public network.
+        raise ConfigError(
+            f"task {task.task_id}: a separate verifier environment bypasses the network restriction"
+        )
+
+
+def stage_task(
+    task: TaskRef, target: Path, *, image: str | None = None, inference_only: bool = False
+) -> Path:
+    """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
+
+    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too); the
+    allowed hosts come from the job's environment config.
+    """
+    if inference_only:
+        check_network(task)
     shutil.copytree(task.path, target)
     path = target / "task.toml"
     text = path.read_text(encoding="utf-8")
     before = tomllib.loads(text)
-    line = f'docker_image = "{image}"\n'
-    if "environment" in before:
-        text = re.sub(r"(?m)^\[environment\][^\n]*\n", lambda m: m.group() + line, text, count=1)
-    else:
-        text = f"{text.rstrip()}\n\n[environment]\n{line}"
-    expected = {**before, "environment": {**before.get("environment", {}), "docker_image": image}}
-    if tomllib.loads(text) != expected:
-        raise ConfigError(f"task {task.task_id}: cannot add docker_image to task.toml")
+    env = dict(before.get("environment", {}))
+    if image is not None:
+        text = _add(text, before, "environment", f'docker_image = "{image}"')
+        env["docker_image"] = image
+    if inference_only:
+        text = _add(text, tomllib.loads(text), "environment", 'network_mode = "allowlist"')
+        env["network_mode"] = "allowlist"
+    if tomllib.loads(text) != {**before, **({"environment": env} if env else {})}:
+        raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
     path.write_text(text, encoding="utf-8")
     return target
+
+
+def _add(text: str, parsed: dict[str, Any], section: str, line: str) -> str:
+    if section in parsed:
+        return re.sub(rf"(?m)^\[{section}\][^\n]*\n", lambda m: m.group() + line + "\n", text, count=1)
+    return f"{text.rstrip()}\n\n[{section}]\n{line}\n"
 
 
 def _docker(args: Sequence[str], *, stdin: str | None = None) -> str:

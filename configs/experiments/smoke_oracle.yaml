@@ -8,4 +8,4 @@ harnesses:
   - {name: oracle, version: 1.0.0}
 datasets:
   - {include: ../datasets/smoke.yaml}
-runner: {type: harbor, version: 0.25.0, n_concurrent: 4}
+runner: {type: harbor, version: 0.25.0, n_concurrent: 4, sandbox_network: open}

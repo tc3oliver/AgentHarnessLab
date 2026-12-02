@@ -13,6 +13,36 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
    `runner.command`.
 3. Docker. Without [prebuilt images](HARNESS_IMAGES.md) every trial downloads and installs the harness.
 
+## Sandbox network
+
+`runner.sandbox_network` decides what a trial's sandbox can reach. It is written to the run manifest
+(`runtime.sandbox_network` and the config) and defaults to `inference_only`. A manifest from before the option counts as `open`.
+
+- `inference_only`: every task is staged with `[environment] network_mode = "allowlist"` and the job allows one host,
+  the one in `inference.agent_base_url` (or `base_url`). Harbor 0.27.0 applies the baseline to the agent and to the verifier, so
+  the network is never reopened and a process the agent leaves running cannot fetch anything during grading. PyPI, GitHub
+  and the rest of the internet are unreachable, so an agent cannot download the upstream source or fix of a task (some
+  devbench trials did this before the option existed). Needs Harbor 0.27.0 and docker's egress sidecar (an extra container with
+  `NET_ADMIN` and `NET_RAW`, not privileged; Harbor builds it on first use). Harbor refuses a trial whose environment cannot
+  enforce an allowlist; it is not a guarantee beyond what is listed below.
+- `open`: no restriction. Required for Harbor 0.25.0, which cannot restrict the network.
+
+Checked before the run starts: a task that sets any network key in `task.toml` (`network_mode`, `allowed_hosts`,
+`allow_internet`, in any section), has a compose file or a separate verifier environment (`[verifier.environment]`,
+`verifier.environment_mode`, which would not inherit the allowlist) is refused, and so is a harness that installs itself
+(`pi`, `opencode` without `runner.prebuilt`), because the install needs the network. The task verifiers must not need it
+either; the devbench ones do not.
+
+Staged copies of the tasks (including `tests/` and `solution/`, which Harbor needs at trial time) are in
+`<run>/harbor/tasks/<harness>/<dataset>/<task>`, one per harness, dataset and task, shared by all attempts. The agent never sees them.
+
+What the allowlist does not stop (checked with Harbor 0.27.0 on docker):
+- It allows an address, not a port: every port on the gateway (172.17.0.1) is reachable, including SSH and any other host service.
+- DNS names still resolve.
+- A TCP connect to any host succeeds, because the sidecar accepts it, but no data flows. Do not test with a bare connect.
+- Other protocols than TCP, DNS and ICMP are rejected.
+Bind the endpoint to a dedicated address or add a firewall rule if other host services must stay out of reach.
+
 ## 1. Serve the model
 
 Flags for `Qwen/Qwen3.8-27B` follow the reference adapter card; the ROCm build was run on one MI325X with vLLM

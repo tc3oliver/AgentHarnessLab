@@ -72,7 +72,7 @@ def test_tests_do_not_change_the_image(tmp_path: Path, monkeypatch: pytest.Monke
 def test_staging_only_adds_the_image(tmp_path: Path, toml: str) -> None:
     ref = task(tmp_path, toml=toml)
     before = {p: p.read_bytes() for p in ref.path.rglob("*") if p.is_file()}
-    copy = images.stage_task(ref, "sha256:abc", tmp_path / "out" / "t")
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc")
     assert before == {p: p.read_bytes() for p in ref.path.rglob("*") if p.is_file()}
     new, old = (tomllib.loads((d / "task.toml").read_text()) for d in (copy, ref.path))
     assert new["environment"].pop("docker_image") == "sha256:abc"
@@ -84,8 +84,8 @@ def test_staging_only_adds_the_image(tmp_path: Path, toml: str) -> None:
 
 def test_staging_refuses_toml_it_cannot_edit(tmp_path: Path) -> None:
     ref = task(tmp_path, toml="[environment.env]\nA = 'b'\n")
-    with pytest.raises(ConfigError, match="cannot add docker_image"):
-        images.stage_task(ref, "x", tmp_path / "out")
+    with pytest.raises(ConfigError, match=r"cannot edit task\.toml"):
+        images.stage_task(ref, tmp_path / "out", image="x")
 
 
 @pytest.mark.parametrize(
@@ -177,6 +177,7 @@ def evaluate(root: Path, out: Path, fake: Path, url: str, **over: Any) -> Path: 
                 runner={
                     "type": "harbor",
                     "version": "0.25.0",
+                    "sandbox_network": "open",
                     "command": [str(fake / "harbor")],
                     "prebuilt": True,
                     **over,
@@ -296,3 +297,52 @@ def test_plugin_checks_the_version(monkeypatch: pytest.MonkeyPatch, name: str, o
         with pytest.raises(RuntimeError, match=r"not 1\.0\.0"):
             asyncio.run(install)
     monkeypatch.delitem(sys.modules, "agentlab_prebuilt")
+
+
+@pytest.mark.parametrize("toml", ["", "[agent]\ntimeout_sec = 5\n[environment]\ncpus = 1\n"])
+def test_staging_can_restrict_the_whole_trial(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True)
+    new, old = (tomllib.loads((d / "task.toml").read_text()) for d in (copy, ref.path))
+    env = new.pop("environment")
+    assert env.pop("network_mode") == "allowlist" and env.pop("docker_image") == "sha256:abc"
+    assert new == {k: v for k, v in old.items() if k != "environment"} and env == old.get("environment", {})
+    only = images.stage_task(ref, tmp_path / "out" / "u", inference_only=True)
+    assert "docker_image" not in (only / "task.toml").read_text()
+    assert (only / "tests" / "test.sh").is_file()
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        '[agent]\nnetwork_mode = "public"\n',
+        '[environment]\nallowed_hosts = ["pypi.org"]\n',
+        "[environment]\nallow_internet = true\n",
+        '[verifier]\nnetwork_mode = "public"\n',
+        "[verifier.environment]\nallow_internet = true\n",
+    ],
+)
+def test_staging_does_not_override_a_task_network_policy(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    with pytest.raises(ConfigError, match="own network policy"):
+        images.stage_task(ref, tmp_path / "out", inference_only=True)
+    with pytest.raises(ConfigError, match="own network policy"):
+        images.check_network(ref)
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yaml", "compose.yml"])
+def test_compose_tasks_are_refused_when_restricted(tmp_path: Path, name: str) -> None:
+    ref = task(tmp_path)
+    (ref.path / "environment" / name).write_text("services: {}\n")
+    with pytest.raises(ConfigError, match="compose"):
+        images.check_network(ref)
+
+
+@pytest.mark.parametrize(
+    "toml",
+    ['[verifier.environment]\ndocker_image = "x"\n', '[verifier]\nenvironment_mode = "separate"\n'],
+)
+def test_separate_verifier_environment_is_refused_when_restricted(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    with pytest.raises(ConfigError, match="separate verifier"):
+        images.check_network(ref)
