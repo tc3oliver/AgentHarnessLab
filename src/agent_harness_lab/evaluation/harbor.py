@@ -9,7 +9,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -20,7 +20,7 @@ from agent_harness_lab.core.config import EvalConfig, HarborRunnerConfig, canoni
 from agent_harness_lab.core.results import Outcome, TrialResult
 from agent_harness_lab.dataset.loaders import hash_task
 from agent_harness_lab.errors import ConfigError, RunError
-from agent_harness_lab.evaluation import images
+from agent_harness_lab.evaluation import images, networks
 from agent_harness_lab.evaluation.base import TrialSpec
 from agent_harness_lab.evaluation.harbor_results import (
     HarborTrial,
@@ -39,6 +39,19 @@ _POLL_S = 1.0
 _SETTLE_S = 5.0
 """Harbor may still rewrite a trial's trajectory (secret scrubbing) just after its result.json."""
 _STOP_S = 120.0
+_START_FAILED = "Docker compose command failed"
+_NETWORK_FAILURE = (
+    "pool overlaps",
+    "address pool",
+    "fully subnetted",
+    "failed to create network",
+    "network with name",
+)
+"""Only these mark the subnet as the cause; a failed image build or pull is an ordinary infra error."""
+_MAX_SILENT = 5
+"""Consecutive jobs without a result or a sandbox before the run is given up as broken."""
+_PROBE_S = 60.0
+"""Least time between two checks that the endpoint is still up."""
 # Harbor forwards variables it recognises into sandboxes, so it only gets what it needs.
 _ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "SSL_CERT_FILE")
 _ENV_PREFIXES = ("DOCKER_",)
@@ -120,8 +133,26 @@ def _environment(config: EvalConfig) -> dict[str, Any]:
     return {"type": runner.environment, "extra_allowed_hosts": [host] if host else []}
 
 
+def _subnet_pool(config: EvalConfig) -> networks.SubnetPool | None:
+    runner = _harbor(config)
+    if runner.trial_subnets is None or runner.environment != "docker" or runner.version == "0.25.0":
+        return None
+    pool = networks.SubnetPool(networks.parse_pool(runner.trial_subnets), networks.taken())
+    if pool.usable() < runner.n_concurrent:
+        raise ConfigError(
+            f"trial_subnets {runner.trial_subnets} has {pool.usable()} free /{networks.PREFIX} networks "
+            f"(the rest overlap networks or routes that exist), n_concurrent is {runner.n_concurrent}"
+        )
+    return pool
+
+
 def job_config(
-    config: EvalConfig, agent: dict[str, Any], paths: Sequence[tuple[Path, str]], name: str, jobs_dir: Path
+    config: EvalConfig,
+    agent: dict[str, Any],
+    paths: Sequence[tuple[Path, str]],
+    name: str,
+    jobs_dir: Path,
+    overlay: Path | None = None,
 ) -> dict[str, Any]:
     runner = _harbor(config)
     policy = {} if runner.version == "0.25.0" else {n: {"should_grade": True} for n in _NOT_VERIFIED}
@@ -134,10 +165,29 @@ def job_config(
         "quiet": True,
         # A retry would hide the cost and the failure of the first try.
         "retry": {"max_retries": 0},
-        "environment": _environment(config),
+        "environment": {
+            **_environment(config),
+            **({"extra_docker_compose": [str(overlay)]} if overlay is not None else {}),
+        },
         "agents": [agent],
         "tasks": [{"path": str(path), "source": dataset} for path, dataset in paths],
     }
+
+
+def _job_name(spec: TrialSpec) -> str:
+    return _safe(f"{spec.harness.name}-attempt{spec.attempt}-{spec.dataset}-{spec.task.task_id}")
+
+
+def _check_names(plan: Sequence[TrialSpec]) -> None:
+    """Names are cut down to path components; two trials must not end up in one directory."""
+    seen: dict[tuple[str, ...], tuple[str, str]] = {}
+    for spec in plan:
+        who = (spec.dataset, spec.task.task_id)
+        for key in ((_job_name(spec),), (spec.harness.name, _safe(spec.dataset), spec.task.task_id)):
+            if seen.setdefault(key, who) != who:
+                raise ConfigError(
+                    f"{seen[key]} and {who} get the same directory name {'/'.join(key)}; rename one"
+                )
 
 
 def _safe(name: str) -> str:
@@ -170,7 +220,10 @@ class HarborRunner:
         found = _output([*runner.command, "--version"], env).splitlines()[-1:]
         if found != [runner.version]:
             raise ConfigError(f"runner.version is {runner.version} but the command reports {found}")
+        _check_names(plan)
         runtime = {"harbor": runner.version, "sandbox_network": runner.sandbox_network}
+        if _subnet_pool(config) is not None:
+            runtime["trial_subnets"] = str(runner.trial_subnets)
         if runner.sandbox_network == "inference_only":
             _inference_host(config)
             for harness in config.harnesses:
@@ -215,67 +268,115 @@ class HarborRunner:
         adapters: Mapping[str, HarnessAdapter],
         run_dir: Path,
     ) -> Iterator[TrialResult]:
-        groups: dict[tuple[str, int], list[TrialSpec]] = {}
-        for spec in plan:
-            groups.setdefault((spec.harness.name, spec.attempt), []).append(spec)
+        """One Harbor job per trial, up to `n_concurrent` at once whatever the harness or attempt.
+
+        A job of its own lets every trial have its own subnet (`runner.trial_subnets`) and lets a free slot
+        take the next trial at once. Trials of one task, harness and attempt are never in the same job.
+        """
+        runner = _harbor(config)
         # Look up every image before the first job, and pin ids: a tag could move while the run is going on.
         pinned = {
             (s.harness.name, s.task.task_id, s.dataset): images.prebuilt_image(s.task, s.harness)
             for s in plan
             if _prebuilt(config, s.harness.name)
         }
-        for (name, attempt), specs in groups.items():
-            agent = adapters[name].harbor_agent(specs[0].harness, config.model, config.inference)
-            if _prebuilt(config, name):
-                agent = prebuilt_agent(agent, _harbor(config).version)
-            if _harbor(config).sandbox_network == "inference_only":
+        agents: dict[str, dict[str, Any]] = {}
+        for spec in plan:
+            if spec.harness.name in agents:
+                continue
+            agent = adapters[spec.harness.name].harbor_agent(spec.harness, config.model, config.inference)
+            if _prebuilt(config, spec.harness.name):
+                agent = prebuilt_agent(agent, runner.version)
+            if runner.sandbox_network == "inference_only":
                 agent = restrict_agent(config, agent)
-            used = {
-                s.task.path.resolve(): pinned[name, s.task.task_id, s.dataset]
-                for s in specs
-                if _prebuilt(config, name)
-            }
-            yield from self._job(
-                config, agent, specs, f"{name}-attempt{attempt}", run_dir.resolve() / "harbor", used
-            )
+            agents[spec.harness.name] = agent
+        jobs_dir = run_dir.resolve() / "harbor"
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        pool = _subnet_pool(config)
+        queue = list(plan)
+        active: list[_Job] = []
+        silent = 0
+        last_probe = time.monotonic()
+        # Without a prebuilt image Harbor builds a task's image in its first trial. Concurrent trials of one
+        # task would all build it, so the others wait until that trial's sandbox is up (or it has ended).
+        building: dict[tuple[str, str], _Job] = {}
+        try:
+            while queue or active:
+                while queue and len(active) < runner.n_concurrent:
+                    pick = next((i for i, s in enumerate(queue) if _may_start(config, s, building)), None)
+                    if pick is None:
+                        break
+                    spec = queue.pop(pick)
+                    key = (spec.harness.name, spec.task.task_id, spec.dataset)
+                    job = self._start(
+                        config, agents[spec.harness.name], spec, jobs_dir, pinned.get(key), pool
+                    )
+                    active.append(job)
+                    if _gated(config, spec):
+                        building[spec.task.task_id, spec.dataset] = job
+                if building:
+                    up = _running_names()
+                    for gate, job in list(building.items()):
+                        if any(
+                            n.startswith(_compose_name(t.name))
+                            for t in job.job_dir.glob("*")
+                            if t.is_dir()
+                            for n in up
+                        ):
+                            del building[gate]
+                for job in list(active):
+                    running = job.process.poll() is None
+                    yield from job.collect(config, _SETTLE_S if running else 0)
+                    if running:
+                        continue
+                    active.remove(job)
+                    building.pop((job.spec.task.task_id, job.spec.dataset), None)
+                    results = list(job.finish(config, pool))
+                    silent = 0 if job.produced and not job.start_failed else silent + 1
+                    if silent >= _MAX_SILENT:
+                        raise RunError(
+                            f"Harbor exited with code {job.process.returncode} and "
+                            f"{'could not start' if job.produced else 'wrote no result for'} {silent} "
+                            f"trials in a row; see {job.log}"
+                        )
+                    yield from results
+                    if config.inference.backend != "none" and time.monotonic() - last_probe > _PROBE_S:
+                        # A dead endpoint turns every later trial into an agent error, not a failure.
+                        self._probe(config)
+                        last_probe = time.monotonic()
+                if active:
+                    time.sleep(_POLL_S)
+        finally:
+            _stop_all(active)
 
-    def _job(
-        self,
+    @staticmethod
+    def _start(
         config: EvalConfig,
         agent: dict[str, Any],
-        specs: Sequence[TrialSpec],
-        name: str,
+        spec: TrialSpec,
         jobs_dir: Path,
-        prebuilt: Mapping[Path, str],
-    ) -> Iterator[TrialResult]:
-        """`prebuilt` maps a task directory to the image to use for it."""
-        jobs_dir.mkdir(parents=True, exist_ok=True)
-        job_file = jobs_dir / f"{name}.config.json"
-        pending: dict[Path, TrialSpec] = {}
-        image: dict[Path, str] = {}
+        image: str | None,
+        pool: networks.SubnetPool | None,
+    ) -> _Job:
+        path = spec.task.path.resolve()
         inference_only = _harbor(config).sandbox_network == "inference_only"
-        originals: set[Path] = set()
-        for spec in specs:
-            path = spec.task.path.resolve()
-            if path in originals:
-                raise ConfigError("two datasets contain the same task directory")
-            originals.add(path)
-            if path in prebuilt or inference_only:
-                # Once per harness, dataset and task for the whole run: attempts share the copy.
-                target = jobs_dir / "tasks" / spec.harness.name / _safe(spec.dataset) / spec.task.task_id
-                if path in prebuilt:
-                    image[target] = prebuilt[path]
-                if not target.exists():
-                    images.stage_task(
-                        spec.task, target, image=prebuilt.get(path), inference_only=inference_only
-                    )
-                path = target
-            if path in pending:
-                raise ConfigError("two datasets contain the same task directory")
-            pending[path] = spec
-        body = job_config(config, agent, [(p, s.dataset) for p, s in pending.items()], name, jobs_dir)
+        staged: Path | None = None
+        if image is not None or inference_only:
+            # Once per harness, dataset and task for the whole run: attempts and jobs share the copy.
+            staged = jobs_dir / "tasks" / spec.harness.name / _safe(spec.dataset) / spec.task.task_id
+            if not staged.exists():
+                images.stage_task(spec.task, staged, image=image, inference_only=inference_only)
+            path = staged
+        lease = pool.acquire() if pool is not None else None
+        overlay = None
+        if lease is not None:
+            overlay = jobs_dir / "networks" / f"{lease.subnet.network_address}-{lease.subnet.prefixlen}.yaml"
+            overlay.parent.mkdir(exist_ok=True)
+            overlay.write_text(networks.overlay(lease.subnet), encoding="utf-8")
+        name = _job_name(spec)
+        body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
+        job_file = jobs_dir / f"{name}.config.json"
         job_file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-        seen: set[Path] = set()
         log = jobs_dir / f"{name}.log"
         with log.open("w", encoding="utf-8") as out:
             process = subprocess.Popen(  # noqa: S603
@@ -286,50 +387,94 @@ class HarborRunner:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-            try:
-                while process.poll() is None:
-                    yield from self._collect(config, jobs_dir / name, pending, seen, _SETTLE_S, image)
-                    time.sleep(_POLL_S)
-                yield from self._collect(config, jobs_dir / name, pending, seen, 0, image)
-            finally:
-                _stop(process)
-        if len(pending) == len(specs):
-            raise RunError(f"Harbor exited with code {process.returncode} and no results; see {log}")
-        for spec in pending.values():
-            yield _result(spec, Outcome.INFRA_ERROR, "Harbor wrote no result for this trial")
-        for spec in specs:
-            if hash_task(spec.task.path) != spec.task.content_hash:
-                raise RunError(f"task {spec.task.task_id} changed while the run was in progress")
-        if config.inference.backend != "none":
-            # A dead endpoint turns every later trial into an agent error, which must not count as failure.
-            self._probe(config)
+        return _Job(spec, path, process, log, jobs_dir / name, image, lease)
 
-    @staticmethod
-    def _collect(
-        config: EvalConfig,
+
+class _Job:
+    """A running Harbor job with one trial."""
+
+    def __init__(
+        self,
+        spec: TrialSpec,
+        path: Path,
+        process: subprocess.Popen[Any],
+        log: Path,
         job_dir: Path,
-        pending: dict[Path, TrialSpec],
-        seen: set[Path],
-        settle_s: float,
-        image: Mapping[Path, str],
-    ) -> Iterator[TrialResult]:
-        for path in sorted(job_dir.glob("*/result.json")):
-            if path in seen or time.time() - path.stat().st_mtime < settle_s:
+        image: str | None,
+        lease: networks.Lease | None,
+    ) -> None:
+        self.spec, self.path, self.process, self.log = spec, path, process, log
+        self.job_dir, self.image, self.lease = job_dir, image, lease
+        self.produced = False
+        self.start_failed = False
+        self._seen: set[Path] = set()
+
+    def collect(self, config: EvalConfig, settle_s: float) -> Iterator[TrialResult]:
+        for result in sorted(self.job_dir.glob("*/result.json")):
+            if result in self._seen or time.time() - result.stat().st_mtime < settle_s:
                 continue
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(result.read_text(encoding="utf-8"))
             except ValueError:
                 continue  # still being written
             try:
                 trial = HarborTrial.model_validate(data)
             except ValidationError as exc:
-                raise RunError(f"unexpected Harbor result {path}: {exc}") from exc
-            seen.add(path)
-            task_path = trial.task_id.path.resolve()
-            spec = pending.pop(task_path, None)
-            if spec is None:
+                raise RunError(f"unexpected Harbor result {result}: {exc}") from exc
+            self._seen.add(result)
+            if self.produced or trial.task_id.path.resolve() != self.path:
                 raise RunError(f"Harbor returned an unplanned or repeated trial: {trial.trial_name}")
-            yield convert(config, spec, trial, path.parent, image.get(task_path))
+            self.produced = True
+            problem = trial.exception_info
+            # Harbor does write a result when the sandbox cannot be started, e.g. for lack of an address.
+            message = problem.exception_message if problem is not None else ""
+            self.start_failed = (
+                message.startswith(_START_FAILED)
+                and any(m in message.lower() for m in _NETWORK_FAILURE)
+                and not trial.agent_started
+            )
+            yield convert(config, self.spec, trial, result.parent, self.image)
+
+    def finish(self, config: EvalConfig, pool: networks.SubnetPool | None) -> Iterator[TrialResult]:
+        """After the process exited: what it did not report, and the checks that need the finished trial."""
+        _stop_all([self])
+        if self.start_failed and self.lease is not None and pool is not None:
+            pool.discard(self.lease)  # whatever is wrong with this subnet, the next trial gets another
+            self.lease = None
+        if not self.produced:
+            yield _result(self.spec, Outcome.INFRA_ERROR, "Harbor wrote no result for this trial")
+        if hash_task(self.spec.task.path) != self.spec.task.content_hash:
+            raise RunError(f"task {self.spec.task.task_id} changed while the run was in progress")
+
+
+def _gated(config: EvalConfig, spec: TrialSpec) -> bool:
+    """Whether Harbor builds this trial's image itself."""
+    return _harbor(config).environment == "docker" and not _prebuilt(config, spec.harness.name)
+
+
+def _may_start(config: EvalConfig, spec: TrialSpec, building: Mapping[tuple[str, str], _Job]) -> bool:
+    # Keyed by task, not harness: the image comes from the task's environment only.
+    return not _gated(config, spec) or (spec.task.task_id, spec.dataset) not in building
+
+
+def _compose_name(name: str) -> str:
+    """Harbor's compose project name for a trial directory (lower case, other characters as `-`)."""
+    return re.sub(r"[^a-z0-9_-]", "-", name.lower())
+
+
+def _running_names() -> list[str]:
+    try:
+        out = subprocess.run(
+            ["docker", "ps", "--format", "{{.Names}}"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return out.stdout.split()
 
 
 def convert(
@@ -413,17 +558,65 @@ def _result(spec: TrialSpec, outcome: Outcome, error: str | None, **values: Any)
     )
 
 
-def _stop(process: subprocess.Popen[Any]) -> None:
+def _group_alive(process: subprocess.Popen[Any]) -> bool:
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@contextmanager
+def _signals_ignored() -> Iterator[None]:
+    """Cleanup must not be cut short by Ctrl-C or SIGTERM; one that arrives is delivered afterwards."""
+    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    received: list[int] = []
+
+    def hold(number: int, _frame: Any) -> None:
+        received.append(number)
+
+    try:
+        before = {n: signal.signal(n, hold) for n in numbers}
+    except ValueError:  # not the main thread
+        yield
+        return
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+        if received:
+            os.kill(os.getpid(), received[0])
+
+
+def _stop_all(jobs: Sequence[_Job]) -> None:
     """Harbor removes its containers on SIGTERM. SIGINT may be ignored when inherited from a script.
 
-    SIGTERM goes to Harbor alone: the same group holds the `docker compose down` that does the removing.
+    SIGTERM goes to every Harbor at once and they share one deadline; whatever is left then is killed. SIGTERM
+    goes to Harbor alone: its group also holds the `docker compose down` that does the removing. A job gives
+    its subnet back only when its whole group is gone.
     """
-    for stop in (process.terminate, lambda: os.killpg(process.pid, signal.SIGKILL)):
-        if process.poll() is not None:
-            return
-        with suppress(ProcessLookupError):
-            stop()
-        try:
-            process.wait(_STOP_S)
-        except subprocess.TimeoutExpired:
-            continue
+    with _signals_ignored():
+        live = [j for j in jobs if _group_alive(j.process)]
+        for job in live:
+            if job.process.poll() is None:
+                with suppress(ProcessLookupError):
+                    job.process.terminate()
+        deadline = time.monotonic() + _STOP_S
+        while live and time.monotonic() < deadline:
+            for job in live:
+                job.process.poll()  # reap the leader, or its group stays alive as a zombie
+            live = [j for j in live if _group_alive(j.process)]
+            if live:
+                time.sleep(0.05)
+        for job in live:
+            with suppress(ProcessLookupError):
+                os.killpg(job.process.pid, signal.SIGKILL)
+        for job in jobs:
+            with suppress(subprocess.TimeoutExpired):
+                job.process.wait(10)
+            if job.lease is not None and not _group_alive(job.process):
+                job.lease.release()
+                job.lease = None

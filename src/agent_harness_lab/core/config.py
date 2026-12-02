@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -248,12 +249,36 @@ class HarborRunnerConfig(Strict):
     behaviour. The restriction covers the whole trial, verifier included; harnesses must come from
     prebuilt images because nothing can be installed."""
 
+    trial_subnets: str | None = "10.231.0.0/16"
+    """Docker gives each trial a network and can run out of its default address pools on a shared host.
+    Trials get a /28 each from this range instead (Harbor 0.27.0, docker), so it must be unused on the host
+    and hold at least `n_concurrent` of them. `None` leaves the choice to Docker."""
+
+    @field_validator("trial_subnets")
+    @classmethod
+    def _a_range_of_28s(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            pool = ipaddress.IPv4Network(value, strict=True)
+        except ValueError as exc:
+            raise ValueError(f"trial_subnets must be an IPv4 network such as 10.231.0.0/16: {exc}") from exc
+        if pool.prefixlen > 28:  # evaluation.networks.PREFIX
+            raise ValueError("trial_subnets must be at least a /28")
+        return value
+
     @model_validator(mode="after")
     def _restriction_needs_harbor_0_27(self) -> HarborRunnerConfig:
         if self.sandbox_network == "inference_only" and self.version == "0.25.0":
             raise ValueError(
                 "sandbox_network 'inference_only' needs Harbor 0.27.0; set 'open' to keep Harbor 0.25.0"
             )
+        if self.trial_subnets is not None and self.version != "0.25.0":
+            capacity = 2 ** (28 - ipaddress.IPv4Network(self.trial_subnets).prefixlen)
+            if self.n_concurrent > capacity:
+                raise ValueError(
+                    f"trial_subnets holds {capacity} trial networks, n_concurrent is {self.n_concurrent}"
+                )
         return self
 
 

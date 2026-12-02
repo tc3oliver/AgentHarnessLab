@@ -205,7 +205,7 @@ def test_run_uses_pinned_images(
     assert all(r.setup_s is not None for r in results)
     assert len(Manifest.read(run_dir).runtime["task_images.pi"]) == 64
     assert Manifest.read(run_dir).runtime["image.pi"].startswith("sha256:agentlab/harness-pi:1-0-0")
-    job = json.loads((run_dir / "harbor/pi-attempt1.config.json").read_text())
+    job = json.loads(next((run_dir / "harbor").glob("pi-attempt1-*.config.json")).read_text())
     assert job["agents"][0]["import_path"] == "agentlab_prebuilt:PrebuiltPi"
     for entry in job["tasks"]:
         toml = tomllib.loads(Path(entry["path"], "task.toml").read_text())
