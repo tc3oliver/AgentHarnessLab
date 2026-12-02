@@ -72,7 +72,7 @@ def test_tests_do_not_change_the_image(tmp_path: Path, monkeypatch: pytest.Monke
 def test_staging_only_adds_the_image(tmp_path: Path, toml: str) -> None:
     ref = task(tmp_path, toml=toml)
     before = {p: p.read_bytes() for p in ref.path.rglob("*") if p.is_file()}
-    copy = images.stage_task(ref, "sha256:abc", tmp_path / "out" / "t")
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc")
     assert before == {p: p.read_bytes() for p in ref.path.rglob("*") if p.is_file()}
     new, old = (tomllib.loads((d / "task.toml").read_text()) for d in (copy, ref.path))
     assert new["environment"].pop("docker_image") == "sha256:abc"
@@ -84,8 +84,8 @@ def test_staging_only_adds_the_image(tmp_path: Path, toml: str) -> None:
 
 def test_staging_refuses_toml_it_cannot_edit(tmp_path: Path) -> None:
     ref = task(tmp_path, toml="[environment.env]\nA = 'b'\n")
-    with pytest.raises(ConfigError, match="cannot add docker_image"):
-        images.stage_task(ref, "x", tmp_path / "out")
+    with pytest.raises(ConfigError, match=r"cannot edit task\.toml"):
+        images.stage_task(ref, tmp_path / "out", image="x")
 
 
 @pytest.mark.parametrize(
@@ -177,6 +177,7 @@ def evaluate(root: Path, out: Path, fake: Path, url: str, **over: Any) -> Path: 
                 runner={
                     "type": "harbor",
                     "version": "0.25.0",
+                    "sandbox_network": "open",
                     "command": [str(fake / "harbor")],
                     "prebuilt": True,
                     **over,
@@ -296,3 +297,24 @@ def test_plugin_checks_the_version(monkeypatch: pytest.MonkeyPatch, name: str, o
         with pytest.raises(RuntimeError, match=r"not 1\.0\.0"):
             asyncio.run(install)
     monkeypatch.delitem(sys.modules, "agentlab_prebuilt")
+
+
+@pytest.mark.parametrize("toml", ["", "[agent]\ntimeout_sec = 5\n[environment]\ncpus = 1\n"])
+def test_staging_can_cut_the_agent_network(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True)
+    new, old = (tomllib.loads((d / "task.toml").read_text()) for d in (copy, ref.path))
+    assert (
+        new["agent"].pop("network_mode") == "allowlist"
+        and new["environment"].pop("docker_image") == "sha256:abc"
+    )
+    assert new == {"agent": {}, "environment": {}, **old}
+    only = images.stage_task(ref, tmp_path / "out" / "u", inference_only=True)
+    assert "docker_image" not in (only / "task.toml").read_text()
+
+
+@pytest.mark.parametrize("line", ['network_mode = "public"', 'allowed_hosts = ["pypi.org"]'])
+def test_staging_does_not_override_a_task_network_policy(tmp_path: Path, line: str) -> None:
+    ref = task(tmp_path, toml=f"[agent]\n{line}\n")
+    with pytest.raises(ConfigError, match="own agent network policy"):
+        images.stage_task(ref, tmp_path / "out", inference_only=True)

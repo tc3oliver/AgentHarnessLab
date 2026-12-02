@@ -77,7 +77,7 @@ def test_rejected_eval_configs(tmp_path: Path, over: dict[str, object]) -> None:
 
 def test_real_runs_need_a_pinned_model_and_no_train_split(tmp_path: Path) -> None:
     real = {
-        "runner": {"type": "harbor", "version": "0.25.0"},
+        "runner": {"type": "harbor", "version": "0.25.0", "sandbox_network": "open"},
         "inference": {"backend": "vllm", "base_url": "http://localhost:8000/v1"},
     }
     with pytest.raises(ValidationError, match="revision"):
@@ -131,3 +131,25 @@ def test_git_urls_cannot_carry_credentials() -> None:
     for url in ("https://user:token@h/x.git", "ssh://h/x", "file:///etc"):
         with pytest.raises(ValidationError):
             GitSource.model_validate({"type": "git", "url": url, "commit": "a" * 40})
+
+
+def harbor_runner(version: str, **over: str) -> dict[str, object]:
+    return {
+        "model": {"id": "none"},
+        "inference": {"backend": "none"},
+        "harnesses": [{"name": "oracle", "version": "1.0.0"}],
+        "runner": {"type": "harbor", "version": version, **over},
+    }
+
+
+def test_sandbox_network_defaults_to_inference_only(tmp_path: Path) -> None:
+    config = EvalConfig.model_validate(eval_dict(tmp_path, tmp_path, **harbor_runner("0.27.0")))
+    assert config.runner.sandbox_network == "inference_only"  # type: ignore[union-attr]
+
+
+def test_harbor_0_25_cannot_restrict_the_sandbox(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match=r"needs Harbor 0\.27\.0"):
+        EvalConfig.model_validate(eval_dict(tmp_path, tmp_path, **harbor_runner("0.25.0")))
+    EvalConfig.model_validate(
+        eval_dict(tmp_path, tmp_path, **harbor_runner("0.25.0", sandbox_network="open"))
+    )

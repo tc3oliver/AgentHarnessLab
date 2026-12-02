@@ -12,6 +12,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -92,6 +93,24 @@ def prebuilt_agent(agent: dict[str, Any], harbor_version: str) -> dict[str, Any]
     return {**agent, "kwargs": {**agent["kwargs"], "skip_install": True}}
 
 
+def _inference_host(config: EvalConfig) -> str | None:
+    if config.inference.backend == "none":
+        return None
+    url = config.inference.agent_base_url or config.inference.base_url
+    host = urlsplit(url).hostname if url else None
+    if host is None:
+        raise ConfigError(
+            "sandbox_network 'inference_only' needs inference.agent_base_url or base_url with a host"
+        )
+    return host
+
+
+def restrict_agent(config: EvalConfig, agent: dict[str, Any]) -> dict[str, Any]:
+    """The agent may reach the model endpoint only. An explicit list replaces Harbor's guess of it."""
+    host = _inference_host(config)
+    return {**agent, "extra_allowed_hosts": [host] if host else []}
+
+
 def job_config(
     config: EvalConfig, agent: dict[str, Any], paths: Sequence[tuple[Path, str]], name: str, jobs_dir: Path
 ) -> dict[str, Any]:
@@ -137,7 +156,10 @@ class HarborRunner:
         found = _output([*runner.command, "--version"], env).splitlines()[-1:]
         if found != [runner.version]:
             raise ConfigError(f"runner.version is {runner.version} but the command reports {found}")
-        runtime = {"harbor": runner.version}
+        runtime = {"harbor": runner.version, "sandbox_network": runner.sandbox_network}
+        if runner.sandbox_network == "inference_only":
+            # Harbor refuses an environment that cannot enforce the allowlist: no silent open run.
+            _inference_host(config)
         if runner.environment == "docker":
             runtime["docker"] = _output(["docker", "version", "--format", "{{.Server.Version}}"], env)
         for harness in config.harnesses:
@@ -185,6 +207,8 @@ class HarborRunner:
             agent = adapters[name].harbor_agent(specs[0].harness, config.model, config.inference)
             if _prebuilt(config, name):
                 agent = prebuilt_agent(agent, _harbor(config).version)
+            if _harbor(config).sandbox_network == "inference_only":
+                agent = restrict_agent(config, agent)
             used = {
                 s.task.path.resolve(): pinned[name, s.task.task_id, s.dataset]
                 for s in specs
@@ -208,12 +232,16 @@ class HarborRunner:
         job_file = jobs_dir / f"{name}.config.json"
         pending: dict[Path, TrialSpec] = {}
         image: dict[Path, str] = {}
+        inference_only = _harbor(config).sandbox_network == "inference_only"
         for i, spec in enumerate(specs):
             path = spec.task.path.resolve()
-            if path in prebuilt:
+            if path in prebuilt or inference_only:
                 target = jobs_dir / "tasks" / name / str(i) / spec.task.task_id
-                image[target] = prebuilt[path]
-                path = images.stage_task(spec.task, prebuilt[path], target)
+                if path in prebuilt:
+                    image[target] = prebuilt[path]
+                path = images.stage_task(
+                    spec.task, target, image=prebuilt.get(path), inference_only=inference_only
+                )
             if path in pending:
                 raise ConfigError("two datasets contain the same task directory")
             pending[path] = spec

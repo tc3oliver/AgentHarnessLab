@@ -25,5 +25,5 @@ harnesses:
   - {include: ../harnesses/opencode.yaml}
 datasets:
   - {include: ../datasets/smoke.yaml}
-runner: {type: harbor, version: 0.25.0, environment: docker, n_concurrent: 4}
+runner: {type: harbor, version: 0.25.0, environment: docker, n_concurrent: 4, sandbox_network: open}
 hardware: {include: ../hardware/mi325x-4.yaml}

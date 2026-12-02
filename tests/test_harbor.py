@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -296,7 +297,8 @@ FAKE = """#!{python}
 import json, os, pathlib, sys, time
 mode = pathlib.Path(__file__).with_name("mode").read_text()
 if sys.argv[1:] == ["--version"]:
-    print("0.25.0"); sys.exit()
+    v = pathlib.Path(__file__).with_name("version")
+    print(v.read_text() if v.exists() else "0.25.0"); sys.exit()
 assert sys.argv[1] == "run" and sys.argv[2] == "-c" and sys.argv[4] == "-y"
 pathlib.Path(__file__).with_name("env.json").write_text(json.dumps(dict(os.environ)))
 job = json.loads(pathlib.Path(sys.argv[3]).read_text())
@@ -370,6 +372,7 @@ def harbor_dict(tasks: Path, out: Path, fake: Path, **over: Any) -> dict[str, An
             "runner": {
                 "type": "harbor",
                 "version": "0.25.0",
+                "sandbox_network": "open",
                 "environment": "fake",
                 "command": [str(fake / "harbor")],
             },
@@ -395,7 +398,7 @@ def test_run(tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.Monkey
     assert {r.attempt for r in results} == {1, 2}
     assert all(not r.simulated and r.seed is None and r.tool_calls is None for r in results)
     manifest = Manifest.read(run_dir)
-    assert manifest.runtime == {"harbor": "0.25.0"} and not manifest.simulated
+    assert manifest.runtime == {"harbor": "0.25.0", "sandbox_network": "open"} and not manifest.simulated
     assert manifest.harnesses[0].observed_versions == ["1.0.0"]
     job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
     assert job["retry"] == {"max_retries": 0} and job["n_attempts"] == 1
@@ -407,6 +410,39 @@ def test_run(tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.Monkey
     assert "UNRELATED_SECRET" not in env and env["HARBOR_TELEMETRY"] == "off"
     with pytest.raises(RunError, match="other files"):
         run_evaluation(manifest.config, overwrite=True)
+
+
+def test_sandbox_network_is_restricted_by_default(tasks: Path, tmp_path: Path, fake: Path) -> None:
+    (fake / "version").write_text("0.27.0")
+    data = harbor_dict(tasks, tmp_path / "runs", fake)
+    data["runner"] = {**data["runner"], "version": "0.27.0"}
+    del data["runner"]["sandbox_network"]
+    run_dir = run_evaluation(EvalConfig.model_validate(data))
+    assert Manifest.read(run_dir).runtime == {"harbor": "0.27.0", "sandbox_network": "inference_only"}
+    job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
+    assert job["agents"][0]["extra_allowed_hosts"] == []
+    staged = [Path(t["path"]) for t in job["tasks"]]
+    assert len(staged) == 6 and all(run_dir / "harbor/tasks" in p.parents for p in staged)
+    for path in staged:
+        assert tomllib.loads((path / "task.toml").read_text())["agent"]["network_mode"] == "allowlist"
+
+
+def test_open_sandbox_network_stages_nothing(tasks: Path, tmp_path: Path, fake: Path) -> None:
+    run_dir = run(tasks, tmp_path, fake)
+    job = json.loads((run_dir / "harbor/oracle-attempt1.config.json").read_text())
+    assert "extra_allowed_hosts" not in job["agents"][0]
+    assert all(str(tasks) in t["path"] for t in job["tasks"])
+    assert not (run_dir / "harbor/tasks").exists()
+
+
+def test_restricted_agent_may_reach_the_model_endpoint_only(tasks: Path, tmp_path: Path, fake: Path) -> None:
+    config = EvalConfig.model_validate(harbor_dict(tasks, tmp_path / "runs", fake))
+    url = "http://localhost:8000/v1"
+    for agent_url, host in ((None, "localhost"), ("http://172.17.0.1:8000/v1", "172.17.0.1")):
+        inference = InferenceConfig(backend="vllm", base_url=url, agent_base_url=agent_url, api_key_env="K")
+        agent = harbor.restrict_agent(config.model_copy(update={"inference": inference}), {"name": "pi"})
+        assert agent == {"name": "pi", "extra_allowed_hosts": [host]}
+    assert harbor.restrict_agent(config, {"name": "pi"}) == {"name": "pi", "extra_allowed_hosts": []}
 
 
 def test_partial_results_are_infrastructure_errors(tasks: Path, tmp_path: Path, fake: Path) -> None:
@@ -577,6 +613,7 @@ def real(out: Path, **over: Any) -> Path:
             "runner": {
                 "type": "harbor",
                 "version": HARBOR_VERSION,
+                "sandbox_network": "open",
                 "n_concurrent": 4,
                 "command": [HARBOR],
             },
@@ -616,7 +653,13 @@ def agent_overrides(
         "model": {"id": MODEL, "revision": "a" * 40},
         "inference": {"backend": "vllm", "base_url": url, "api_key_env": "K"},
         "harnesses": [{"name": name, "version": version, "timeout_s": 300, "setup_timeout_s": 1800}],
-        "runner": {"type": "harbor", "version": HARBOR_VERSION, "command": [HARBOR], "prebuilt": prebuilt},
+        "runner": {
+            "type": "harbor",
+            "version": HARBOR_VERSION,
+            "sandbox_network": "open",
+            "command": [HARBOR],
+            "prebuilt": prebuilt,
+        },
         "datasets": [
             {
                 "name": "smoke",

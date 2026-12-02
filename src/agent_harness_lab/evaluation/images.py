@@ -17,6 +17,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 from agent_harness_lab.core.config import HarnessConfig
 from agent_harness_lab.dataset.base import TaskRef
@@ -107,22 +108,37 @@ def check_task(task: TaskRef) -> None:
         raise ConfigError(f"task {task.task_id}: the agent is not root; harnesses are installed for root")
 
 
-def stage_task(task: TaskRef, image: str, target: Path) -> Path:
-    """Copy a task and name its image. Everything else, including tests and limits, is unchanged."""
+def stage_task(
+    task: TaskRef, target: Path, *, image: str | None = None, inference_only: bool = False
+) -> Path:
+    """Copy a task, name its image and, if asked, cut the agent's network. Everything else is unchanged.
+
+    `inference_only` makes the agent phase an allowlist; the hosts come from the job's agent config.
+    A task that sets its own agent network policy is refused instead of overridden.
+    """
     shutil.copytree(task.path, target)
     path = target / "task.toml"
     text = path.read_text(encoding="utf-8")
     before = tomllib.loads(text)
-    line = f'docker_image = "{image}"\n'
-    if "environment" in before:
-        text = re.sub(r"(?m)^\[environment\][^\n]*\n", lambda m: m.group() + line, text, count=1)
-    else:
-        text = f"{text.rstrip()}\n\n[environment]\n{line}"
-    expected = {**before, "environment": {**before.get("environment", {}), "docker_image": image}}
+    expected = {**before}
+    if image is not None:
+        text = _add(text, before, "environment", f'docker_image = "{image}"')
+        expected["environment"] = {**before.get("environment", {}), "docker_image": image}
+    if inference_only:
+        if {"network_mode", "allowed_hosts"} & before.get("agent", {}).keys():
+            raise ConfigError(f"task {task.task_id}: sets its own agent network policy")
+        text = _add(text, before, "agent", 'network_mode = "allowlist"')
+        expected["agent"] = {**before.get("agent", {}), "network_mode": "allowlist"}
     if tomllib.loads(text) != expected:
-        raise ConfigError(f"task {task.task_id}: cannot add docker_image to task.toml")
+        raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
     path.write_text(text, encoding="utf-8")
     return target
+
+
+def _add(text: str, parsed: dict[str, Any], section: str, line: str) -> str:
+    if section in parsed:
+        return re.sub(rf"(?m)^\[{section}\][^\n]*\n", lambda m: m.group() + line + "\n", text, count=1)
+    return f"{text.rstrip()}\n\n[{section}]\n{line}\n"
 
 
 def _docker(args: Sequence[str], *, stdin: str | None = None) -> str:

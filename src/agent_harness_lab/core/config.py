@@ -242,6 +242,18 @@ class HarborRunnerConfig(Strict):
     """Use images from `agentlab images` instead of installing the harness in every trial."""
     reward_key: str = "reward"
     pass_threshold: float = Field(1.0, gt=0)
+    sandbox_network: Literal["inference_only", "open"] = "inference_only"
+    """What the agent can reach from its sandbox. `inference_only` allows the model endpoint and nothing else,
+    so an agent cannot fetch the upstream source or fix of a task. It needs Harbor 0.27.0; `open` is the old
+    behaviour. Installing the harness and running the verifier are not restricted."""
+
+    @model_validator(mode="after")
+    def _restriction_needs_harbor_0_27(self) -> HarborRunnerConfig:
+        if self.sandbox_network == "inference_only" and self.version == "0.25.0":
+            raise ValueError(
+                "sandbox_network 'inference_only' needs Harbor 0.27.0; set 'open' to keep Harbor 0.25.0"
+            )
+        return self
 
 
 type RunnerConfig = Annotated[MockRunnerConfig | HarborRunnerConfig, Field(discriminator="type")]
