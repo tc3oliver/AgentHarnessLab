@@ -336,3 +336,13 @@ def test_compose_tasks_are_refused_when_restricted(tmp_path: Path, name: str) ->
     (ref.path / "environment" / name).write_text("services: {}\n")
     with pytest.raises(ConfigError, match="compose"):
         images.check_network(ref)
+
+
+@pytest.mark.parametrize(
+    "toml",
+    ['[verifier.environment]\ndocker_image = "x"\n', '[verifier]\nenvironment_mode = "separate"\n'],
+)
+def test_separate_verifier_environment_is_refused_when_restricted(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    with pytest.raises(ConfigError, match="separate verifier"):
+        images.check_network(ref)

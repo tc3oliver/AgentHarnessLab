@@ -140,6 +140,11 @@ def job_config(
     }
 
 
+def _safe(name: str) -> str:
+    """A dataset name as one path component."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name) or "_"
+
+
 class HarborRunner:
     simulated = False
 
@@ -249,11 +254,15 @@ class HarborRunner:
         pending: dict[Path, TrialSpec] = {}
         image: dict[Path, str] = {}
         inference_only = _harbor(config).sandbox_network == "inference_only"
+        originals: set[Path] = set()
         for spec in specs:
             path = spec.task.path.resolve()
+            if path in originals:
+                raise ConfigError("two datasets contain the same task directory")
+            originals.add(path)
             if path in prebuilt or inference_only:
-                # Once per harness and task for the whole run: attempts share the copy.
-                target = jobs_dir / "tasks" / spec.harness.name / spec.task.task_id
+                # Once per harness, dataset and task for the whole run: attempts share the copy.
+                target = jobs_dir / "tasks" / spec.harness.name / _safe(spec.dataset) / spec.task.task_id
                 if path in prebuilt:
                     image[target] = prebuilt[path]
                 if not target.exists():

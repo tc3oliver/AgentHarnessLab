@@ -428,6 +428,8 @@ def test_sandbox_network_is_restricted_by_default(tasks: Path, tmp_path: Path, f
     assert job["environment"] == {"type": "fake", "extra_allowed_hosts": []}
     staged = [Path(t["path"]) for t in job["tasks"]]
     assert len(staged) == 6 and all(run_dir / "harbor/tasks/oracle" in p.parents for p in staged)
+    # One directory per dataset under the harness, so equal task ids in two datasets cannot collide.
+    assert all(p.parent.parent == run_dir / "harbor/tasks/oracle" for p in staged)
     for path in staged:
         env = tomllib.loads((path / "task.toml").read_text())["environment"]
         assert env == {"network_mode": "allowlist"}

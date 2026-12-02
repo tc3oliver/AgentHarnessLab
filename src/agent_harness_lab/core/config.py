@@ -245,7 +245,8 @@ class HarborRunnerConfig(Strict):
     sandbox_network: Literal["inference_only", "open"] = "inference_only"
     """What the agent can reach from its sandbox. `inference_only` allows the model endpoint and nothing else,
     so an agent cannot fetch the upstream source or fix of a task. It needs Harbor 0.27.0; `open` is the old
-    behaviour. Installing the harness and running the verifier are not restricted."""
+    behaviour. The restriction covers the whole trial, verifier included; harnesses must come from
+    prebuilt images because nothing can be installed."""
 
     @model_validator(mode="after")
     def _restriction_needs_harbor_0_27(self) -> HarborRunnerConfig:

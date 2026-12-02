@@ -121,8 +121,15 @@ def check_network(task: TaskRef) -> None:
     """Refuse what would let the agent past `inference_only`: the task's own policy, or a compose file."""
     if any((task.path / "environment").glob("*compose*.y*ml")):
         raise ConfigError(f"task {task.task_id}: compose services can bypass the network restriction")
-    if _sets_network(tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))):
+    meta = tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))
+    if _sets_network(meta):
         raise ConfigError(f"task {task.task_id}: sets its own network policy in task.toml")
+    verifier = meta.get("verifier", {})
+    if isinstance(verifier, dict) and ({"environment", "environment_mode"} & verifier.keys()):
+        # A separate verifier sandbox does not inherit the allowlist and would grade with a public network.
+        raise ConfigError(
+            f"task {task.task_id}: a separate verifier environment bypasses the network restriction"
+        )
 
 
 def stage_task(

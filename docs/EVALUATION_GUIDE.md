@@ -28,12 +28,13 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 - `open`: no restriction. Required for Harbor 0.25.0, which cannot restrict the network.
 
 Checked before the run starts: a task that sets any network key in `task.toml` (`network_mode`, `allowed_hosts`,
-`allow_internet`, in any section) or has a compose file is refused, and so is a harness that installs itself
+`allow_internet`, in any section), has a compose file or a separate verifier environment (`[verifier.environment]`,
+`verifier.environment_mode`, which would not inherit the allowlist) is refused, and so is a harness that installs itself
 (`pi`, `opencode` without `runner.prebuilt`), because the install needs the network. The task verifiers must not need it
 either; the devbench ones do not.
 
 Staged copies of the tasks (including `tests/` and `solution/`, which Harbor needs at trial time) are in
-`<run>/harbor/tasks/<harness>/<task>`, one per harness and task, shared by all attempts. The agent never sees them.
+`<run>/harbor/tasks/<harness>/<dataset>/<task>`, one per harness, dataset and task, shared by all attempts. The agent never sees them.
 
 What the allowlist does not stop (checked with Harbor 0.27.0 on docker):
 - It allows an address, not a port: every port on the gateway (172.17.0.1) is reachable, including SSH and any other host service.
