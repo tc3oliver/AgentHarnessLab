@@ -76,18 +76,18 @@ never committed.
 - **Rerun** (`runs/hard-r3`, `runs/hard-r3-adapter`, configs `cfg/hard-r3*.yaml`, code `3c3934b`, 09:01-09:50 UTC): 200 trials, no infra or
   verifier errors, so the pipeline works: sandboxes had no internet and the per-trial subnets held up. This code predates the forwarder of PR #16, so every
   port of 172.17.0.1 was still reachable from a sandbox (no internet is still true). **The result is invalid.** Both
-  configs ran 64 trials at once on one vLLM server, 128 agents together, and the median trial was about 13 times slower than in `hard-r2` for base (about 8 times for the adapter):
+  configs were set to `n_concurrent` 64 (128 configured) on one vLLM server, and the median trial was about 13 times slower than in `hard-r2` for base (about 8 times for the adapter):
 
 | | Solved / 100 | Unsolved timeouts (trials that hit the 1800 s limit) | Median trial |
 |---|---|---|---|
-| `hard-r2` base / adapter (4 in flight each) | 85 / 84 | 0 / 1 (0 / 1) | 108 s / 111 s |
-| `hard-r3` base / adapter (64 in flight each) | 54 / 76 | 32 / 16 (36 / 23) | 1405 s / 892 s |
+| `hard-r2` base / adapter (`n_concurrent` 4+4, 8 configured; see Load) | 85 / 84 | 0 / 1 (0 / 1) | 108 s / 111 s |
+| `hard-r3` base / adapter (`n_concurrent` 64+64, 128 configured) | 54 / 76 | 32 / 16 (36 / 23) | 1405 s / 892 s |
 
   Some trials hit the limit and were still solved (4 of 36 base, 7 of 23 adapter). A timeout then measures the queue, and the base model, which needs more turns, loses more of them, so the base-versus-adapter gap here
   (22 solved) is mostly that bias. 10 of 10 base and 6 of 10 adapter `tablib-dbf-df-ods` trials timed out. No CI is reported: neither H1 nor H2 is evaluated.
 - **Lesson:** `n_concurrent: 64` is a ceiling for the runner, not a number to start a shared single-GPU evaluation with. `hard-r4` and `hard-r5` below
   measured what the server can take (see "Load" below).
-- **`hard-r4`** (`devbench/cfg/hard-r4.yaml` and `hard-r4-adapter.yaml`: the `hard-r3` configs with only `n_concurrent` changed, 64 to 8 each; plan
+- **`hard-r4`** (`devbench/cfg/hard-r4.yaml` and `hard-r4-adapter.yaml`: the `hard-r3` configs with only `n_concurrent` changed, 64 to 8 each, 16 configured; plan
   `devbench/cfg/hard-r4.PLAN.md`; code `3c3934b`, so also before PR #16). Validity gate before any hypothesis: timeouts at most 5% per condition and a median trial
   at most twice that of `hard-r2` (216 s). "Timeouts" means trials that hit the 1800 s limit whatever their outcome, the stricter count (clarification written 14:26 UTC,
   before any relaunch result was read; the threshold is unchanged).
@@ -101,18 +101,19 @@ never committed.
     requests in flight against 4 in `hard-r2`; median request 10.1 s against 4.2 s; decode 9.9 against 25.3 tok/s (`monitor/requests.jsonl`; a recount over the run window
     gives 13, 9.2 s and 10.6 tok/s). Hypotheses not evaluated; the solve counts (66 base, 86 adapter) are descriptive only.
   - The plan file says it was written at 09:55; the file time (09:51:08 UTC) and the launch coincide, and the first result is from 09:53.
-- **`hard-r5`** (`devbench/cfg/hard-r5.yaml`, `hard-r5-adapter.yaml`: `hard-r2` exactly, 4 trials per config, 8 in flight, with the `inference_only` default; plan `cfg/hard-r5.PLAN.md`
+- **`hard-r5`** (`devbench/cfg/hard-r5.yaml`, `hard-r5-adapter.yaml`: `hard-r2` exactly, `n_concurrent` 4+4 (8 configured), with the `inference_only` default; plan `cfg/hard-r5.PLAN.md`
   written about 15:40 UTC while `hard-r4` was running; code main `5813622`, which includes PR #16 and #19). Same gate as `hard-r4`, plus infra errors at most 5%.
   - **Result (base 16:31-19:35 UTC, adapter 16:32-18:42 UTC): INVALID by the gate.** Base: 100 trials, 0 infra, 2 at 1800 s, median 222 s (fails by 6 s). Adapter: 100, 0 infra, 2 at
     1800 s, median 163 s (passes). The load was not `hard-r2`'s: median 7 requests in flight against 4, median request 6.3 s against 4.2 s, decode 16.3 against 25.3 tok/s.
   - **Exploratory only, not confirmatory** (`analysis/pair-*.txt`, `analysis/paired.py`, 10,000 resamples, seed 0; the gate failed, so no hypothesis is evaluated). Adapter minus base:
     +0.20, 95% CI [+0.06, +0.38], adapter better on 6 tasks, base on 0, 4 ties, sign test p = 0.031. Base `hard-r5` minus `hard-r2`: -0.19 [-0.37, -0.05] (`tablib-dbf-yaml-rst`
     1.0 to 0.1, `tablib-dbf-df-ods` 0.5 to 0.1). Adapter `hard-r5` minus `hard-r2`: +0.02 [-0.03, +0.07]. Solved: 66 base, 86 adapter (the same totals as `hard-r4`, with different per-task counts).
-    Read with the tablib entry below: the base's fall is on the two tasks where its `hard-r2` trials had run `pip`/`git` commands to fetch upstream code; whether that explains it is not known.
-- **Load.** `hard-r2` ran on code from before PR #15, where `n_concurrent` was rarely reached, and vLLM saw a median of 4 requests in flight. On one MI325X vLLM, decode falls from 25 tok/s
-  at 4 requests in flight to 16 at 7 (`hard-r5`) and 10 at 15 (`hard-r4`). So an equal `n_concurrent` is not an equal load across PR #15, and a gate on trial time mixes load with the agent's
-  behaviour (without internet the agent acts differently, which is what the comparison measures). Combined throughput is flat too: 80.7 trials per hour at 8 in flight (`hard-r2`), 90.2 at 16
-  (`hard-r4`), computed from the manifests.
+    Read with the tablib entry below: the base's fall is mostly on the two tablib tasks (-1.3 of the -1.9 task-rate units; the rest is spread over 4 tasks), where its `hard-r2` trials had run `pip`/`git` commands to fetch upstream code; whether that explains it is not known.
+- **Load.** "Configured" is `n_concurrent`; "measured" is the median number of requests in flight at vLLM (`monitor/requests.jsonl`). Before PR #15 the runner ran one Harbor job per harness and attempt, ten tasks at a time and
+  one job after another, so the configured value was not the actual concurrency: `hard-r2` was configured 4+4 (8) and vLLM saw a median of **4** requests in flight. On one MI325X vLLM, decode falls from 25 tok/s at a median of 4 in flight
+  to 16 at **7** (`hard-r5`, configured 4+4) and 10 at **15** (`hard-r4`, configured 8+8 = 16). So an equal `n_concurrent` is not an equal load across PR #15, and a gate on trial time mixes load with the agent's
+  behaviour (without internet the agent acts differently, which is what the comparison measures). Combined throughput is roughly flat (+12%): 80.7 trials per hour for `hard-r2` (configured 8) and 90.2 for `hard-r4` (configured 16), each computed as
+  200 trials over the combined window from the first start to the last finish in the manifests; each window includes about 35 minutes with one config running alone (base 04:21 and adapter 04:56 for `hard-r2`; adapter 15:56 and base 16:31 for `hard-r4`).
 - **`hard-r6`** (plan `devbench/cfg/hard-r6.PLAN.md`, written 19:36 UTC; the same configs with `n_concurrent` 2 per config, 4 in flight; the gate is on the server: median requests in flight at most 5 and
   median request time at most 1.5 times `hard-r2`'s, plus infra errors and limit hits at most 5%): **running, result pending.** It is the confirmatory test; `hard-r5`'s +0.20 was seen before the plan.
 
