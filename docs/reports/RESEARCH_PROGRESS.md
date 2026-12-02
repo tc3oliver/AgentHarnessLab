@@ -13,6 +13,28 @@ never committed.
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); no training run that is meant to improve the model yet |
 
+## Environment status (2026-11-30)
+
+- **No GPU is reserved for this project any more.** The lab host (MI300X) died on 2026-11-26 and the team services moved
+  to mi325, so its GPUs are shared. Before serving, pick an idle GPU (`rocm-smi --showuse --showmemuse`) and pass its
+  render node as `RENDER`; `scripts/serve_vllm_rocm.sh` still refuses a GPU holding more than 1 GB. Current owners and
+  the index to render node table: `/home/oliver/projects/mct-ai-stack/vllm-services/CLAUDE.md`. GPU numbers here are
+  amd-smi indices (amd-smi 4 and 5 are HIP 5 and 7, renderD168 and renderD184). GPUs 0-3 are production: never use
+  them. GPUs 6 and 7 run mct-ai-stack and another team's services: ask the host owner first. As of 2026-12-02 GPUs 4
+  and 5 are both free (the diarization worker moved to GPU 7 that day); check before every run.
+- **`docker0` (172.17.0.1) was missing on mi325 after the move and was recreated on 2026-12-02**; plain `docker run`
+  and `BRIDGE=1` work again. If Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
+- **Left over from 2026-11-26:**
+  - The stopped container `agentlab-vllm` is still pinned to GPU 5 (renderD184). Run `docker rm agentlab-vllm`, then
+    serve again on an idle GPU.
+  - The monitoring proxy (`127.0.0.1:8100`, `172.17.0.1:8100`) and the sampler from that run are still running (PIDs in
+    `devbench/monitor/proxy.pid` and `sampler.pid`) and point at the stopped vLLM. Stop them before reusing port 8100.
+  - The `-wt-devbench` worktree was not returned to `origin/main`.
+- **Still open from the last session:**
+  - rotate the endpoint key (it appeared in `ps` and in tool output);
+  - a training set with a licence cleared for training;
+  - decide whether to vendor the FP8 kernel for Flash-Next training.
+
 ## Merged pull requests
 
 | PR | What | Merge commit |
@@ -25,6 +47,19 @@ never committed.
 | #6 | Rollout harness configs (ADR 0010), proxy path allowlist, LoRA serving options | `a2b51a5` |
 
 ## Log
+
+### 2026-11-26/27: devbench hard tier, runs finished, NOT yet analysed
+
+Both runs completed on GPU 5 (vLLM `agentlab-vllm`, AITER, LoRA `pi-adapted` loaded in every run). The paired analysis
+(`devbench/analysis/analyze.py runs/hard-r1 runs/hard-r1-adapter`) and its review were never done, because the session
+ended before the results were analysed. Raw per-run summaries, from each `report.md` (solved counts are over all 30
+attempts, 10 tasks × 3; pass@1 counts first attempts only):
+- `devbench/runs/hard-r1` (code `bf71b2d`, 60/60 trials, 0 errors), base model:
+  - OpenCode: 23 of 30 attempts solved, pass@1 80.0%
+  - Pi: 22 of 30 attempts solved, pass@1 80.0%
+- `devbench/runs/hard-r1-adapter` (code `92aa996`, 30/30 trials, 0 errors), Pi with the adapter: 25 of 30 attempts
+  solved, pass@1 70.0%, mean tool calls 13.1 (base Pi: 37.4).
+- These are not conclusions until the paired statistics are run; pass@1 is not comparable across harnesses.
 
 ### 2026-11-26: Flash-Next feasibility probes (Phase D)
 
@@ -314,9 +349,10 @@ base vs adapter on smoke (no difference shown).
 
 ## Next
 
-1. ~~More hard tasks~~ (10-task hard tier built); evaluate it: Pi vs OpenCode and Pi base vs adapter, 3 attempts each.
+1. ~~More hard tasks~~ (10-task hard tier built); ~~evaluate it~~ (runs `hard-r1` and `hard-r1-adapter` finished);
+   run the paired analysis and record it.
 2. Harness configs for rollouts (decision 0010): OpenCode web tools denied (`opencode-v2-noweb.yaml`); Pi unmodified.
-3. RL pilot on GPUs 4 and 5:
+3. RL pilot (ran on GPUs 4 and 5; next time use any two idle GPUs, see Environment status):
    - ~~kernel parity~~ (passed);
    - ~~27B LoRA steps at 16k, 32k and 64k tokens~~ (passed, 132 GB at 64k);
    - ~~LoRA hot-load round trip~~ (passed);
