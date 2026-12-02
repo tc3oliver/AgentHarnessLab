@@ -1,0 +1,15 @@
+name: swegym-train-sample
+source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swegym}
+split: train
+license: MIT
+redistributable: false
+task_names:
+  - bokeh__bokeh-12867
+  - dask__dask-8689
+  - getmoto__moto-4918
+  - project-monai__monai-2952
+  - pydantic__pydantic-6288
+tasks_hash: sha256:49cb42686102b405a8bf2dad29c5c9dd9067d0d8c8fa127ca638ce01c45ccfa2
+notes: >-
+  Five tasks of five repositories (first task of the first five repositories by a hash of the name) of
+  swegym-train, for oracle and nop checks and tests. Never a result set.
