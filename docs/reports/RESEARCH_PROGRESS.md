@@ -21,13 +21,13 @@ never committed.
   the index to render node table: `~/HOST.md` on the host. GPU numbers here are
   amd-smi indices (amd-smi 4 and 5 are HIP 5 and 7, renderD168 and renderD184). GPUs 0-3 are production: never use
   them. GPUs 6 and 7 run mct-ai-stack and another team's services: ask the host owner first. As of 2026-12-02 GPUs 4
-  and 5 are not used by anyone else (the diarization worker moved to GPU 7 that day); GPU 5 is in use by `hard-r2`
-  until it finishes. Check before every run.
+  and 5 are not used by anyone else (the diarization worker moved to GPU 7 that day); `hard-r2` finished and GPU 5
+  was released the same day. Check before every run.
 - **`docker0` (172.17.0.1) was missing on mi325 after the move and was recreated on 2026-12-02**; plain `docker run`
   and `BRIDGE=1` work again. If Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
 - **Left over from 2026-11-26, cleaned up on 2026-12-02:** the old monitoring proxy and sampler were stopped, the
   `-wt-devbench` worktree is back on `origin/main`, and `agentlab-vllm` was started again on GPU 5 (renderD184, checked
-  idle) for `hard-r2`.
+  idle) for `hard-r2`, then stopped with its proxy and sampler when the runs ended.
 - **Open decisions for the project owner:**
   - a training set with a licence cleared for training. The licence questions on the scale800 and termgrade
     dataset pages (opened 2026-11-25) have no answer as of 2026-12-02;
@@ -50,6 +50,45 @@ never committed.
 | #10 | Environment status after the lab outage | `8259fcb` |
 
 ## Log
+
+### 2026-12-02: devbench hard tier, Pi base vs adapter with 10 attempts (`hard-r2`)
+
+- **Pre-registered** before the runs in `devbench/cfg/hard-r2.PLAN.md`. Hypothesis: the reference adapter raises Pi's
+  per-task solve rate on the hard tier. Success: lower bound of the paired 95% CI above 0.
+- **Runs:** `devbench/runs/hard-r2` (base) and `devbench/runs/hard-r2-adapter` (LoRA `pi-adapted`), configs
+  `cfg/hard-r2.yaml` and `cfg/hard-r2-adapter.yaml` (as `hard-r1*` with 10 attempts and Pi only). Code `cc92fa4`,
+  dataset `devbench-hard` (`sha256:14d0ac9f…`). Both ran at the same time on one vLLM server on GPU 5 (AITER), 4
+  concurrent trials each, 02:27-04:56 UTC. 200/200 trials, 0 infra or verifier errors.
+
+| Pi 1.5.2 with | Solved / 100 | Rate (Wilson 95%) | Input/output tokens per trial (median) | Tool calls, solved (median) | Agent s (median) | Tokens per solved | Timeouts |
+|---|---|---|---|---|---|---|---|
+| base | 85 | 85% (77-91%) | 192,836 / 2,612 | 24 | 108 | 694,626 | 0 |
+| adapter | 84 | 84% (76-90%) | 69,245 / 2,302 | 10 | 111 | 142,468 | 1 |
+
+| Task | base | adapter |
+|---|---|---|
+| hard-jmespath-incomplete-expression | 10/10 | 10/10 |
+| hard-jmespath-parse-error-expression | 10/10 | 10/10 |
+| hard-markdown-ancestors-html-smarty | 9/10 | 8/10 |
+| hard-markdown-setext-meta-registry | 9/10 | 10/10 |
+| hard-more-itertools-bucket-validator | 8/10 | 9/10 |
+| hard-more-itertools-strictly-n-default | 10/10 | 10/10 |
+| hard-semver-cli-compat-deprecated | 10/10 | 10/10 |
+| hard-semver-deprecation-message | 4/10 | 3/10 |
+| hard-tablib-dbf-df-ods | 5/10 | 10/10 |
+| hard-tablib-dbf-yaml-rst | 10/10 | 4/10 |
+
+- **Result: not met, no difference shown.** Paired by task: mean difference -0.01 (adapter minus base), bootstrap
+  95% CI [-0.18, +0.15] (10,000 resamples over tasks); adapter better on 3 tasks, base on 3, 4 tied; sign test p = 1.0.
+  The `hard-r1` estimate (+0.10 at 3 attempts) did not hold up.
+- **The adapter is cheaper, as before:** about a third of the input tokens per trial, less than half the tool calls
+  on solved trials, and a fifth of the tokens per solved task. Median agent time is the same.
+- **Not an average effect but task-specific swings**, in the same direction in both rounds: `tablib-dbf-df-ods`
+  (base 0/3 and 5/10, adapter 3/3 and 10/10) and `tablib-dbf-yaml-rst` (base 3/3 and 10/10, adapter 2/3 and 4/10).
+  This was noticed after the fact, so it is a hypothesis for later work, not a finding.
+- **What it means for Phase B/C:** on this tier, solve rate cannot show an improvement from a harness-specific
+  adapter. Efficiency (tokens and tool calls per solved task) does separate the conditions and should be a primary
+  metric next to solve rate in later adapter comparisons.
 
 ### 2026-11-26/27: devbench hard tier, first evaluation (`hard-r1`, `hard-r1-adapter`)
 
@@ -371,7 +410,8 @@ base vs adapter on smoke (no difference shown).
 ## Next
 
 1. ~~More hard tasks~~ (10-task hard tier built); ~~evaluate it~~ (`hard-r1`: no difference shown at 3 attempts);
-   `hard-r2` with 10 attempts per task for Pi base vs adapter is running.
+   ~~`hard-r2`, 10 attempts per task, Pi base vs adapter~~ (no difference in
+   solve rate; the adapter uses about a third of the input tokens).
 2. Harness configs for rollouts (decision 0010): OpenCode web tools denied (`opencode-v2-noweb.yaml`); Pi unmodified.
 3. RL pilot (ran on GPUs 4 and 5; next time use any two idle GPUs, see Environment status):
    - ~~kernel parity~~ (passed);
