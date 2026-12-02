@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -198,6 +199,8 @@ def band(
     check_split(config, split)
     if pool.part != "train":
         raise ConfigError("a training band comes from the train part")
+    if pool.split_file_hash != split.hash or pool.dataset_tasks_hash != split.tasks_hash:
+        raise ConfigError("the pool was drawn from another split file or task list than the one given")
     rates = solve_rates(rows)
     kept = {
         t: pool.repositories[t]
@@ -264,8 +267,13 @@ def stage(
     *,
     hosts: Sequence[str],
     harness: HarnessConfig | None = None,
+    allow_validation: bool = False,
 ) -> list[str]:
     """Copy the selected tasks into `out/NNNN__<id>`, in order, ready for `openenv harbor serve`.
+
+    Only train selections, unless `allow_validation`: a staged directory is what the trainer is served. The
+    selection must be of the dataset config's task list. `solution/` is not copied: a rollout does not need it
+    and the served directory is readable by the env server.
 
     Several (dataset, selection) pairs go into one directory, one after the other, so a run can train on both
     sources. Each copy gets `[environment] network_mode = "allowlist"` with `hosts` as the only allowed host,
@@ -274,6 +282,15 @@ def stage(
     """
     from agent_harness_lab.evaluation import images
 
+    for config, selection in sources:
+        if selection.part != "train" and not allow_validation:
+            raise ConfigError(
+                f"selection {selection.hash[:19]} is of the {selection.part} part: add --allow-validation"
+            )
+        if selection.dataset != config.name or config.tasks_hash != selection.dataset_tasks_hash:
+            raise ConfigError(
+                f"selection {selection.hash[:19]} is not of dataset '{config.name}' as its config pins it"
+            )
     out.mkdir(parents=True, exist_ok=False)
     names: list[str] = []
     for config, selection in sources:
@@ -284,6 +301,7 @@ def stage(
             image = images.prebuilt_image(task, harness) if harness is not None else None
             name = f"{len(names):04d}__{task_id}"
             images.stage_task(task, out / name, image=image, inference_only=True, allowed_hosts=list(hosts))
+            shutil.rmtree(out / name / "solution", ignore_errors=True)
             names.append(name)
     if len(set(names)) != len(names) or len({n.split("__", 1)[1] for n in names}) != len(names):
         raise ConfigError("a task id is in two of the selections")
@@ -325,7 +343,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     b.add_argument(
         "--results", type=Path, required=True, nargs="+", help="results.jsonl of the screening runs"
     )
-    b.add_argument("--min-graded", type=int, default=4)
+    b.add_argument("--min-graded", type=int, default=3)
     b.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("stage")
     s.add_argument(
@@ -333,8 +351,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     s.add_argument("--selection", type=Path, required=True, action="append")
     s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--host", action="append", help="the one host the sandbox may reach (default 172.17.0.1)")
     s.add_argument(
-        "--host", action="append", default=["172.17.0.1"], help="the one host the sandbox may reach"
+        "--allow-validation", action="store_true", help="stage a validation selection (eval staging)"
     )
     s.add_argument("--harness", type=Path, help="harness config: stage with its prebuilt images")
     args = parser.parse_args(argv)
@@ -381,7 +400,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 (load_dataset_config(d), Selection.read(f))
                 for d, f in zip(args.dataset, args.selection, strict=True)
             ]
-            names = stage(pairs, args.out, hosts=args.host, harness=harness)
+            names = stage(
+                pairs,
+                args.out,
+                hosts=args.host or ["172.17.0.1"],
+                harness=harness,
+                allow_validation=args.allow_validation,
+            )
             print(f"staged {len(names)} tasks in {args.out}")
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)

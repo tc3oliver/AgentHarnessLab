@@ -7,6 +7,8 @@ docs/plans/swe-grpo-run1.md.
 
 from __future__ import annotations
 
+import math
+from collections import deque
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
@@ -64,8 +66,11 @@ class Run1:
     """Model calls per rollout."""
     agent_timeout_sec: float = 1200.0
     max_staleness: int = 1
-    save_steps: int = 8
+    save_steps: int = 2
+    """Every second step, so a stop between two saves loses little."""
     wall_limit_s: int = 7200
+    stop_margin_s: int = 900
+    """The run stops itself, saves and writes its log this long before the wall limit (the hard stop)."""
     """2 h, enforced inside the container and by a host watchdog."""
 
     def trl_args(self) -> dict[str, Any]:
@@ -96,22 +101,33 @@ class Run1:
             "log_completions": False,
         }
 
+    @property
+    def soft_limit_s(self) -> int:
+        return self.wall_limit_s - self.stop_margin_s
+
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def stop_reason(history: list[dict[str, Any]]) -> str | None:
-    """The first stop condition of the plan that the logged steps meet, else None.
+def stop_reason(
+    history: list[dict[str, Any]], elapsed_s: float | None = None, run: Run1 | None = None
+) -> str | None:
+    """The first stop condition of the plan that the run meets, else None.
 
     Checked after every logged step by the trainer script. The keys are those of TRL 1.19.0's log history
-    (pilot `log_history.json`); a missing key is not evidence of a problem.
+    (pilot `log_history.json`); a missing key is not evidence of a problem. `elapsed_s` is the time since the
+    trainer started: past `Run1.soft_limit_s` the run is told to stop, save and write its log.
     """
+    plan = run or Run1()
+    if elapsed_s is not None and elapsed_s >= plan.soft_limit_s:
+        minutes = plan.wall_limit_s // 60
+        return f"{plan.stop_margin_s // 60} min before the {minutes} min wall limit: saving and stopping"
     steps = [h for h in history if "loss" in h]
     if steps:
         for key in ("loss", "grad_norm"):
             value = steps[-1].get(key)
-            if isinstance(value, float) and value != value:
-                return f"{key} is NaN at step {steps[-1].get('step')}"
+            if isinstance(value, float) and not math.isfinite(value):
+                return f"{key} is {value} at step {steps[-1].get('step')}"
     if len(steps) >= 3 and all(_number(h, "grad_norm") > 50.0 for h in steps[-3:]):
         return "grad_norm above 50 for 3 steps in a row"
     if len(steps) >= 2 and all(
@@ -121,6 +137,27 @@ def stop_reason(history: list[dict[str, Any]]) -> str | None:
     if len(steps) >= 3 and all(_number(h, "frac_zero_std_groups", 0.0) >= 1.0 for h in steps[-3:]):
         return "every group had the same rewards for 3 steps in a row: nothing to learn from"
     return None
+
+
+class RewardLedger:
+    """The reward function, with a count of rollouts that got no verdict (sandbox or verifier failure).
+
+    TRL runs the reward in its rollout worker, not in the trainer process, so a stop condition found here is
+    written to `stop_file`, which the trainer's callback looks for. More than `limit` of the last `window`
+    rollouts without a verdict stops the run: a run that mostly fails to grade is not training on anything.
+    """
+
+    def __init__(self, stop_file: str, window: int = 50, limit: float = 0.2) -> None:
+        self.stop_file, self.window, self.limit = stop_file, window, limit
+        self.recent: deque[bool] = deque(maxlen=window)
+
+    def __call__(self, outcome: Outcome) -> float | None:
+        reward = verifier_reward(outcome)
+        self.recent.append(reward is None)
+        if len(self.recent) == self.window and sum(self.recent) / self.window > self.limit:
+            with open(self.stop_file, "w", encoding="utf-8") as file:  # noqa: PTH123
+                file.write(f"{sum(self.recent)} of the last {self.window} rollouts had no verdict\n")
+        return reward
 
 
 def _number(row: dict[str, Any], key: str, default: float = 0.0) -> float:

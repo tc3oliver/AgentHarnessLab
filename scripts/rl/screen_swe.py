@@ -5,7 +5,7 @@ needs no GPU and no TRL; the trainer image has what it needs. It exists because 
 splits. Writes results.jsonl rows (`task_id`, `attempt`, `outcome`, `reward`) that `training.selection band`
 reads. A rollout the server could not grade is `infra_error` and does not count.
 
-Usage: screen_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY
+Usage: screen_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
 """
 
 import json

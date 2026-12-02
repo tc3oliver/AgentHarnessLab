@@ -31,15 +31,20 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
 
 ## Conditions and attempts
 
-| Condition | Config | Model served |
-|---|---|---|
-| base | `configs/experiments/swe_baseline_base.yaml` | `Qwen/Qwen3.8-27B` `37561816e66b` |
-| adapter | `configs/experiments/swe_baseline_adapter.yaml` | same, LoRA module `pi-adapted` (`41396a9f14d9`) |
+| Condition | Stratum A, 2 attempts | Stratum B, 1 attempt | Model served |
+|---|---|---|---|
+| base | `configs/experiments/swe_baseline_base.yaml` | `swe_baseline_b_base.yaml` | `Qwen/Qwen3.8-27B` `37561816e66b` |
+| adapter | `swe_baseline_adapter.yaml` | `swe_baseline_b_adapter.yaml` | same, LoRA module `pi-adapted` (`41396a9f14d9`) |
 
-- 2 attempts per task per condition: 243 × 2 × 2 = **972 trials**. Sampling `temperature 0.8, top_p 1.0, top_k 20,
-  thinking off` (as `hard-r2`); the checkpoint evaluation in docs/plans/swe-grpo-run1.md uses exactly these settings.
-- Both conditions run **at the same time against one server**, `n_concurrent 32` each, so 64 trials are in flight and
-  both see the same load (as `hard-r2`). The runner starts one Harbor job per trial (docs/EVALUATION_GUIDE.md).
+- Per condition (145 × 2 + 98 × 1) = 388 trials, **776 in all**. (The first draft had 2 attempts on both strata, 972 trials; B
+  is a guardrail, and one attempt per task is what its size allows.) The runner has one `n_attempts` per run, hence a config
+  per stratum. The four runs go one after another per stratum (A pair together, then the B pair together).
+- Sampling `temperature 0.8, top_p 1.0, top_k 20, thinking off` (as `hard-r2`); the checkpoint evaluation in
+  swe-grpo-run1.md uses exactly these settings.
+- Both conditions run **at the same time against one server**, `n_concurrent 8` each, so **16 trials are in flight** and both see
+  the same load (as `hard-r2`). The runner starts one Harbor job per trial (docs/EVALUATION_GUIDE.md). The first draft had 64 in
+  flight; the GPU is shared (`hard-r4` runs at this level now) and the baseline must not slow other people's work down. This
+  stage never runs at the same time as the screening of swe-grpo-run1.md.
 - One vLLM server on GPU amd-smi 5 (renderD184), monitoring proxy on :8100 in front of the engine on :8110, same serve
   options as `hard-r2` (AITER attention, `--enable-lora --max-lora-rank 32`). GPU 4 is not used. GPUs 0-3, 6, 7 never.
 - Each trial: agent timeout 1800 s (the config's `timeout_s`), the task's own verifier timeout.
@@ -57,30 +62,34 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
 
 ## Calibration gate G0 (before the full run)
 
-Run the first 64 trials of each condition (the first tasks of A in selection order), then check:
-- 0 egress: the probe of docs/EVALUATION_GUIDE.md run inside one sandbox of each condition fails to reach pypi.org and
-  github.com and reaches 172.17.0.1:8100;
-- infra errors ≤ 10% of these trials, no verifier errors from a task that passes its oracle;
-- throughput: trials per hour with 64 in flight. **Assumption, not a measurement: 250 per hour** (`hard-r2` did about
-  100 per hour with 8 in flight on shorter tasks). The run needs 972 trials, so about 4 h on one GPU.
-If G0 fails the egress or infra check: stop, fix, repeat G0. If throughput is below 150 per hour, cut in this order and
-record it before continuing: stratum B to one attempt; then stratum A to the first 100 tasks in selection order. Never
-cut one condition alone.
+Run the first 64 trials of each condition (the first tasks of A in selection order, 8 in flight each), then **all** of this must
+hold, per condition, else stop, fix and repeat G0:
+- **egress:** the probe (docs/RL_GUIDE.md) run inside a sandbox fails to reach pypi.org and github.com, and a request to a service
+  on 172.17.0.1 is answered;
+- **timeouts ≤ 3%** of the 64 trials, and no verifier or infra errors from a task that passes its oracle (infra errors ≤ 10%);
+- **latency:** median trial time ≤ 0.25 × the agent timeout (450 s) and 95th percentile ≤ 0.6 × (1,080 s). Trials that long mean the
+  server is saturated, and a timeout is then a measurement of the queue;
+- **server load:** from the monitor's `samples.jsonl`, `vllm_queued_requests` above 0 in no more than 10% of samples, and no increase of the
+  preemption count;
+- **throughput** is measured: trials per hour at 16 in flight. The plans assume **150 per hour** (an assumption: `hard-r2` did about
+  100 per hour with 8 in flight on shorter tasks). 776 trials then take about 5.2 h on one GPU. If it is below 100 per hour, cut in
+  this order and record it before continuing: B to one attempt (no second attempt run); then A to the first 100 tasks in selection
+  order. Never cut one condition alone.
 
 ## Success criteria, stop conditions
 
-- **The baseline is valid** if ≥ 95% of the 972 trials are graded (not infra or verifier errors) in each condition and
+- **The baseline is valid** if ≥ 95% of the 776 trials are graded (not infra or verifier errors) in each condition and
   no task has all trials ungraded.
-- **Stop** (stop the runs and the server, write what happened): infra errors > 10% of any 100 consecutive trials; the egress
-  probe ever succeeds; GPU 5 claimed by another user or any production GPU affected (check `~/HOST.md` and
-  `amd-smi` before starting and every hour); more than 6 h of wall time.
+- **Stop** (stop the runs and the server, write what happened): infra errors > 10% of any 100 consecutive trials; **timeouts > 5% of any
+  100 consecutive trials**; the egress probe ever succeeds; GPU 5 claimed by another user or any production GPU affected (check
+  `~/HOST.md` and `amd-smi` before starting and every hour); more than 8 h of wall time.
 - H3 outcomes: base solve rate on A ≥ 90% or ≤ 5% (Wilson 95% interval entirely above 85% or below 8%): stop the
   programme here and report that SWE-Gym validation does not give RL a usable range; do not screen or train.
 
 ## Analysis (fixed in advance)
 
 Per condition and stratum: solved / graded with Wilson 95%, per-task rates, tokens and tool calls (median), timeouts.
-Paired comparison as in H1, also per stratum B and per repository of B. No pooling of A and B. The analysis script is the
+Paired comparison as in H1, also for stratum B (first attempts) and per repository of B. No pooling of A and B. The analysis script is the
 one used for `hard-r2` (`devbench/analysis/analyze.py`) plus the paired bootstrap; its output goes next to the run.
 Power, stated as an assumption: if the per-task difference in rate has a standard deviation near 0.3 (hard-r2: about 0.4
 over 10 hard tasks), 145 tasks give a standard error near 0.025, so a true difference of about 0.06 is detectable; a

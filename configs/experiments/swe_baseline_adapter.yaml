@@ -1,5 +1,5 @@
-# Pi on the SWE validation sample, adapter (LoRA pi-adapted). Pre-registered in docs/plans/swe-baseline-eval.md.
-# Run base and adapter at the same time against one server, n_concurrent 32 each (64 in flight). Needs: prebuilt images
+# Stratum A (SWE-Gym validation, dask, two attempts) of the SWE validation sample, Pi, adapter (LoRA pi-adapted). Pre-registered in docs/plans/swe-baseline-eval.md.
+# Run base and adapter at the same time against one server, n_concurrent 8 each (16 in flight; the GPU is shared, see the plan). Needs: prebuilt images
 # for the sample's tasks (agentlab images), Harbor 0.27.0 (set runner.command to its executable), the monitoring proxy
 # on :8100 in front of vLLM on :8110, GPU amd-smi 5 only.
 kind: eval
@@ -34,6 +34,5 @@ harnesses:
   - {include: ../harnesses/pi-reference.yaml, timeout_s: 1800}
 datasets:
   - {include: ../datasets/swegym-val-eval.yaml}
-  - {include: ../datasets/swesmith-py-val-eval.yaml}
-runner: {type: harbor, version: 0.27.0, n_concurrent: 32, prebuilt: true}
+runner: {type: harbor, version: 0.27.0, n_concurrent: 8, prebuilt: true}
 hardware: {vendor: amd}

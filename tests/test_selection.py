@@ -267,3 +267,61 @@ def test_two_selections_go_into_one_directory_and_may_not_overlap(
     assert names[len(one.task_ids)].startswith(f"{len(one.task_ids):04d}__")
     with pytest.raises(ConfigError, match="two of the selections"):
         sel.stage([(config, one), (config, one)], tmp_path / "dup", hosts=["172.17.0.1"])
+
+
+def test_stage_refuses_validation_selections_unless_asked(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    val = sel.sample("eval", config, split, "validation", seed=3, per_repo=1)
+    with pytest.raises(ConfigError, match="--allow-validation"):
+        sel.stage([(config, val)], tmp_path / "a", hosts=["172.17.0.1"])
+    assert not (tmp_path / "a").exists()  # refused before anything was written
+    names = sel.stage([(config, val)], tmp_path / "b", hosts=["172.17.0.1"], allow_validation=True)
+    assert len(names) == len(val.task_ids)
+
+
+def test_stage_checks_the_dataset_pin_and_leaves_out_the_solution(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=1)
+    for task_id in chosen.task_ids:
+        (Path(config.source.path) / task_id / "solution").mkdir()  # type: ignore[union-attr]
+        (Path(config.source.path) / task_id / "solution" / "solve.sh").write_text("the answer\n")
+    other = config.model_copy(update={"tasks_hash": "sha256:" + "1" * 64})
+    with pytest.raises(ConfigError, match="not of dataset"):
+        sel.stage([(other, chosen)], tmp_path / "x", hosts=["172.17.0.1"])
+    renamed = config.model_copy(update={"name": "another-train"})
+    with pytest.raises(ConfigError, match="not of dataset"):
+        sel.stage([(renamed, chosen)], tmp_path / "y", hosts=["172.17.0.1"])
+    out = tmp_path / "staged"
+    sel.stage([(config, chosen)], out, hosts=["172.17.0.1"])
+    for path in out.glob("0*__*"):
+        assert not (path / "solution").exists() and (path / "tests" / "test.sh").is_file()
+        assert "the answer" not in "".join(p.read_text() for p in path.rglob("*") if p.is_file())
+
+
+def test_band_refuses_a_pool_from_another_split_file(source: tuple[DatasetConfig, SplitFile]) -> None:
+    config, split = source
+    pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
+    other_body = split.model_copy(update={"seed": 2}).model_dump(exclude={"hash"})
+    other = SplitFile(**other_body, hash="sha256:" + canonical_hash(json.loads(json.dumps(other_body))))
+    with pytest.raises(ConfigError, match="another split file"):
+        sel.band(pool, config, other, rows({pool.task_ids[0]: (2, 4)}), min_graded=4)
+
+
+def test_stage_hosts_default_is_replaced_not_extended(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    chosen = sel.sample("pool", config, split, "train", seed=3, per_repo=1)
+    chosen.write(tmp_path / "p.json")
+    base = ["stage", "--dataset", str(dataset), "--selection", str(tmp_path / "p.json")]
+    assert sel.main([*base, "--out", str(tmp_path / "d")]) == 0
+    assert sel.main([*base, "--host", "10.0.0.5", "--out", str(tmp_path / "e")]) == 0
+    assert json.loads((tmp_path / "d/index.json").read_text())["hosts"] == ["172.17.0.1"]
+    assert json.loads((tmp_path / "e/index.json").read_text())["hosts"] == ["10.0.0.5"]
+    assert sel.main([*base, "--out", str(tmp_path / "f"), "--allow-validation"]) == 0

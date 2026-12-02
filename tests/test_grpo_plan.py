@@ -53,7 +53,7 @@ def step(n: int, **over: float) -> dict[str, float]:
 
 def test_stop_conditions() -> None:
     assert stop_reason([]) is None and stop_reason([step(1), step(2), step(3)]) is None
-    assert "NaN" in (stop_reason([step(1), step(2, loss=float("nan"))]) or "")
+    assert "nan" in (stop_reason([step(1), step(2, loss=float("nan"))]) or "")
     assert "grad_norm" in (stop_reason([step(i, grad_norm=80.0) for i in range(3)]) or "")
     assert stop_reason([step(1, grad_norm=80.0), step(2, grad_norm=80.0)]) is None  # three in a row
     assert "importance" in (
@@ -113,3 +113,50 @@ def test_the_shell_scripts_parse_and_keep_the_pilot_safeguards(script: str) -> N
         ):
             assert needed in text, needed
         assert "VLLM_SERVER_DEV_MODE" not in text
+
+
+def test_the_time_limit_stops_a_run_before_the_wall_limit() -> None:
+    run = Run1()
+    assert run.soft_limit_s == run.wall_limit_s - run.stop_margin_s == 6300
+    assert stop_reason([step(1)], elapsed_s=run.soft_limit_s - 1) is None
+    reason = stop_reason([step(1)], elapsed_s=run.soft_limit_s)
+    assert reason is not None and "wall limit" in reason
+    assert stop_reason([], elapsed_s=run.wall_limit_s) is not None  # even before the first step
+    shorter = replace(run, wall_limit_s=3600)
+    assert (
+        stop_reason([], elapsed_s=2800, run=shorter) is not None
+        and stop_reason([], elapsed_s=2600, run=shorter) is None
+    )
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_loss_or_grad_norm_that_is_not_finite_stops_the_run(bad: float) -> None:
+    assert "step 2" in (stop_reason([step(1), step(2, loss=bad)]) or "")
+    assert "grad_norm" in (stop_reason([step(1), step(2, grad_norm=bad)]) or "")
+
+
+def test_the_ledger_stops_the_run_when_too_many_rollouts_have_no_verdict(tmp_path: Path) -> None:
+    stop = tmp_path / "STOP_INFRA"
+    ledger = grpo.RewardLedger(str(stop), window=50, limit=0.2)
+    for _ in range(45):
+        assert ledger(Outcome(1.0)) == 1.0
+    for _ in range(5):  # 5 of the first 50 is 10%: fine
+        assert ledger(Outcome(None)) is None
+    assert not stop.exists()
+    for _ in range(5):  # the window now holds 10 of 50 = 20%: still not above the limit
+        ledger(Outcome(None))
+    assert not stop.exists()
+    ledger(Outcome(None))  # 11 of the last 50
+    assert stop.exists() and "no verdict" in stop.read_text()
+
+
+def test_the_ledger_needs_a_full_window_and_survives_pickling(tmp_path: Path) -> None:
+    import pickle
+
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), window=10, limit=0.2)
+    for _ in range(9):
+        ledger(Outcome(None))
+    assert not (tmp_path / "S").exists()  # nine of nine is not yet a window
+    copy = pickle.loads(pickle.dumps(ledger))  # noqa: S301 - TRL pickles the reward function into its worker
+    copy(Outcome(None))
+    assert (tmp_path / "S").exists()

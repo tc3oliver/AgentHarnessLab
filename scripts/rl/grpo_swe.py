@@ -20,7 +20,9 @@ Usage: grpo_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUTPUT_DIR
 import json
 import logging
 import os
+import signal
 import sys
+import time
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -31,7 +33,7 @@ import requests
 import trl.trainer.async_grpo_trainer as ag
 from trl.generation.async_vllm_client import AsyncVLLMClient
 
-from agent_harness_lab.training.grpo import Run1, stop_reason, verifier_reward  # stdlib only: mounted source
+from agent_harness_lab.training.grpo import RewardLedger, Run1, stop_reason  # stdlib only: mounted source
 
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
@@ -81,18 +83,39 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 class PlanStop(TrainerCallback):
-    """Ends the run on the plan's stop conditions and says why. The wall limit stays the hard stop."""
+    """Ends the run on the plan's stop conditions, saves, and says why.
+
+    Checked after every log and every step: the plan's conditions, the reward function's `STOP_INFRA` file (the
+    reward runs in a TRL worker process), and the time (`Run1.stop_margin_s` before the wall limit, so that the
+    adapter and the log are written before the container's `timeout` fires).
+    """
 
     def __init__(self, out):
-        self.out = out
+        self.out, self.started = out, time.monotonic()
 
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        reason = stop_reason(state.log_history)
+    def _check(self, state, control):
+        reason = None
+        infra = os.path.join(self.out, "STOP_INFRA")
+        if os.path.exists(infra):
+            reason = open(infra).read().strip()
+        reason = reason or stop_reason(state.log_history, time.monotonic() - self.started)
         if reason:
             logging.error("stop condition: %s", reason)
             with open(os.path.join(self.out, "STOPPED"), "w") as f:
                 f.write(reason + "\n")
             control.should_training_stop = True
+            control.should_save = True
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        self._check(state, control)
+
+    def on_step_end(self, args, state, control, **kwargs):
+        self._check(state, control)
+
+
+def write_history(trainer, out):
+    with open(os.path.join(out, "log_history.json"), "w") as f:
+        json.dump(trainer.state.log_history, f, indent=1)
 
 
 def main() -> None:
@@ -131,7 +154,7 @@ def main() -> None:
         args=config,
         train_dataset=dataset,
         processing_class=AutoTokenizer.from_pretrained("/model"),
-        rollout_reward_fn=verifier_reward,
+        rollout_reward_fn=RewardLedger(os.path.join(out, "STOP_INFRA")),
         callbacks=[PlanStop(out)],
         # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
         # vision tower, whose modules vLLM rejects.
@@ -139,9 +162,19 @@ def main() -> None:
             r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
         ),
     )
-    trainer.train()
-    with open(os.path.join(out, "log_history.json"), "w") as f:
-        json.dump(trainer.state.log_history, f, indent=1)
+
+    # SIGTERM (the container's `timeout`, a watchdog's `docker stop`) still leaves the log behind; the adapter is
+    # the last checkpoint (every Run1.save_steps).
+    def on_term(signum, frame):
+        write_history(trainer, out)
+        sys.exit(143)
+
+    signal.signal(signal.SIGTERM, on_term)
+    try:
+        trainer.train()
+        trainer.save_model(os.path.join(out, "final"))
+    finally:
+        write_history(trainer, out)
 
 
 if __name__ == "__main__":

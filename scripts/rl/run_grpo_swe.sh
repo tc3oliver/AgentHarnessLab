@@ -1,8 +1,10 @@
 #!/bin/bash
-# GRPO on SWE tasks: trainer on GPU 4 (renderD168), OpenEnv server on the bridge (172.17.0.1:8200, serve_openenv.sh),
+# GRPO on SWE tasks: trainer on GPU 4 (renderD168), OpenEnv env server on loopback (127.0.0.1:8200, serve_openenv.sh),
 # vLLM on GPU 5 directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
 # Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
-#   MODE=screen runs screen_swe.py (ATTEMPTS=4, CONCURRENCY=64) and needs no GPU device.
+#   MODE=screen runs screen_swe.py (ATTEMPTS=3, CONCURRENCY=16, at most 16) and needs no GPU device.
+# vLLM must mount $EXP/out at /adapters (serve_vllm_rocm.sh with LORA_DIR=$EXP/out BRIDGE=0), so that the adapters
+# TRL writes under /adapters/OUTPUT_NAME can be loaded by path; the trainer mounts the same directory at the same path.
 set -u
 STAGED=$(cd "$1" && pwd); NAME_OUT=$2; MODE=${MODE:-train}
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../src" && pwd)
@@ -10,17 +12,19 @@ EXP=/data3/users/oliver/experiments/agentlab/rl/grpo-swe
 # Wall limit: `timeout` around `docker run` kills only the client and the container keeps running (pilot rung 5 ran 105
 # min against a 90 min limit). The limit is enforced inside the container (timeout as PID 1's child, `--init`) and by a
 # host watchdog that stops the container LIMIT+300 s after launch.
-LIMIT=${LIMIT:-7200}
+LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 NAME=agentlab-grpo-swe-$MODE
 ( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
 WATCHDOG=$!
 trap 'kill $WATCHDOG 2>/dev/null' EXIT
 export AGENTLAB_API_KEY=$(cat /data3/users/oliver/experiments/agentlab/devbench/key)
 if [ "$MODE" = screen ]; then
-  DEVICE=(); SCRIPT=screen_swe.py; ARGS=(http://172.17.0.1:8200 "$STAGED" "/out/$NAME_OUT.jsonl" "${ATTEMPTS:-4}" "${CONCURRENCY:-64}")
+  DEVICE=(); SCRIPT=screen_swe.py; CONC=${CONCURRENCY:-16}
+  [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the shared GPU more than the baseline plan allows" >&2; exit 2; }
+  ARGS=(http://127.0.0.1:8200 "$STAGED" "/adapters/$NAME_OUT.jsonl" "${ATTEMPTS:-3}" "$CONC")
 else
   DEVICE=(--device /dev/kfd --device /dev/dri/renderD168 --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)")
-  SCRIPT=grpo_swe.py; ARGS=(http://172.17.0.1:8200 "$STAGED" "/out/$NAME_OUT")
+  SCRIPT=grpo_swe.py; ARGS=(http://127.0.0.1:8200 "$STAGED" "/adapters/$NAME_OUT")
 fi
 mkdir -p "$EXP/out"
 # The trainer keeps the pilot's settings: --init, no-new-privileges, offline Hub, read-only mounts except the output.
@@ -32,5 +36,5 @@ docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   -e VLLM_URL=http://127.0.0.1:8110 -e ROLLOUT_LLM_URL=http://127.0.0.1:8110/v1 -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v /data3/models/qwen3.8-27b:/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
-  -v /home/oliver/Developer/scratch/OpenEnv/envs:/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/out \
+  -v /home/oliver/Developer/scratch/OpenEnv/envs:/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
   --entrypoint timeout agentlab-trainer:trl1.19.0-openenv0.14.0 -s TERM -k 60 "$LIMIT" python3 -s "/work/$SCRIPT" "${ARGS[@]}"

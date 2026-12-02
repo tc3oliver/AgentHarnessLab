@@ -1,9 +1,10 @@
-"""`openenv harbor serve` for training: every listener on the Docker bridge, Harbor 0.27.0, sandbox policy kept.
+"""`openenv harbor serve` for training: env server on loopback, capture proxy on the bridge, Harbor 0.27.0.
 
 Run from a venv with `openenv[harbor]==0.14.0` and `harbor==0.27.0` (OpenEnv resolves 0.25.0, which has no network
 policy; 0.27.0 works with it, checked with `build_trial_config` and `Trial.create`, see docs/RL_GUIDE.md).
 
 Two things on top of `rollout_bridge.py` of the pilot (OpenEnv itself stays unmodified):
+- The env server (:8200) listens on 127.0.0.1 only; the capture proxy (:8300) is the only listener on the bridge.
 - `openenv.harbor.rollout.build_trial_config` is wrapped so that the installed Pi in the prebuilt task image is
   used (`skip_install`): under the allowlist nothing can be installed, and the image's version is the pinned one.
 - Tasks staged by `training.selection stage` carry `[environment] network_mode = "allowlist"` with the bridge
@@ -14,8 +15,14 @@ Usage: python -I serve_openenv.py STAGED_TASKS_DIR [openenv harbor serve options
 
 import os
 import sys
+from pathlib import Path
 
 import uvicorn
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / "src")
+)  # the package is not in this venv; -I drops PYTHONPATH
+from agent_harness_lab.training.serve_args import build_args, listen_host
 
 from openenv.core.harness.capture import forwarding
 from openenv.core.harness.capture import runner as capture_runner
@@ -26,9 +33,7 @@ _Config = uvicorn.Config
 
 class BridgeConfig(_Config):
     def __init__(self, app, host="127.0.0.1", *args, **kwargs):
-        if host == "0.0.0.0":  # noqa: S104 - the address OpenEnv asks for, which is replaced
-            host = BRIDGE
-        super().__init__(app, host, *args, **kwargs)
+        super().__init__(app, listen_host(host, BRIDGE), *args, **kwargs)
 
 
 uvicorn.Config = BridgeConfig
@@ -64,23 +69,11 @@ def build_trial_config(**kwargs):
 rollout.build_trial_config = build_trial_config
 
 if __name__ == "__main__":
-    staged = sys.argv[1]
-    sys.argv = [
-        "openenv",
-        "harbor",
-        "serve",
-        "--dataset",
-        staged,
-        "--expose",
-        "direct",
-        *sys.argv[2:],
-        "--host",
-        BRIDGE,
-        "--no-share-endpoint",
-        "--no-visitor-endpoints",
-        "--no-add-datasets",
-        "--no-rollouts",
-    ]
+    try:
+        argv = build_args(sys.argv[1], sys.argv[2:], BRIDGE)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    sys.argv = ["openenv", *argv]
     from openenv.cli.__main__ import main
 
     main()
