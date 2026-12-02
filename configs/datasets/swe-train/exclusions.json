@@ -1,0 +1,55 @@
+{
+ "revisions": {
+  "swegym": "bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb",
+  "swesmith-py": "77cab9055d42ab4a5c25c89a8f937096db13558e"
+ },
+ "groups": {
+  "swe_bench_pro": [
+   "NodeBB/NodeBB",
+   "ansible/ansible",
+   "element-hq/element-web",
+   "flipt-io/flipt",
+   "future-architect/vuls",
+   "gravitational/teleport",
+   "internetarchive/openlibrary",
+   "navidrome/navidrome",
+   "protonmail/webclients",
+   "qutebrowser/qutebrowser",
+   "tutao/tutanota"
+  ],
+  "terminal_bench_2_1": [
+   "BVLC/caffe",
+   "bottlepy/bottle",
+   "embeddings-benchmark/mteb",
+   "facebookresearch/fastText",
+   "gcc-mirror/gcc",
+   "stan-dev/httpstan",
+   "mlfoundations/open_lm",
+   "mosaicml/llm-foundry",
+   "openwall/john",
+   "ozkl/doomgeneric",
+   "sadiqj/ocaml",
+   "AbsInt/CompCert",
+   "ChaoningZhang/MobileSAM",
+   "SPOCKnots/pyknotid",
+   "davidwagner/html-sanitizer-testbed"
+  ],
+  "devbench": [
+   "Python-Markdown/markdown",
+   "jazzband/tablib",
+   "more-itertools/more-itertools",
+   "jmespath/jmespath.py",
+   "python-semver/python-semver",
+   "pallets/itsdangerous",
+   "lark-parser/lark"
+  ],
+  "copyleft": [
+   "Cog-Creators/Red-DiscordBot",
+   "Knio/dominate",
+   "adrienverge/yamllint",
+   "chardet/chardet",
+   "paramiko/paramiko",
+   "pylint-dev/astroid"
+  ]
+ }
+}

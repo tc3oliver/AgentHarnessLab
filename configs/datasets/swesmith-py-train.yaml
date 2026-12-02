@@ -1,0 +1,14 @@
+name: swesmith-py-train
+source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swesmith-py}
+split: train
+license: MIT
+redistributable: false
+tasks_hash: sha256:cc0686a2cda7937d0ea8c727d792cc239bdbab1e86d17ba8cc76668f4381b26f
+notes: >-
+  46778 tasks, 124 repositories. 50,908 rows and 131 repositories upstream; 373 bottlepy/bottle tasks (named in Terminal-Bench 2.1) and 3,757 tasks of 6 copyleft repositories are removed.
+  Harbor tasks generated from SWE-bench/SWE-smith-py @ 77cab9055d42 by the harbor-framework/harbor adapter
+  (a24266b4); repositories of SWE-Bench Pro, Terminal-Bench 2.1 and devbench are removed
+  (configs/datasets/swe-train/README.md). The directory is not in git: rebuild it with
+  configs/datasets/swe-train/prepare.py. The dataset licence is MIT (card); every task embeds code of an
+  upstream repository under that repository's own licence (see repo-licenses.tsv). Not redistributed.
+  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).

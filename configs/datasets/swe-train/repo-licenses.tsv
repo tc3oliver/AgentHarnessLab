@@ -1,0 +1,134 @@
+# repo	licence at HEAD (GitHub API SPDX id, else read from the licence file)	class	licence file(s) at the task commit(s) (SWE-smith: its commit; SWE-Gym: oldest and newest base commit), keyword classification
+# Checked 2026-12-02. A GPL mention in PSF or third-party-list files (mypy, safety, line_profiler) is not counted.
+adrienverge/yamllint	GPL-3.0	copyleft	LGPL
+agronholm/exceptiongroup	MIT (file text)	permissive	MIT
+agronholm/typeguard	MIT (file text)	permissive	MIT
+aio-libs/async-timeout	Apache-2.0 (file text)	permissive	Apache-2.0
+alanjds/drf-nested-routers	Apache-2.0	permissive	Apache-2.0
+alecthomas/voluptuous	BSD-3-Clause	permissive	BSD-3
+amueller/word_cloud	MIT	permissive	MIT
+andialbrecht/sqlparse	BSD-3-Clause	permissive	BSD-3
+arrow-py/arrow	Apache-2.0	permissive	Apache-2.0
+benoitc/gunicorn	MIT (file text)	permissive	MIT
+bokeh/bokeh	BSD-3-Clause	permissive	BSD-3
+borntyping/python-colorlog	MIT	permissive	MIT
+bottlepy/bottle	MIT	permissive	MIT
+buriy/python-readability	Apache-2.0	permissive	Apache-2.0
+burnash/gspread	MIT	permissive	MIT
+cantools/cantools	MIT	permissive	MIT
+chardet/chardet	0BSD	copyleft	LGPL
+cknd/stackprinter	MIT	permissive	MIT
+cloudpipe/cloudpickle	BSD-3-Clause (file text)	permissive	BSD-3
+Cog-Creators/Red-DiscordBot	GPL-3.0	copyleft	LGPL+MIT
+conan-io/conan	MIT	permissive	MIT
+cookiecutter/cookiecutter	BSD-3-Clause	permissive	BSD-3
+cool-RR/PySnooper	MIT	permissive	MIT
+dask/dask	BSD-3-Clause	permissive	BSD-3
+datamade/usaddress	MIT	permissive	MIT
+davidhalter/parso	MIT with PSF portions (file text)	permissive	MIT
+dbader/schedule	MIT	permissive	MIT
+django-money/django-money	BSD-3-Clause (file text)	permissive	BSD-3
+django/channels	BSD-3-Clause	permissive	BSD-3
+django/daphne	BSD-3-Clause	permissive	BSD-3
+encode/starlette	BSD-3-Clause	permissive	BSD-3
+erikrose/parsimonious	MIT	permissive	MIT
+facebookresearch/fvcore	Apache-2.0	permissive	Apache-2.0
+facebookresearch/hydra	MIT	permissive	MIT
+facelessuser/soupsieve	MIT	permissive	MIT
+gawel/pyquery	BSD-3-Clause (file text)	permissive	BSD-3
+getmoto/moto	Apache-2.0	permissive	Apache-2.0
+getnikola/nikola	MIT	permissive	MIT
+google/textfsm	Apache-2.0	permissive	Apache-2.0
+graphql-python/graphene	MIT	permissive	MIT
+gruns/furl	Unlicense (file text)	permissive	Unlicense
+gruns/icecream	MIT	permissive	MIT
+gweis/isodate	BSD-3-Clause	permissive	BSD-3
+HIPS/autograd	MIT	permissive	MIT
+hukkin/tomli	MIT	permissive	MIT
+Instagram/MonkeyType	BSD-3-Clause (file text)	permissive	BSD-3
+iterative/dvc	Apache-2.0	permissive	Apache-2.0
+jaraco/inflect	MIT (pyproject.toml; no licence file at HEAD)	permissive	MIT
+jawah/charset_normalizer	MIT	permissive	MIT
+jd/tenacity	Apache-2.0	permissive	Apache-2.0
+john-kurkowski/tldextract	BSD-3-Clause	permissive	BSD-3
+joke2k/faker	MIT	permissive	MIT
+jsvine/pdfplumber	MIT	permissive	MIT
+kayak/pypika	Apache-2.0	permissive	Apache-2.0
+keleshev/schema	MIT	permissive	MIT
+kennethreitz/records	ISC	permissive	ISC/0BSD
+Knio/dominate	LGPL-3.0	copyleft	LGPL
+kurtmckee/feedparser	BSD-2-Clause (file text)	permissive	BSD-2
+lepture/mistune	BSD-3-Clause	permissive	BSD-3
+life4/textdistance	MIT	permissive	MIT
+lincolnloop/python-qrcode	BSD-3-Clause (file text)	permissive	BSD-2
+luozhouyang/python-string-similarity	MIT	permissive	MIT
+madzak/python-json-logger	BSD-2-Clause	permissive	BSD-2
+mahmoud/boltons	BSD-3-Clause (file text)	permissive	BSD-2
+mahmoud/glom	BSD-3-Clause (file text)	permissive	BSD-2
+marshmallow-code/apispec	MIT	permissive	MIT
+marshmallow-code/marshmallow	MIT	permissive	MIT
+marshmallow-code/webargs	MIT	permissive	MIT
+martinblech/xmltodict	MIT	permissive	MIT
+matthewwithanm/python-markdownify	MIT	permissive	MIT
+mewwts/addict	MIT	permissive	MIT
+mido/mido	MIT	permissive	MIT
+Mimino666/langdetect	Apache-2.0 (file text)	permissive	Apache-2.0
+modin-project/modin	Apache-2.0	permissive	Apache-2.0
+mozilla/bleach	Apache-2.0 (file text)	permissive	Apache-2.0
+mozillazg/python-pinyin	MIT	permissive	MIT
+msiemens/tinydb	MIT	permissive	MIT
+oauthlib/oauthlib	BSD-3-Clause	permissive	BSD-3
+pallets/click	BSD-3-Clause	permissive	BSD-3
+pallets/jinja	BSD-3-Clause	permissive	BSD-3
+pallets/markupsafe	BSD-3-Clause	permissive	BSD-3
+pandas-dev/pandas	BSD-3-Clause	permissive	BSD-3
+paramiko/paramiko	LGPL-2.1	copyleft	LGPL
+pdfminer/pdfminer.six	MIT	permissive	MIT
+pexpect/ptyprocess	ISC (file text)	permissive	ISC/0BSD
+pndurette/gTTS	MIT	permissive	MIT
+prettytable/prettytable	BSD-3-Clause (file text)	permissive	BSD-2
+Project-MONAI/MONAI	Apache-2.0	permissive	Apache-2.0
+pudo/dataset	MIT	permissive	MIT
+pwaller/pyfiglet	MIT (file text)	permissive	MIT
+pyasn1/pyasn1	BSD-2-Clause	permissive	BSD-2
+pyca/pyopenssl	Apache-2.0	permissive	Apache-2.0
+PyCQA/flake8	MIT (file text)	permissive	MIT
+pydantic/pydantic	MIT	permissive	MIT
+pydata/patsy	BSD-2-Clause with other portions (file text)	permissive	BSD-2
+pydicom/pydicom	MIT with portions (file text)	permissive	MIT+BSD-2
+pygments/pygments	BSD-2-Clause	permissive	BSD-2
+pylint-dev/astroid	LGPL-2.1	copyleft	LGPL
+pyparsing/pyparsing	MIT	permissive	MIT
+pytest-dev/iniconfig	MIT	permissive	MIT
+python-hyper/h11	MIT	permissive	MIT
+python-jsonschema/jsonschema	MIT	permissive	MIT
+python-openxml/python-docx	MIT	permissive	MIT
+python-trio/trio	MIT OR Apache-2.0 (file names)	permissive	MIT OR Apache-2.0
+python/mypy	MIT (file text)	permissive	MIT
+pyupio/safety	MIT (pyproject.toml; no LICENSE file at HEAD)	permissive	MIT
+pyutils/line_profiler	BSD-3-Clause + PSF (file names, unverified text)	permissive	BSD-3
+r1chardj0n3s/parse	MIT	permissive	MIT
+rsalmei/alive-progress	MIT	permissive	MIT
+rubik/radon	MIT	permissive	MIT
+rustedpy/result	MIT	permissive	MIT
+scanny/python-pptx	MIT	permissive	MIT
+scrapy/scrapy	BSD-3-Clause	permissive	BSD-3
+seatgeek/thefuzz	MIT	permissive	MIT
+seperman/deepdiff	MIT (file text)	permissive	MIT
+sloria/environs	MIT	permissive	MIT
+spulec/freezegun	Apache-2.0	permissive	Apache-2.0
+sqlfluff/sqlfluff	MIT	permissive	MIT
+stanfordnlp/dspy	MIT	permissive	MIT
+stanfordnlp/string2string	MIT	permissive	MIT
+sunpy/sunpy	BSD-2-Clause	permissive	BSD-2
+Suor/funcy	BSD-3-Clause	permissive	BSD-3
+termcolor/termcolor	MIT	permissive	MIT
+theskumar/python-dotenv	BSD-3-Clause	permissive	BSD-3
+tkrajina/gpxpy	Apache-2.0	permissive	Apache-2.0
+tobymao/sqlglot	MIT	permissive	MIT
+tornadoweb/tornado	Apache-2.0	permissive	Apache-2.0
+tox-dev/pipdeptree	MIT	permissive	MIT
+tweepy/tweepy	MIT	permissive	MIT
+un33k/python-slugify	MIT	permissive	MIT
+vi3k6i5/flashtext	MIT	permissive	MIT
+weaveworks/grafanalib	Apache-2.0	permissive	Apache-2.0

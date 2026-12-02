@@ -1,0 +1,14 @@
+name: swegym-train
+source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swegym}
+split: train
+license: MIT
+redistributable: false
+tasks_hash: sha256:46cbc9dad07dcd0fdc73746e676315e74894e0722d51a578adc6c097744b8590
+notes: >-
+  2438 tasks, 11 repositories. SWE-Gym card says MIT, its GitHub repository says Apache-2.0; both permit training.
+  Harbor tasks generated from SWE-Gym/SWE-Gym @ bb94ed9e39bb by the harbor-framework/harbor adapter
+  (a24266b4); repositories of SWE-Bench Pro, Terminal-Bench 2.1 and devbench are removed
+  (configs/datasets/swe-train/README.md). The directory is not in git: rebuild it with
+  configs/datasets/swe-train/prepare.py. The dataset licence is MIT (card); every task embeds code of an
+  upstream repository under that repository's own licence (see repo-licenses.tsv). Not redistributed.
+  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).

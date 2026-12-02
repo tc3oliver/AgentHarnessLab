@@ -1,0 +1,16 @@
+name: swesmith-py-train-sample
+source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/out-full/swesmith-py}
+split: train
+license: MIT
+redistributable: false
+task_names:
+  - alanjds__drf-nested-routers-6144169d-func_basic__keyt6hfq
+  - cantools__cantools-0c6a7871-func_basic__9m2y0cnt
+  - instagram__monkeytype-70c3acf6-func_pm_op_change__hi4uofav
+  - mahmoud__boltons-3bfcfdd0-func_basic__qkd7exxz
+  - pyutils__line_profiler-a646bf0f-combine_file__uplcxzyi
+tasks_hash: sha256:937e967bd3dc1e361579a072a8b858676b9724f0c0d49b3c19cfe6d81f7fe927
+notes: >-
+  Five tasks of five repositories (first task of the first five repositories by a hash of the name) of
+  swesmith-py-train, for oracle and nop checks and tests. Never a result set.
+  NOT safe for RL: the answer is readable from git history in the image (see DATASETS.md).
