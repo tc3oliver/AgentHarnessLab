@@ -113,7 +113,7 @@ class Manifest(BaseModel):
             "cost": c.cost.model_dump() if c.cost else None,
             "hardware": c.hardware.model_dump(),
             "packages": self.packages,
-            "runtime": {k: v for k, v in self.runtime.items() if k != "served_model"},
+            "runtime": {k: v for k, v in self.runtime.items() if k not in {"served_model", "trial_subnets"}},
         }
 
     def write(self, run_dir: Path) -> None:

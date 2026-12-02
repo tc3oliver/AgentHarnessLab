@@ -47,9 +47,18 @@ Bind the endpoint to a dedicated address or add a firewall rule if other host se
 
 `runner.n_concurrent` trials run at once, whatever their harness, task or attempt: the runner starts one Harbor job
 per trial and a freed slot takes the next trial immediately. A job's files are
-`<run>/harbor/<harness>-attempt<N>-<dataset>-<task>.{config.json,log}` and the job directory of the same name. Each job is a
-Harbor process, so `n_concurrent: 64` means 64 of them; results still map to (harness, task, attempt).
-Every 60 s at most, and after a trial, the endpoint is checked; five jobs in a row without a result stop the run.
+`<run>/harbor/<harness>-attempt<N>-<dataset>-<task>.{config.json,log}` and the job directory of the same name; names that
+would end up in one directory after cleaning (`a b` and `a_b`) are refused before the run starts. Results still map to
+(harness, task, attempt).
+
+- **Cost.** Each job is a Harbor process: about 90 MB resident (peak, measured with 30 at once: 2.7 GB in total), so
+  `n_concurrent: 64` is about 6 GB of host memory plus the sandboxes.
+- **Images.** With prebuilt images (`runner.prebuilt`) nothing is built. Otherwise Harbor builds a task's image in its first
+  trial, so the other trials of that task wait until that trial's sandbox is up, and then start together.
+- **Shutdown.** On an error, Ctrl-C or SIGTERM every Harbor gets SIGTERM at once and they share one deadline (120 s); what is
+  left is killed. Further signals are ignored while it cleans up. A trial's subnet is given back only when its process group is gone.
+- **Endpoint and failures.** The endpoint is checked after a trial, at most every 60 s. Five jobs in a row that give no
+  result, or whose sandbox cannot be started, stop the run.
 
 Harbor gives each trial a docker network, and Docker takes its address from the daemon's default pools. A shared host can
 use them up ("all predefined address pools have been fully subnetted"). With Harbor 0.27.0 on docker, the trials therefore take
@@ -58,9 +67,15 @@ the runner writes (`<run>/harbor/networks/`). It sets the address range of the t
 their own compose files are still refused. The Docker daemon is not reconfigured.
 
 - Pick a range that no network or route on the host uses: `ip route` and `docker network inspect $(docker network ls -q)`.
-  The run skips slots that overlap one and stops if fewer than `n_concurrent` remain.
-- A slot is leased with a file lock (`$TMPDIR/agentlab-subnet-locks`) while a trial uses it, so runs on one host never share a
-  slot. Two runs need a range with room for both.
+  Slots that overlap one are skipped, checked again each time a slot is leased, and the run stops before it starts if fewer than
+  `n_concurrent` remain.
+- Slots are taken in turn, not lowest first. If a trial's sandbox cannot start (Harbor's "Docker compose command failed"), its
+  subnet is not used again in that run.
+- A slot is leased with a file lock while a trial uses it. The lock is named after the subnet and lives in
+  `/tmp/agentlab-subnet-locks` (fixed, mode 1777, not `$TMPDIR`), so runs on one host that use the same /28 never share it, even
+  with different pools. Runs of other users need that directory to be writable for them; otherwise the run stops with an error.
+  Nothing outside agentlab knows about these locks: another tool that creates networks in the range is only noticed by
+  the check above.
 - Harbor removes a trial's network when the trial ends. `trial_subnets: null` leaves the choice to Docker; Harbor 0.25.0 always does.
 - The sandbox still reaches the endpoint on the docker gateway (172.17.0.1) from these subnets.
 

@@ -5,8 +5,10 @@ shared host can run out of ("all predefined address pools have been fully subnet
 trial instead gets a fixed /28 of `runner.trial_subnets`, given to its default network by a compose overlay
 that this module writes and that carries nothing else. The Docker daemon is not configured.
 
-A subnet is leased with a file lock for as long as a trial uses it, so concurrent runs on the same host never
-share one. Slots that overlap a network or a route that already exists are skipped.
+A subnet is leased with a file lock for as long as a trial uses it. The lock is named after the subnet
+and lives in a fixed directory, so runs on one host never share a subnet, whatever their pools.
+Slots that overlap a network or a route that already exists are skipped, and are checked again
+when they are leased.
 """
 
 from __future__ import annotations
@@ -16,7 +18,8 @@ import ipaddress
 import json
 import os
 import subprocess
-import tempfile
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -26,7 +29,7 @@ from agent_harness_lab.errors import ConfigError
 PREFIX = 28
 """16 addresses: the gateway, the egress sidecar and room to spare (the main container shares the sidecar)."""
 type Network = ipaddress.IPv4Network
-_LOCKS = Path(tempfile.gettempdir()) / "agentlab-subnet-locks"
+_LOCKS = Path("/tmp/agentlab-subnet-locks")  # noqa: S108 - not $TMPDIR: every session and run on the host must agree
 
 
 def parse_pool(text: str) -> Network:
@@ -84,34 +87,67 @@ class Lease:
 
 
 class SubnetPool:
-    def __init__(self, pool: Network, busy: list[Network], lock_dir: Path | None = None) -> None:
+    """Hands out the /28s of a pool, one lease each, taking them in turn.
+
+    In turn, so that a slot with something wrong with it (a network left behind, a foreign one) is not
+    the first one every next trial gets; and a slot is checked against the host again when it is leased.
+    """
+
+    def __init__(
+        self,
+        pool: Network,
+        busy: list[Network],
+        lock_dir: Path | None = None,
+        scan: Callable[[], list[Network]] | None = None,
+    ) -> None:
         self.pool = pool
         self._busy = busy
+        self._scan = scan or taken
         self._dir = lock_dir or _LOCKS
-        self._dir.mkdir(mode=0o1777, parents=True, exist_ok=True)
-
-    def _slots(self) -> list[Network]:
-        return list(self.pool.subnets(new_prefix=PREFIX))
+        self._slots = list(pool.subnets(new_prefix=PREFIX))
+        self._next = 0
+        self._bad: set[int] = set()
+        try:
+            self._dir.mkdir(parents=True, exist_ok=True)
+            with suppress(PermissionError):  # somebody else made it: it must already be open to all
+                self._dir.chmod(0o1777)
+        except OSError as exc:
+            raise ConfigError(f"cannot use the subnet lock directory {self._dir}: {exc.strerror}") from exc
 
     def usable(self) -> int:
-        return sum(not any(s.overlaps(b) for b in self._busy) for s in self._slots())
+        return sum(
+            i not in self._bad and not any(s.overlaps(b) for b in self._busy)
+            for i, s in enumerate(self._slots)
+        )
 
     def acquire(self) -> Lease:
-        for index, subnet in enumerate(self._slots()):
-            if any(subnet.overlaps(b) for b in self._busy):
+        self._busy = self._scan()
+        for step in range(len(self._slots)):
+            index = (self._next + step) % len(self._slots)
+            subnet = self._slots[index]
+            if index in self._bad or any(subnet.overlaps(b) for b in self._busy):
                 continue
-            name = f"{self.pool.network_address}-{self.pool.prefixlen}-{index}"
-            fd = os.open(self._dir / name, os.O_RDONLY | os.O_CREAT, 0o666)
-            file = os.fdopen(fd, "rb")
+            # Named by the subnet, so pools that overlap share their locks.
+            path = self._dir / f"{subnet.network_address}_{subnet.prefixlen}.lock"
+            try:
+                file = os.fdopen(os.open(path, os.O_RDONLY | os.O_CREAT, 0o666), "rb")
+            except OSError as exc:
+                raise ConfigError(f"cannot open the subnet lock {path}: {exc.strerror}") from exc
             try:
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 file.close()
                 continue
+            self._next = index + 1
             return Lease(index, subnet, file)
         raise ConfigError(
             f"no free /{PREFIX} left in {self.pool}: another run holds them, or the range is in use"
         )
+
+    def discard(self, lease: Lease) -> None:
+        """The trial could not start on this subnet: do not use it again in this run."""
+        self._bad.add(lease.index)
+        lease.release()
 
 
 def overlay(subnet: Network) -> str:

@@ -307,6 +307,12 @@ job = json.loads(pathlib.Path(sys.argv[3]).read_text())
 base = json.loads(pathlib.Path({fixture!r}).read_text())
 if mode == "crash":
     print("boom"); sys.exit(7)
+if mode in ("nostart", "nostart-first"):
+    ov = job["environment"].get("extra_docker_compose")
+    if mode == "nostart" or (ov and "10.231.8.0/28" in pathlib.Path(ov[0]).read_text()):
+        msg = "Docker compose command failed for x"
+        base["exception_info"] = dict(exception_type="RuntimeError", exception_message=msg)
+        base.update(agent_execution=None, verifier_result=None)
 if mode == "slow":
     ev = pathlib.Path(__file__).with_name("events")
     with ev.open("a") as f: f.write("+\\n")
@@ -856,12 +862,93 @@ def test_a_run_gives_every_trial_its_own_subnet(
     run_dir = run_evaluation(EvalConfig.model_validate(data))
     assert Manifest.read(run_dir).runtime["trial_subnets"] == "10.231.8.0/24"
     assert peak(fake / "events") == 4
-    overlays = {j["environment"]["extra_docker_compose"][0] for j in jobs(run_dir)}
-    assert len(overlays) == 4  # twelve trials, four slots, each slot reused by whichever trial came next
+    overlays = [j["environment"]["extra_docker_compose"][0] for j in jobs(run_dir)]
+    assert len(set(overlays)) == 12  # slots are taken in turn, so twelve trials use twelve of the sixteen
     subnets = {
         yaml.safe_load(Path(o).read_text())["networks"]["default"]["ipam"]["config"][0]["subnet"]
         for o in overlays
     }
-    assert subnets == {f"10.231.8.{16 * i}/28" for i in range(4)}
-    pool = SubnetPool(parse_pool("10.231.8.0/24"), [], tmp_path / "locks")
+    assert subnets <= {f"10.231.8.{16 * i}/28" for i in range(16)} and len(subnets) == 12
+    pool = SubnetPool(parse_pool("10.231.8.0/24"), [], tmp_path / "locks", scan=lambda: [])
     assert str(pool.acquire().subnet) == "10.231.8.0/28"  # every lease was given back
+
+
+def docker_run(tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> Path:
+    real_output = harbor._output
+    monkeypatch.setattr(
+        harbor, "_output", lambda command, env: "29" if command[0] == "docker" else real_output(command, env)
+    )
+    monkeypatch.setattr(networks, "taken", lambda: [])
+    monkeypatch.setattr(networks, "_LOCKS", tmp_path / "locks")
+    monkeypatch.setattr(harbor, "_running_names", lambda: [])
+    (fake / "mode").write_text(mode)
+    (fake / "version").write_text("0.27.0")
+    data = harbor_dict(tasks, tmp_path / "runs", fake, n_attempts=2)
+    data["runner"] = {
+        **data["runner"],
+        "version": "0.27.0",
+        "environment": "docker",
+        "trial_subnets": "10.231.8.0/24",
+    }
+    return run_evaluation(EvalConfig.model_validate(data))
+
+
+def test_a_subnet_that_cannot_start_a_trial_is_not_used_again(
+    tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = docker_run(tasks, tmp_path, fake, monkeypatch, "nostart-first")
+    results = read_results(run_dir)
+    assert sorted(r.outcome.value for r in results) == ["infra_error"] + ["solved"] * 11
+    used = [j["environment"]["extra_docker_compose"][0] for j in jobs(run_dir)]
+    assert sum(o.endswith("10.231.8.0-28.yaml") for o in used) == 1
+
+
+def test_a_run_whose_sandboxes_never_start_stops(
+    tasks: Path, tmp_path: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(RunError, match="could not start 5 trials in a row"):
+        docker_run(tasks, tmp_path, fake, monkeypatch, "nostart")
+
+
+def test_every_job_is_stopped_at_once_and_its_subnet_kept_until_it_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(harbor, "_STOP_S", 1.0)
+    pool = SubnetPool(parse_pool("10.231.8.0/24"), [], tmp_path, scan=lambda: [])
+    stubborn = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+    started = [
+        harbor._Job(
+            None,  # type: ignore[arg-type]
+            tmp_path,
+            subprocess.Popen([sys.executable, "-c", stubborn], start_new_session=True),  # noqa: S603
+            tmp_path / "log",
+            tmp_path,
+            None,
+            pool.acquire(),
+        )
+        for _ in range(4)
+    ]
+    time.sleep(0.5)  # let them install the handler
+    begun = time.monotonic()
+    harbor._stop_all(started)
+    assert time.monotonic() - begun < 4  # one shared deadline, not four
+    assert all(job.process.poll() is not None and job.lease is None for job in started)
+    # The four slots are free again: the rest of the round, then the first ones.
+    assert [str(pool.acquire().subnet) for _ in range(12)][:1] == ["10.231.8.64/28"]
+    assert {str(pool.acquire().subnet) for _ in range(4)} == {f"10.231.8.{16 * i}/28" for i in range(4)}
+
+
+def test_directory_names_that_collide_are_refused(tasks: Path, tmp_path: Path, fake: Path) -> None:
+    from types import SimpleNamespace
+
+    def spec(dataset: str, task_id: str) -> Any:
+        return SimpleNamespace(
+            dataset=dataset,
+            attempt=1,
+            harness=SimpleNamespace(name="oracle"),
+            task=SimpleNamespace(task_id=task_id),
+        )
+
+    harbor._check_names([spec("a b", "t"), spec("a b", "u"), spec("c", "t")])
+    with pytest.raises(ConfigError, match="same directory name"):
+        harbor._check_names([spec("a b", "t"), spec("a_b", "t")])

@@ -19,7 +19,7 @@ def net(text: str) -> networks.Network:
 
 
 def test_slots_are_distinct_leases_until_released(tmp_path: Path) -> None:
-    pool = SubnetPool(parse_pool("10.231.0.0/24"), [], tmp_path)
+    pool = SubnetPool(parse_pool("10.231.0.0/24"), [], tmp_path, scan=lambda: [])
     leases = [pool.acquire() for _ in range(16)]
     assert [str(lease.subnet) for lease in leases[:3]] == [
         "10.231.0.0/28",
@@ -35,13 +35,14 @@ def test_slots_are_distinct_leases_until_released(tmp_path: Path) -> None:
 
 def test_two_pools_on_one_lock_dir_never_share_a_slot(tmp_path: Path) -> None:
     """Concurrent runs on a host: the second run takes the next slot."""
-    first = SubnetPool(parse_pool("10.231.0.0/16"), [], tmp_path).acquire()
-    second = SubnetPool(parse_pool("10.231.0.0/16"), [], tmp_path).acquire()
+    first = SubnetPool(parse_pool("10.231.0.0/16"), [], tmp_path, scan=lambda: []).acquire()
+    second = SubnetPool(parse_pool("10.231.0.0/16"), [], tmp_path, scan=lambda: []).acquire()
     assert first.subnet != second.subnet
 
 
 def test_slots_that_overlap_something_that_exists_are_skipped(tmp_path: Path) -> None:
-    pool = SubnetPool(parse_pool("10.231.0.0/24"), [net("10.231.0.16/29"), net("10.231.0.200/32")], tmp_path)
+    busy = [net("10.231.0.16/29"), net("10.231.0.200/32")]
+    pool = SubnetPool(parse_pool("10.231.0.0/24"), busy, tmp_path, scan=lambda: busy)
     assert pool.usable() == 14
     taken = {pool.acquire().subnet for _ in range(14)}
     assert net("10.231.0.16/28") not in taken and net("10.231.0.192/28") not in taken
@@ -102,3 +103,48 @@ def test_job_config_carries_the_overlay(tmp_path: Path) -> None:
     assert body["environment"]["extra_docker_compose"] == [str(tmp_path / "o.yaml")]
     assert "extra_docker_compose" not in harbor.job_config(config, {}, [], "n", tmp_path)["environment"]
     json.dumps(body)
+
+
+def test_slots_rotate_and_are_checked_again_when_leased(tmp_path: Path) -> None:
+    busy: list[networks.Network] = []
+    pool = SubnetPool(parse_pool("10.231.0.0/26"), [], tmp_path, scan=lambda: busy)
+    first = pool.acquire()
+    first.release()
+    assert pool.acquire().subnet == net("10.231.0.16/28")  # not the lowest free one again
+    busy.append(net("10.231.0.32/28"))  # something appeared on the next slot since the run began
+    assert pool.acquire().subnet == net("10.231.0.48/28")
+
+
+def test_a_discarded_slot_is_not_leased_again(tmp_path: Path) -> None:
+    pool = SubnetPool(parse_pool("10.231.0.0/26"), [], tmp_path, scan=lambda: [])
+    bad = pool.acquire()
+    pool.discard(bad)
+    assert pool.usable() == 3
+    seen = {pool.acquire().subnet for _ in range(3)}
+    assert bad.subnet not in seen and len(seen) == 3
+
+
+def test_pools_that_overlap_share_their_locks(tmp_path: Path) -> None:
+    wide = SubnetPool(parse_pool("10.231.0.0/16"), [], tmp_path, scan=lambda: [])
+    narrow = SubnetPool(parse_pool("10.231.0.0/24"), [], tmp_path, scan=lambda: [])
+    held = wide.acquire()
+    assert held.subnet == net("10.231.0.0/28") and narrow.acquire().subnet == net("10.231.0.16/28")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["10.231.0.0_28.lock", "10.231.0.16_28.lock"]
+
+
+def test_the_lock_directory_does_not_depend_on_tmpdir(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    code = "from agent_harness_lab.evaluation import networks; print(networks._LOCKS)"
+    env = {**os.environ, "TMPDIR": str(tmp_path / "elsewhere")}
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)  # noqa: S603
+    assert out.stdout.strip() == "/tmp/agentlab-subnet-locks"  # noqa: S108
+
+
+def test_an_unusable_lock_directory_is_a_clear_error(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with pytest.raises(ConfigError, match="subnet lock directory"):
+        SubnetPool(parse_pool("10.231.0.0/24"), [], blocker / "locks", scan=lambda: [])
