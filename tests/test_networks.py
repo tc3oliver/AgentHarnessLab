@@ -53,6 +53,27 @@ def test_the_overlay_carries_a_subnet_and_nothing_else() -> None:
     assert document == {"networks": {"default": {"ipam": {"config": [{"subnet": "10.231.4.16/28"}]}}}}
 
 
+def test_the_forwarder_is_a_fixed_unprivileged_tcp_forward_on_the_trial_network() -> None:
+    upstream = (ipaddress.IPv4Address("172.17.0.1"), 8100)
+    document = yaml.safe_load(networks.overlay(net("10.231.4.16/28"), upstream))
+    assert document["networks"] == {"default": {"ipam": {"config": [{"subnet": "10.231.4.16/28"}]}}}
+    assert list(document["services"]) == [networks.PROXY_HOST]
+    service = document["services"][networks.PROXY_HOST]
+    assert service == {
+        "image": "${EGRESS_CONTROL_SIDECAR_IMAGE_NAME}",
+        "entrypoint": ["/bin/gost"],
+        "command": ["-L", "tcp://:8100/172.17.0.1:8100"],
+        "restart": "unless-stopped",
+        "networks": ["default"],  # explicit, so Harbor keeps it out of the sidecar's namespace
+        "cap_drop": ["ALL"],
+        "read_only": True,
+        "security_opt": ["no-new-privileges:true"],
+        "mem_limit": "128m",
+        "pids_limit": 64,
+    }
+    assert "networks" not in yaml.safe_load(networks.overlay(None, upstream))
+
+
 @pytest.mark.parametrize("pool", ["10.231.0.0/29", "10.231.0.1/24", "fd00::/64", "nonsense"])
 def test_bad_pools_are_rejected(pool: str) -> None:
     with pytest.raises(ValueError, match="trial_subnets"):
@@ -157,3 +178,11 @@ def test_a_failed_rescan_keeps_the_previous_snapshot(tmp_path: Path) -> None:
     busy = [ipaddress.IPv4Network("10.231.8.0/28")]
     pool = SubnetPool(parse_pool("10.231.8.0/27"), busy, tmp_path, scan=broken)
     assert pool.acquire().subnet == ipaddress.IPv4Network("10.231.8.16/28")
+
+
+def test_a_shared_overlay_is_replaced_whole_and_leaves_no_temp_file(tmp_path: Path) -> None:
+    target = tmp_path / "no-subnet.yaml"
+    for text in ("a: 1\n", "b: 2\n"):
+        networks.write_overlay(target, text)
+        assert target.read_text() == text
+    assert [p.name for p in tmp_path.iterdir()] == ["no-subnet.yaml"]

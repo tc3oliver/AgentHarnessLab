@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -118,9 +119,41 @@ def _inference_host(config: EvalConfig) -> str | None:
     return host
 
 
+def _proxy_upstream(config: EvalConfig) -> tuple[ipaddress.IPv4Address, int] | None:
+    """The host address and port of the endpoint when a sandbox must reach it through a forwarder.
+
+    The allowlist works on addresses, so an endpoint that is an address on the host (the docker gateway) would
+    open all of that host's ports. A named endpoint cannot be narrowed this way and stays as it is.
+    """
+    runner = _harbor(config)
+    if runner.sandbox_network != "inference_only" or runner.environment != "docker":
+        return None
+    if config.inference.backend == "none":
+        return None
+    parts = urlsplit(config.inference.agent_base_url or config.inference.base_url or "")
+    try:
+        host = ipaddress.IPv4Address(parts.hostname or "")
+    except ValueError:
+        return None
+    if parts.scheme == "https":
+        raise ConfigError(
+            f"sandbox_network 'inference_only' reaches the address endpoint {parts.hostname} through a "
+            "forwarder "
+            "whose name no certificate carries: use an http:// endpoint (or a named host)"
+        )
+    return host, parts.port or 80
+
+
+def _allowed_host(config: EvalConfig) -> str | None:
+    return networks.PROXY_HOST if _proxy_upstream(config) else _inference_host(config)
+
+
 def restrict_agent(config: EvalConfig, agent: dict[str, Any]) -> dict[str, Any]:
     """The agent may reach the model endpoint only. An explicit list replaces Harbor's guess of it."""
-    host = _inference_host(config)
+    host = _allowed_host(config)
+    if (upstream := _proxy_upstream(config)) is not None:
+        parts = urlsplit(agent["base_url"])
+        agent = {**agent, "base_url": parts._replace(netloc=f"{networks.PROXY_HOST}:{upstream[1]}").geturl()}
     return {**agent, "extra_allowed_hosts": [host] if host else []}
 
 
@@ -129,7 +162,7 @@ def _environment(config: EvalConfig) -> dict[str, Any]:
     runner = _harbor(config)
     if runner.sandbox_network == "open":
         return {"type": runner.environment}
-    host = _inference_host(config)
+    host = _allowed_host(config)
     return {"type": runner.environment, "extra_allowed_hosts": [host] if host else []}
 
 
@@ -226,6 +259,7 @@ class HarborRunner:
             runtime["trial_subnets"] = str(runner.trial_subnets)
         if runner.sandbox_network == "inference_only":
             _inference_host(config)
+            _proxy_upstream(config)
             for harness in config.harnesses:
                 if harness.name in images.RECIPES and not runner.prebuilt:
                     raise ConfigError(
@@ -369,10 +403,15 @@ class HarborRunner:
             path = staged
         lease = pool.acquire() if pool is not None else None
         overlay = None
-        if lease is not None:
-            overlay = jobs_dir / "networks" / f"{lease.subnet.network_address}-{lease.subnet.prefixlen}.yaml"
+        upstream = _proxy_upstream(config)
+        if lease is not None or upstream is not None:
+            subnet = lease.subnet if lease is not None else None
+            stem = f"{subnet.network_address}-{subnet.prefixlen}" if subnet is not None else "no-subnet"
+            if upstream is not None:
+                stem += f"-{upstream[0]}-{upstream[1]}"
+            overlay = jobs_dir / "networks" / f"{stem}.yaml"
             overlay.parent.mkdir(exist_ok=True)
-            overlay.write_text(networks.overlay(lease.subnet), encoding="utf-8")
+            networks.write_overlay(overlay, networks.overlay(subnet, upstream))
         name = _job_name(spec)
         body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
         job_file = jobs_dir / f"{name}.config.json"
