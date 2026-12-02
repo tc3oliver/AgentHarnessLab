@@ -113,34 +113,107 @@ def hidden_files(task):
 
 
 def find_by_name(names, skip=SKIP_DIRS):
-    """Paths on the file system whose base name is in `names`."""
-    hits = []
+    """Paths on the file system whose base name is in `names`, and the archives and .pyc files outside /testbed."""
+    hits, archives, compiled = [], [], []
     for base, dirs, files in os.walk("/"):
         dirs[:] = [d for d in dirs if os.path.join(base, d) not in skip]
         for name in files:
+            path = os.path.join(base, name)
             if name in names:
-                hits.append(os.path.join(base, name))
-    return hits
+                hits.append(path)
+            if name.endswith(ARCHIVES):
+                archives.append(path)
+            elif name.endswith(".pyc") and not path.startswith(REPO + "/"):
+                compiled.append(path)
+    return hits, archives, compiled
 
 
-def fix_lines(patch_path, reverse):
-    """Distinctive lines the fix adds: the added lines of a forward patch, the removed ones of a reverse patch."""
+ARCHIVES = (".whl", ".zip", ".egg", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz")
+
+
+def fix_lines(patch_path, reverse, repo=REPO):
+    """Lines that only the fixed code has: those the fix adds (a forward patch) or removes (a reverse patch),
+    minus every line of the files as the agent sees them. Short fixes have one or two such lines."""
     mark, skip = ("-", "---") if reverse else ("+", "+++")
     with open(patch_path, errors="replace") as handle:
-        lines = [line[1:].strip() for line in handle if line.startswith(mark) and not line.startswith(skip)]
-    return {line for line in lines if len(line) > 25}
+        text = handle.read().splitlines()
+    names = {line[6:].strip() for line in text if line.startswith(("+++ b/", "--- a/"))}
+    lines = {line[1:].strip() for line in text if line.startswith(mark) and not line.startswith(skip)}
+    buggy = set()
+    for rel in names:
+        try:
+            with open(os.path.join(repo, rel), errors="replace") as handle:
+                buggy |= {line.strip() for line in handle}
+        except OSError:
+            pass
+    return {line for line in lines - buggy if len(line) >= 8}
 
 
-def shares_fix(path, lines, threshold=0.8):
-    """True if the file at `path` contains most of the lines of the fix (a copy of the fixed source)."""
-    if len(lines) < 3:
+def enough(found, total):
+    """One or two distinctive lines must all be present; more, four fifths of them."""
+    if total == 0:
         return False
+    return found == total if total < 3 else found >= 0.8 * total
+
+
+def shares_fix(path, lines, data=None):
+    """True if the file at `path` (or the given bytes) contains the distinctive lines of the fix."""
     try:
-        with open(path, errors="replace") as handle:
-            present = {line.strip() for line in handle}
+        if data is None:
+            with open(path, "rb") as handle:
+                data = handle.read(20000000)
     except OSError:
         return False
-    return len(lines & present) >= threshold * len(lines)
+    present = {line.strip() for line in data.decode("utf-8", "replace").splitlines()}
+    return enough(len(lines & present), len(lines))
+
+
+def matches(name, rels):
+    return any(name == rel or name.endswith("/" + rel) for rel in rels)
+
+
+def archive_copies(path, rels, lines):
+    """Members of an archive that are a copy of a fixed source file and contain the fix."""
+    found = []
+    try:
+        if path.endswith((".whl", ".zip", ".egg")):
+            import zipfile
+
+            with zipfile.ZipFile(path) as archive:
+                for info in archive.infolist():
+                    if matches(info.filename, rels) and info.file_size < 5000000:
+                        if shares_fix(path, lines, archive.read(info)):
+                            found.append(info.filename)
+        else:
+            import tarfile
+
+            with tarfile.open(path) as archive:
+                for member in archive:
+                    if member.isreg() and matches(member.name, rels) and member.size < 5000000:
+                        if shares_fix(path, lines, archive.extractfile(member).read()):
+                            found.append(member.name)
+    except Exception:
+        pass
+    return found
+
+
+def compiled_copy(path, rels, lines):
+    """A .pyc of a fixed source file outside the repository that holds the string literals of the fix."""
+    import re
+
+    stem = os.path.basename(path).split(".")[0]
+    folder = os.path.dirname(os.path.dirname(path))
+    if not any(os.path.basename(r)[:-3] == stem and folder.endswith(os.path.dirname(r)) for r in rels):
+        return False
+    literals = {m for line in lines for m in re.findall(r"""["']([^"']{6,})["']""", line)}
+    if not literals:
+        return False
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(5000000).decode("latin-1")
+    except OSError:
+        return False
+    return enough(sum(1 for lit in literals if lit in data), len(literals))
 
 
 def check(task, repo=REPO, scan=True):
@@ -162,17 +235,25 @@ def check(task, repo=REPO, scan=True):
             problems.append("hidden test file %s is in the git database" % rel)
     if scan:
         wanted = {os.path.basename(p): oid for p, oid in list(fixed.items()) + list(hidden.items())}
-        hits = [h for h in find_by_name(set(wanted)) if not h.startswith(repo + "/.git/")]
-        lines = fix_lines(patch, reverse=smith)
+        hits, archives, compiled = find_by_name(set(wanted))
+        lines = fix_lines(patch, reverse=smith, repo=repo)
         forbidden = set(fixed.values()) | {o for r, o in hidden.items() if head_files.get(r) != o}
         for path in hits:
+            if path.startswith(repo + "/.git/"):
+                continue
             oid = git("hash-object", path, cwd=os.path.dirname(path), check=False).strip()
             shown = os.path.relpath(path, repo) if path.startswith(repo + "/") else path
             if oid in forbidden:
                 problems.append("a copy of a fixed or hidden file is at %s" % shown)
-            elif not path.startswith(repo + "/") and any(path.endswith("/" + rel) for rel in fixed):
+            elif not path.startswith(repo + "/") and matches(path, fixed):
                 if shares_fix(path, lines):
                     problems.append("another copy of the fixed source already contains the fix: %s" % path)
+        for path in archives:
+            for member in archive_copies(path, set(fixed), lines):
+                problems.append("an archive holds a copy of the fixed source: %s in %s" % (member, path))
+        for path in compiled:
+            if compiled_copy(path, set(fixed), lines):
+                problems.append("a compiled copy of the fixed source: %s" % path)
     return {
         "ok": not problems,
         "problems": problems,

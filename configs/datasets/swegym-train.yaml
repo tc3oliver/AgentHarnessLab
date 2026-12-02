@@ -3,13 +3,15 @@ source: {type: local, path: /data3/users/oliver/experiments/agentlab/datasets/ou
 split: train
 license: MIT
 redistributable: false
-tasks_hash: sha256:e376284fda6bfd50ceb8e0f7abb5bcc235d2568a36ce47a82d634cc89f2b2ba2
+tasks_hash: sha256:b69604da60034c896e9401dc4db58acb44ed39d51a6446347a1b990562964ee0
 notes: >-
   2176 tasks, 10 repositories, from SWE-Gym/SWE-Gym @ bb94ed9e39bb. Harbor tasks built by
   configs/datasets/swe-train/prepare.py (not in git; rebuild it, the hash must match). Repositories of
   SWE-bench Pro, Terminal-Bench 2.1 and devbench, copyleft repositories, repositories whose environment cannot
   verify a task, and tasks that need a rebuild or have no image are removed (counts in docs/DATASETS.md).
-  The agent sees one commit with no history, tags or other refs, and the verifier needs no network, so the
-  tasks run under sandbox_network inference_only. The dataset licence is MIT (card); every task embeds code of an
+  The agent sees one commit with no history, tags or other refs, and the verifier grades in a fresh container
+  of the same image (no network) from the files the agent changed, so the tasks run under sandbox_network
+  inference_only and a root agent cannot tamper with the grading. Keep n_concurrent at 8 or lower on a host
+  whose docker address pools are nearly used up. The dataset licence is MIT (card); every task embeds code of an
   upstream repository under that repository's own licence (repo-licenses.tsv). Not redistributed.
   Checks that were run, and their limits, are listed in docs/DATASETS.md.

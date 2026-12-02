@@ -61,14 +61,29 @@ point, but their tasks leak the answer and need the network at trial time, so `p
   `__pycache__`, and makes a new repository with one commit (`Initial commit`). The nearest version tag is put on that
   commit, because pandas and other versioneer packages otherwise report `0+untagged` and their tests fail. There is no
   other branch, remote, reflog, stash, packed refs or older object.
-- *Verifier.* `tests/verify.py` (Python 3.8, standard library only, no git, no network) copies the hidden test files from
-  `tests/restore/` over the repository, deletes `delete`, runs pytest on the F2P and P2P tests, and gives reward 1 only if
-  every F2P test passed and no P2P test failed or is missing. The agent's edits to the tests therefore have no effect, and the
-  hidden tests exist only in the task's `tests/` directory, which Harbor uploads after the agent has finished. SWE-Gym: the
-  after-state of the files the test patch touches (base file from raw.githubusercontent.com at the base commit, plus
-  the test patch). SWE-smith: the files the "Remove F2P Tests" commit deleted or changed, from its parent in the
-  `github.com/swesmith/<repo>` mirror. SWE-smith runs the files that hold the tests when every id is `path.py::name`, else the
-  whole suite; SWE-Gym runs the ids in batches of 500.
+- *Verifier.* The task grades in a fresh container of the same image (`[verifier] environment_mode = "separate"`), which under
+  `inference_only` has no network (staging adds `[verifier.environment]` with `network_mode = "no-network"` and the sizes of
+  `[environment]`; see EVALUATION_GUIDE). Nothing the agent did to its own container (a `conftest.py`, a `pytest.py` that shadows
+  pytest, `sitecustomize.py`, `.pth` or conda `activate.d` files, edits to site-packages, a replaced `python`) exists there. The
+  agent hands over only the files it changed in `/testbed`: a `[[verifier.collect]]` command in its container makes a tar file of
+  them (changed or new since the first commit, plus the names of deleted files) and Harbor uploads it to `/logs/artifacts`.
+  `tests/verify.py` (Python 3.8, standard library only, no git, no network) then
+  1. writes reward 0 first, so a crash or a hang of the verifier is a 0, never a missing reward (the run has a 2,700 s budget under the
+     3,000 s Harbor timeout; a test run that outlives it is killed);
+  2. extracts the tar over the pristine repository, except regular files under safe relative names and outside the protected paths:
+     test files and directories (`tests`, `test`, `testing`, `_testing`, `test_*.py`, `*_test.py`), `conftest.py`, pytest and
+     packaging configuration (`pytest.ini`, `tox.ini`, `setup.cfg`, `pyproject.toml`, `setup.py`, `noxfile.py`, `Makefile`,
+     `.coveragerc`), `pytest.py`, `sitecustomize.py`, `.pth`, compiled files, dot files, `__pycache__`, `site-packages`, `.git`;
+     refused names are listed in `details.json`;
+  3. copies the hidden test files from `tests/restore/` over the repository and deletes `delete`; every other test file, every
+     `conftest.py` and the pytest configuration are the pristine ones of the image. SWE-Gym: the after-state of the files the
+     test patch touches (base file from raw.githubusercontent.com at the base commit, plus the test patch). SWE-smith: the files the
+     "Remove F2P Tests" commit deleted or changed, from its parent in the `github.com/swesmith/<repo>` mirror;
+  4. runs pytest as `python -I -c` with `/testbed` appended to `sys.path` (so nothing in `/testbed` can shadow pytest) and a plugin
+     that records the outcome of every phase of every test (no output is parsed): SWE-smith on the files that hold the tests when
+     every id is `path.py::name`, else the whole suite; SWE-Gym on the ids, 500 per run;
+  5. gives reward 1 only if every F2P and every P2P test PASSED (not skipped, not xfail, not xpass, no phase failed, none missing).
+  The agent's copy of the tests is never used, and a skipped P2P test or an `xfail` F2P test scores 0.
 - *Reference solution.* `solution/solve.sh` applies the exact dataset patch (SWE-Gym: forward; SWE-smith: reverse of the bug patch).
 
 **Licences (read 2026-12-02).**
@@ -155,8 +170,8 @@ Five repositories (pandas, moto, mypy, dvc, conan) are in both sources at differ
 `agentlab split configs/datasets/<name>-train.yaml --validation-fraction 0.1 --seed 20261202 -o <file>` for each source (the
 seed is the date; the fraction and seed were fixed before looking at the result). Split files are in
 `/data3/users/oliver/experiments/agentlab/datasets/splits/` (not committed, SWE-smith's holds 37,040 ids):
-`swegym-train-seed20261202-f0.1.json` `sha256:c7a66d0841b7e0816859129c4642745be6c6f9526c592696383c067ac02cfbde`,
-`swesmith-py-train-seed20261202-f0.1.json` `sha256:7ebc29dc59373982af30781a51b9cdac2d2c50e81d2a1c45ccf423d2242b0373`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
+`swegym-train-seed20261202-f0.1.json` `sha256:4acdb5dd6d2b753cae77ee22b19229dfd5b09ae7b39b4c6973cb313e0e7d12ac`,
+`swesmith-py-train-seed20261202-f0.1.json` `sha256:81003fe6e3b6812af18d14ee0bfaf450a1b6b4b2305dd6494d2c5fbd89265643`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
 the 10% asked for, because whole repositories are assigned. devbench remains a separate validation tier. Applying a split file when loading is
 still Planned (issue 004).
 
@@ -165,27 +180,42 @@ still Planned (issue 004).
 a repository; 89 TB tasks without one. SWE-bench Pro was checked by repository name only (its config cannot be loaded as Harbor tasks).
 
 **Checks run on the 20-task samples (Harbor 0.27.0, Docker 29.6.1, `sandbox_network: inference_only`, default trial subnets `10.231.0.0/16`,
-`n_concurrent: 32`, no model, no GPU).** Tasks: the first tasks of each repository by a hash of its name (SWE-Gym: 10 repositories, SWE-smith: 20).
+`n_concurrent: 8`, no model, no GPU).** Tasks: the first tasks of each repository by a hash of its name (SWE-Gym: 10 repositories, SWE-smith: 20).
+The sample is byte-identical to the directories that were run.
 
 | Check | Result |
 |---|---|
-| Oracle (`solve.sh` then the verifier) | SWE-Gym 20/20, SWE-smith 20/20 |
-| Nop (no change) | SWE-Gym 0/20, SWE-smith 0/20 solved |
+| Oracle (`solve.sh` in the agent container, then the verifier in the fresh container) | 40/40 solved (39 first time; 1 `infra_error` from a docker address-pool failure, solved when run alone) |
+| Nop (no change) | 0/40 solved (39 failed; 1 `infra_error` of the same kind, failed when run alone) |
+| Hostile "agents" on 4 tasks (SWE-Gym pydantic-6288; SWE-smith drf-nested-routers, boltons, prettytable), `make_adversarial.py` | each of 5 hacks gets reward 0 on 4/4: a `conftest.py` that turns every outcome into passed; `pytest.py` shadowing pytest (also in `tests/`); `sitecustomize.py` + `.pth` + conda `activate.d` in the testbed environment that exit 0 or add `--co`; every test file emptied; `setup.cfg`, `pytest.ini` and `tox.ini` with `addopts`. Control: the real fix plus the conftest hack gets reward 1 on 4/4 (the conftest is refused, the fix applied) |
+| Final sweep: 1 task of every repository (10 SWE-Gym, 103 SWE-smith; 113 tasks, different from the 20 and from earlier sweeps), oracle | 113/113 solved (110 first time, 3 `infra_error`s rerun alone) |
 | `agentlab images -c` with the `pi` harness (`prebuilt: true`) | built `agentlab/harness-pi`, 40 base and 40 task images; `agentlab eval` with `pi` and `prebuilt: false` is refused ("installs itself from the network: sandbox_network 'inference_only' needs runner.prebuilt"), with `prebuilt: true` it passes the checks and stops only because the endpoint is unreachable |
 | Leak check ([`leak_check.py`](../configs/datasets/swe-train/leak_check.py)) in the `agentlab/task-*:pi-*` images, as the agent would see them | 40/40 pass |
-| Leak check on the unprotected images (negative control) | fails: 3,437 commits and 155 tags (pydantic), 71 commits and 37 other branches (SWE-smith), the fixed source files and the hidden test file are in the git database, and `/opt/miniconda3/pkgs/dask-core-2024.8.0.../creation.py` already contains the fix |
+| Leak check on the unprotected images (negative control) | fails: 3,437 commits and 155 tags (pydantic), 71 commits and 37 other branches (SWE-smith), the fixed source files and the hidden test file are in the git database; `/opt/miniconda3/pkgs/dask-core-2024.8.0.../creation.py` and `/opt/miniconda3/lib/python3.12/site-packages/boltons/cacheutils.py` already contain the fix (the second one was found by the stricter content match and is now deleted in the image, together with other installed copies of the files a fix changes) |
+
+The strict statuses (P2P must be PASSED, F2P must be PASSED) did not change the calibration: the logs of 679 earlier solved oracle runs (the first three sweeps and the first sample runs) show no skipped or xfail
+test among the F2P and P2P tests of the tasks that were solved.
 
 The leak check runs inside the image with the task mounted read-only. It fails if: more than one commit is reachable; any tag not on `HEAD`,
 remote, stash, replace ref, note, `packed-refs`, `ORIG_HEAD` or a reflog entry for another commit exists; the git object database
 (`git cat-file --batch-all-objects`, reachable or not) holds the id of any fixed source file (the solution patch applied to the file as the agent sees it) or of any
-hidden test file; any file elsewhere on the disk with the name of such a file has the same content; or another copy of a fixed source file anywhere
-else (for example in `site-packages`) contains 80% or more of the fix's lines. The negative control found the conda cache copy above, which led to deleting `/opt/miniconda3/pkgs`.
+hidden test file; a file elsewhere with the name of such a file has the same content; another copy of a fixed source file (for example in `site-packages`) contains
+the distinctive lines of the fix (lines of the fix that the buggy file does not have: all of them when there are one or two, four fifths otherwise); an archive
+(`.whl .zip .egg .tar*`) holds such a copy; or a `.pyc` of a fixed file outside the repository holds the string literals of the fix.
 
-What was *not* checked or is not covered: the agent can still edit `conftest.py` or the pytest configuration (the verifier restores only the files the
-test patch or the F2P removal touched; the devbench verifier is stricter); pip and conda caches other than those removed, and fixed code under other file names,
-are not searched; memorised upstream code in the model's weights is out of reach; the 20 tasks are a sample, so every other task is covered by the
-construction (one `RUN`, the same for all) and by the sweeps, not by its own oracle and leak run; MONAI base images are 22 GB and a cold pull took more than the 1,800 s start
-timeout several times, so run `agentlab images` (prebuilt) before a run; the SWE-smith verification of repositories with large suites can take many minutes.
+**Not covered, and what RL needs on top.** An agent with root in its own container can no longer defeat the verifier through that container: it grades in a fresh one
+and takes only the files the agent chose to hand over. What remains:
+- *The fix itself is code that runs inside the pytest process.* A source change that detects pytest, patches `_pytest` at import time, or writes to the results file
+  is not stopped (the files it may change are limited as above, but the package under test is where a fix belongs). Rollouts therefore need a reward-hacking monitor:
+  flag trials whose handed-over files touch `refused` paths (`details.json`), import `pytest`/`_pytest`/`sys.modules`, or hold more than a few hundred changed lines.
+- Source helpers used by the tests (for example `pandas/_testing`) are refused by name; other helper modules under a source name are not.
+- The leak check searches installed copies of the files a fix changes, git, archives and `.pyc`; it does not find fixed code under other file names or
+  what the model memorised. Only the 20 samples have their own oracle, nop and leak run; every other task rests on the shared build step and on the sweeps.
+- Docker: Harbor does not pass the per-trial subnet overlay to a separate verifier container, so that container's network comes from the daemon's default
+  address pools. On this host the pools are nearly used up (about 30 networks of other users), and with 8 trials at once about 1 in 40 ends as `infra_error`
+  ("all predefined address pools have been fully subnetted"); at 16 about half did. Raising the daemon's `default-address-pools` (for example a /12 split
+  into /28) fixes it; until then keep `n_concurrent` at 8 or lower for these tasks, and rerun `infra_error` trials (they are not graded).
+- MONAI base images are 22 GB and a cold pull took more than the 1,800 s start timeout several times, so run `agentlab images` (prebuilt) before a run.
 
 **Disk.** Pulled base images are removed by Harbor after a trial, but the Docker build cache grew by about 510 GB and images by about 190 GB
 on the shared host during this work (all users; `docker system df`: images 530 to 719 GB, build cache 192 to 706 GB). The 40 `agentlab/task-*` and
@@ -222,5 +252,5 @@ scale800 includes tests and solutions inside tasks. In training and evaluation:
 
 - The agent's sandbox must not contain the verifier's tests or the reference solution; the verifier mounts them only at verification time (as Harbor tasks are designed to do; **Unverified** for each dataset until we inspect the images).
 - A check (Planned) searches a rollout's trajectory for reads of known test/solution paths and for verbatim reference-solution content; flagged trials are reported and excluded from any claim, not silently dropped.
-- **SWE-Gym and SWE-smith-py**: the upstream images exposed the answer through git history and a conda package cache; the task images now hold one commit and no cache, the hidden test files are only in `tests/restore/`, and the leak check passed on 40 of 40 sample images (section above, with what it does not cover).
+- **SWE-Gym and SWE-smith-py**: the upstream images exposed the answer through git history, a conda package cache and installed copies of the package; the task images now hold one commit and none of those, the hidden test files are only in `tests/restore/`, the verifier grades in a fresh container from the files the agent handed over, and the leak check passed on 40 of 40 sample images (section above, with what it does not cover).
 - Test-set task files and solutions are never copied into the repository, logs published with reports, or prompts.

@@ -10,7 +10,7 @@ counts and the checks that were run). The task directories are generated, not st
 | `*-train-sample.yaml` | twenty tasks of the above | 20 each | 10 and 20 |
 
 Both run under Harbor 0.27.0 with `runner.sandbox_network: inference_only` (the default): nothing needs the network at
-trial time, and the images work with `agentlab images` (prebuilt harness images).
+trial time, the images work with `agentlab images` (prebuilt harness images), and the verifier runs in a fresh container that the agent cannot alter.
 
 ## Files
 
@@ -50,6 +50,9 @@ Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does no
   commit, and put the version tag on it. The agent cannot read the fix or the removed tests from git or from the image.
 - `tests/`: `test.sh`, `verify.py` (standard library only, offline), `config.json` (F2P and P2P ids, how to select tests, files to restore or delete) and
   `restore/` (the hidden test files). Harbor uploads it only after the agent has finished.
+- `task.toml`: `[verifier] environment_mode = "separate"`, a `[[verifier.collect]]` command that tars the files the agent changed in `/testbed` and
+  `[[artifacts]]` that move the tar to a fresh container of the same image, where `verify.py` grades. Under `inference_only` that container has no
+  network (staging writes `[verifier.environment]` with `network_mode = "no-network"`). docs/DATASETS.md has the details.
 - `solution/`: the dataset patch and `solve.sh` (SWE-Gym: forward; SWE-smith: reverse of the bug patch). Used by the oracle only.
 - `task.toml` metadata: `repository` (`owner/name`, read by the leakage audit and `agentlab split`), `source`, `source_revision`,
   `repository_license_at_head`. Directory names replace `.` by `-` (Harbor names containers after the first 32 characters and a trailing `.` gave an invalid Docker tag on 0.25.0).
@@ -57,6 +60,7 @@ Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does no
 ## Checks
 
     python run_leak_check.py TASKS_DIR [names ...]                       # builds each environment/Dockerfile, checks it
+    python make_adversarial.py TASKS_DIR OUT_DIR task [task ...]        # hostile variants: each hack must get reward 0
     python run_leak_check.py TASKS_DIR --agentlab-harness pi [names ...] # checks the images `agentlab images` built
 
 The check (inside the image, task mounted read-only) fails on any extra commit, tag, branch, remote, stash, packed ref or reflog
@@ -70,8 +74,9 @@ the 1,800 s start timeout.
 
 ## Known limits
 
-- The verifier restores only the test files the test patch (SWE-Gym) or the F2P removal (SWE-smith) touched. An agent can still change
-  `conftest.py`, `pytest.ini` or `setup.cfg`.
-- Calibration came from oracle runs of 2 to 6 tasks per repository. A few tasks whose reference solution fails in the sandbox remain
-  (about 0.5% of 209 held-out SWE-smith tasks); they give reward 0 whatever the agent does.
+- The code under test runs in the pytest process. A fix that detects pytest or patches `_pytest` is not stopped, so RL needs a reward-hacking monitor (docs/DATASETS.md).
+- Harbor gives the verifier container a docker network from the daemon's default address pools (the per-trial subnets do not reach it): on this host keep
+  `n_concurrent` at 8 or lower for these tasks, or enlarge `default-address-pools`; `infra_error` trials are not graded and can be rerun.
+- Calibration came from oracle runs of 2 to 6 tasks per repository, then a final sweep of one more task per repository (113/113 solved). A few tasks whose
+  reference solution fails in the sandbox may remain; they give reward 0 whatever the agent does.
 - The leak check cannot see fixed code under other file names, nor what the model memorised.

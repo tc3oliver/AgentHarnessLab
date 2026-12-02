@@ -24,7 +24,7 @@ task_names:
   - pyutils__line_profiler-a646bf0f-combine_file__uplcxzyi
   - seatgeek__thefuzz-8a05a3ee-combine_file__x1rot2xe
   - tobymao__sqlglot-036601ba-func_pm_ctrl_shuffle__l9vtnz6k
-tasks_hash: sha256:8a984f1be78ea5bdb3ae514fdfd46ce092d9ee2ea56a9a4ce960966f1517278e
+tasks_hash: sha256:52e38f58d83d80c988f029eeac0629aa98300d5e6c957c958cfcefdc1fe2cdae
 notes: >-
   Twenty tasks of swesmith-py-train spread over 20 repositories (the first tasks of each repository by a hash of
   the name), the ones the oracle, nop, leak and image checks in docs/DATASETS.md ran on. Never a result set.

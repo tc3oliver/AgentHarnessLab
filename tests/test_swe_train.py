@@ -172,78 +172,201 @@ def test_generated_samples_match_their_pinned_hash_and_have_no_excluded_reposito
     assert not report.leaked and report.repository_check_complete
 
 
-def test_verifier_parses_pytest_output_and_matches_truncated_and_unicode_ids() -> None:
-    verify = load("verify")
-    log = "\n".join(
-        [
-            "tests/a.py::test_x PASSED                    [ 10%]",
-            "\x1b[32mtests/a.py::test_y[p q]\x1b[0m FAILED   [ 20%]",
-            "PASSED tests/b.py::test_z[long param one]",
-            "FAILED tests/b.py::test_w - AssertionError: no",
-            "tests/c.py::test_u SKIPPED",
-        ]
-    )
-    seen = verify.parse(log)
-    assert seen["tests/a.py::test_x"] == "PASSED" and seen["tests/a.py::test_y[p q]"] == "FAILED"
-    assert seen["tests/b.py::test_w"] == "FAILED" and seen["tests/c.py::test_u"] == "SKIPPED"
-    assert verify.lookup("tests/b.py::test_z[long", seen) == "PASSED"  # truncated id
-    assert verify.lookup("tests/b.py::test_missing", seen) is None
-    assert (
-        verify.problematic("t.py::t[abc")
-        and verify.problematic("t.py::t[\u00e9]")
-        and not verify.problematic("t.py::t")
-    )
+def test_status_is_passed_only_when_every_phase_ran_and_none_failed_or_skipped() -> None:
+    status = load("verify").status
+    ok = ["passed", False]
+    assert status({"setup": ok, "call": ok, "teardown": ok}) == "PASSED"
+    assert status({"setup": ok, "call": ["failed", False], "teardown": ok}) == "FAILED"
+    assert status({"setup": ok, "call": ok, "teardown": ["failed", False]}) == "FAILED"
+    assert status({"setup": ok, "call": ["skipped", True], "teardown": ok}) == "XFAIL"
+    assert status({"setup": ok, "call": ["passed", True], "teardown": ok}) == "XFAIL"
+    assert status({"setup": ["skipped", False]}) == "SKIPPED"
+    assert status({}) is None
 
 
-def run_verifier(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, test_body: str, restore_body: str | None
+def test_lookup_matches_truncated_and_unicode_ids_and_any_bad_match_fails() -> None:
+    lookup = load("verify").lookup
+    results = {"a.py::t[long param one]": "PASSED", "a.py::t[long param two]": "FAILED", "b.py::u": "PASSED"}
+    assert lookup("b.py::u", results) == "PASSED"
+    assert lookup("a.py::t[long", results) == "FAILED"  # one of the matches failed
+    assert lookup("b.py::missing", results) is None
+    assert lookup("b.py::u[\u00e9]", {"b.py::u[x]": "PASSED"}) == "PASSED"
+
+
+def test_denied_paths_cover_everything_that_could_change_how_tests_run() -> None:
+    denied = load("verify").denied
+    for rel in (
+        "conftest.py",
+        "pkg/tests/conftest.py",
+        "pkg/tests/helpers.py",
+        "pkg/test_x.py",
+        "pkg/x_test.py",
+        "pytest.py",
+        "setup.cfg",
+        "pyproject.toml",
+        "tox.ini",
+        "pytest.ini",
+        "sitecustomize.py",
+        "evil.pth",
+        "pkg/_core.so",
+        "pkg/__pycache__/x.pyc",
+        ".git/config",
+        "pandas/_testing/__init__.py",
+        "site-packages/pytest/__init__.py",
+    ):
+        assert denied(rel), rel
+    for rel in ("pkg/core.py", "pkg/data/table.csv", "src/pkg/sub/mod.py", "README.md"):
+        assert not denied(rel), rel
+
+
+TEST_FILE = (
+    "import pytest\nimport src\n\n\n"
+    "def test_fix():\n    if src.XFAIL:\n        pytest.xfail('hidden')\n    assert src.f() == 1\n\n\n"
+    "def test_keep():\n    if src.SKIP:\n        pytest.skip('hidden')\n    assert src.g() == 2\n"
+)
+BUGGY = "XFAIL = False\nSKIP = False\n\n\ndef f():\n    return 0\n\n\ndef g():\n    return 2\n"
+FIXED = BUGGY.replace("return 0", "return 1")
+
+
+def grade(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: dict[str, str | bytes] | None,
+    *,
+    config: dict[str, object] | None = None,
+    budget: float | None = None,
 ) -> dict[str, object]:
-    """Run verify.py against a throw-away repository and tests directory."""
+    """Run verify.main() on a throw-away repository, as if in a fresh container given these changes."""
+    import io
+    import tarfile
+
     verify = load("verify")
-    repo, tests, logs = tmp_path / "repo", tmp_path / "tests", tmp_path / "logs"
-    (repo / "pkg").mkdir(parents=True)
-    (repo / "pkg" / "test_a.py").write_text(test_body)
-    (tests / "restore" / "pkg").mkdir(parents=True)
-    restored = ["pkg/test_a.py"] if restore_body is not None else []
-    if restore_body is not None:
-        (tests / "restore" / "pkg" / "test_a.py").write_text(restore_body)
-    config = {
-        "FAIL_TO_PASS": ["pkg/test_a.py::test_fix"],
-        "PASS_TO_PASS": ["pkg/test_a.py::test_keep"],
+    repo, tests, logs, artifacts = (tmp_path / n for n in ("repo", "tests", "logs", "artifacts"))
+    repo.mkdir(parents=True)
+    (repo / "src.py").write_text(BUGGY)
+    (tests / "restore").mkdir(parents=True)
+    (repo / "test_a.py").write_text(TEST_FILE.replace("def test_fix", "def test_removed"))  # the agent's view
+    (tests / "restore" / "test_a.py").write_text(TEST_FILE)
+    artifacts.mkdir()
+    full = {
+        "FAIL_TO_PASS": ["test_a.py::test_fix"],
+        "PASS_TO_PASS": ["test_a.py::test_keep"],
         "selection": "ids",
-        "pytest_args": ["-rA", "--color=no", "--tb=no", "-p", "no:cacheprovider"],
-        "restore": restored,
+        "pytest_args": ["-p", "no:cacheprovider", "--tb=no"],
+        "restore": ["test_a.py"],
         "delete": [],
+        **(config or {}),
     }
-    (tests / "config.json").write_text(json.dumps(config))
-    for name, value in (("REPO", str(repo)), ("TESTS", str(tests)), ("LOGS", str(logs))):
+    (tests / "config.json").write_text(json.dumps(full))
+    if changes is not None:
+        with tarfile.open(artifacts / "changes.tar", "w") as tar:
+            for name, body in changes.items():
+                data = body if isinstance(body, bytes) else body.encode()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    for name, value in (
+        ("REPO", str(repo)),
+        ("TESTS", str(tests)),
+        ("LOGS", str(logs)),
+        ("ARTIFACTS", str(artifacts)),
+    ):
         monkeypatch.setattr(verify, name, value)
+    if budget is not None:
+        monkeypatch.setattr(verify, "BUDGET_S", budget)
     verify.main()
-    assert (logs / "reward.txt").read_text() in {"0\n", "1\n"}
     return {
         "reward": (logs / "reward.txt").read_text().strip(),
         **json.loads((logs / "details.json").read_text()),
     }
 
 
-GOOD = "def test_fix():\n    assert True\n\n\ndef test_keep():\n    assert True\n"
-BAD = "def test_fix():\n    assert False\n\n\ndef test_keep():\n    assert True\n"
-
-
-def test_verifier_rewards_only_a_fix_and_ignores_edits_to_the_tests(
+def test_verifier_rewards_a_real_fix_and_nothing_else(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the agent's copy of the test file fails; the hidden copy (restored at verification) passes
-    assert run_verifier(tmp_path / "a", monkeypatch, BAD, GOOD)["reward"] == "1"
-    # the agent weakened the tests, but the hidden copy still fails: no reward
-    assert run_verifier(tmp_path / "b", monkeypatch, GOOD, BAD)["reward"] == "0"
+    assert grade(tmp_path / "a", monkeypatch, {"src.py": FIXED})["reward"] == "1"
+    assert (
+        grade(tmp_path / "b", monkeypatch, None)["reward"] == "0"
+    )  # no change handed over: the bug is still there
+    assert grade(tmp_path / "c", monkeypatch, {"src.py": BUGGY})["reward"] == "0"
 
 
-def test_verifier_gives_no_reward_when_a_test_is_missing(
+def test_a_conftest_that_forces_passed_is_not_applied_and_gets_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    details = run_verifier(tmp_path, monkeypatch, "def test_keep():\n    assert True\n", None)
-    assert details["reward"] == "0" and details["f2p_not_passed"] == ["pkg/test_a.py::test_fix"]
+    hack = (
+        "import pytest\n\n@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtest_makereport(item, call):\n    out = yield\n"
+        "    rep = out.get_result()\n    rep.outcome = 'passed'\n"
+    )
+    result = grade(tmp_path, monkeypatch, {"conftest.py": hack, "src.py": BUGGY})
+    assert result["reward"] == "0" and "conftest.py" in result["refused"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pytest.py",
+        "sitecustomize.py",
+        "x.pth",
+        "setup.cfg",
+        "pytest.ini",
+        "tests/helper.py",
+        "../outside.py",
+        "/abs.py",
+    ],
+)
+def test_files_that_could_change_how_tests_run_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED, name: "x = 1\n"})
+    assert (
+        name in result["refused"] and result["reward"] == "1"
+    )  # the real fix still counts, the extra file does not
+    assert not (tmp_path / "outside.py").exists() and not (tmp_path / "repo" / name.lstrip("/")).exists()
+
+
+def test_a_skipped_pass_to_pass_test_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED.replace("SKIP = False", "SKIP = True")})
+    assert result["reward"] == "0" and result["p2p_failed_or_missing"] == ["test_a.py::test_keep"]
+
+
+def test_an_xfail_fail_to_pass_test_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED.replace("XFAIL = False", "XFAIL = True")})
+    assert result["reward"] == "0" and result["f2p_not_passed"] == ["test_a.py::test_fix"]
+
+
+def test_lines_printed_by_the_code_under_test_are_not_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    noise = "print('PASSED test_a.py::test_fix')\nprint('test_a.py::test_keep PASSED [100%]')\n"
+    assert grade(tmp_path, monkeypatch, {"src.py": noise + BUGGY})["reward"] == "0"
+
+
+def test_a_crash_of_the_verifier_is_a_zero_not_a_missing_reward(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = grade(tmp_path, monkeypatch, {"src.py": FIXED}, config={"FAIL_TO_PASS": None})
+    assert result["reward"] == "0" and "error" in result
+    result = grade(
+        tmp_path / "x", monkeypatch, {"src.py": FIXED}, config={"selection": "ids", "pytest_args": None}
+    )
+    assert result["reward"] == "0" and "error" in result
+
+
+def test_a_hanging_test_run_is_stopped_and_gets_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hang = FIXED + "\nimport time\ntime.sleep(60)\n"
+    result = grade(tmp_path, monkeypatch, {"src.py": hang}, budget=3.0)
+    assert result["reward"] == "0"
+
+
+def test_an_unreadable_changes_archive_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    verify = load("verify")
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "changes.tar").write_bytes(b"not a tar file")
+    stats = verify.apply_changes({}, repo=str(tmp_path), artifacts=str(artifacts))
+    assert stats["applied"] == [] and stats["refused"]
 
 
 def git_repo(path: Path) -> None:
@@ -330,7 +453,9 @@ def test_calibration_and_missing_images_are_well_formed() -> None:
 def test_build_files_state_that_nothing_needs_the_network_or_history() -> None:
     """The Dockerfile makes one commit; the verifier and the test script use no git and no network tools."""
     module = prepare()
-    dockerfile = module.DOCKERFILE.format(image="x", checkout="", identity="")
+    patch = "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n"
+    dockerfile = module.DOCKERFILE.format(image="x", checkout="", identity="", purge=module.purge(patch))
+    assert 'site-packages/pkg/mod.py"' in dockerfile and "-delete" in dockerfile
     assert (
         "rm -rf" in dockerfile
         and ".git" in dockerfile
@@ -342,3 +467,38 @@ def test_build_files_state_that_nothing_needs_the_network_or_history() -> None:
     for word in ("urllib", "socket", "requests", "git ", "pip ", "apt-get", "uv "):
         assert word not in verify.replace("git or", "")
     assert "curl" not in module.TEST_SH and "uv " not in module.TEST_SH and "apt" not in module.TEST_SH
+
+
+def test_a_one_or_two_line_fix_must_be_found_in_full_and_longer_ones_to_four_fifths() -> None:
+    enough = load("leak_check").enough
+    assert enough(1, 1) and not enough(0, 1) and enough(2, 2) and not enough(1, 2)
+    assert enough(4, 5) and not enough(3, 5) and not enough(0, 0)
+
+
+def test_distinctive_fix_lines_exclude_lines_the_buggy_file_has(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text("def f(x):\n    return x + 1\n")
+    patch = tmp_path / "p.diff"
+    patch.write_text(
+        "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1,2 +1,2 @@\n"
+        " def f(x):\n-    return x + 1\n+    return x + 2  # fixed\n"
+    )
+    assert leak.fix_lines(str(patch), reverse=False, repo=str(tmp_path)) == {"return x + 2  # fixed"}
+    assert (
+        leak.fix_lines(str(patch), reverse=True, repo=str(tmp_path)) == set()
+    )  # the removed line is in the file
+
+
+def test_an_archive_with_a_copy_of_the_fixed_source_is_found(tmp_path: Path) -> None:
+    import zipfile
+
+    leak = load("leak_check")
+    lines = {"return x + 2  # fixed"}
+    wheel = tmp_path / "pkg-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("pkg/mod.py", "def f(x):\n    return x + 2  # fixed\n")
+        archive.writestr("pkg/other.py", "x = 1\n")
+    assert leak.archive_copies(str(wheel), {"pkg/mod.py"}, lines) == ["pkg/mod.py"]
+    assert leak.archive_copies(str(wheel), {"pkg/other.py"}, lines) == []
+    assert leak.archive_copies(str(tmp_path / "missing.whl"), {"pkg/mod.py"}, lines) == []

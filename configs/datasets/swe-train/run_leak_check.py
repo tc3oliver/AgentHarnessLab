@@ -26,11 +26,12 @@ def run(args: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def agentlab_image(task: str, harness: str) -> str | None:
-    """The `agentlab images` image of a task for a harness (`agentlab/task-<task>:<harness>-<hash>`)."""
-    listing = run(["docker", "images", "--format", "{{.Repository}}:{{.Tag}}"]).stdout.split()
+    """The newest `agentlab images` image of a task for a harness."""
+    listing = run(["docker", "images", "--format", "{{.CreatedAt}}|{{.Repository}}:{{.Tag}}"]).stdout
     prefix = f"agentlab/task-{re.sub('[^a-z0-9]+', '-', task.lower()).strip('-')}:{harness}-"
-    found = [name for name in listing if name.startswith(prefix)]
-    return found[0] if found else None
+    pairs = (line.split("|", 1) for line in listing.splitlines())
+    found = sorted((p for p in pairs if p[1].startswith(prefix)), reverse=True)
+    return found[0][1] if found else None
 
 
 def check_task(task: Path, image: str | None, keep: bool) -> dict[str, object]:

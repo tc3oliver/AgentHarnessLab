@@ -42,8 +42,8 @@ HERE = Path(__file__).resolve().parent
 GYM_DIR = "SWE-Gym__SWE-Gym"
 SMITH_DIR = "SWE-bench__SWE-smith-py"
 SMITH_ID = re.compile(r"^swesmith/(?P<owner>.+?)__(?P<name>.+)\.[0-9a-f]{8}$")
-SMITH_PYTEST = ["--disable-warnings", "--color=no", "--tb=no", "--verbose"]
-GYM_PYTEST = ["-rA", "--color=no", "-p", "no:pretty", "--tb=no", "--disable-warnings"]
+SMITH_PYTEST = ["--disable-warnings", "--tb=no", "-o", "cache_dir=/tmp/pytest-cache"]
+GYM_PYTEST = ["-p", "no:pretty", "--tb=no", "--disable-warnings", "-o", "cache_dir=/tmp/pytest-cache"]
 GIT_IDENTITY = ["-c", "user.name=swe-train", "-c", "user.email=swe-train@invalid"]
 
 
@@ -157,16 +157,38 @@ WORKDIR /testbed
 # stash, so the fix cannot be read from git. The conda package cache goes too: it can hold a later release
 # of the package under test, fix included. The nearest version tag is put back on the one commit because
 # packages that take their version from git (pandas, versioneer) otherwise report 0+untagged. Everything
-# is done at build time; trials need no network.
+# is done at build time; trials need no network. Installed copies of the files the fix changes are deleted too
+# (the base conda environment can carry a later release of the package: boltons, for example).
 RUN set -eu; \\
 {checkout}    tag=$(git describe --tags --abbrev=0 2>/dev/null || true); \\
     find . -name __pycache__ -type d -prune -exec rm -rf {{}} + ; rm -rf .pytest_cache .git; \\
     rm -rf /opt/miniconda3/pkgs /root/.cache/pip /root/.cache/uv /root/.conda/pkgs; \\
-    git init -q -b main; git add -A; \\
+{purge}    git init -q -b main; git add -A; \\
     git {identity} commit -q -m "Initial commit"; \\
     if [ -n "$tag" ]; then git tag "$tag"; fi; \\
     mkdir -p /logs
 """
+
+
+def purge(patch: str) -> str:
+    """Shell lines that delete installed copies (and their bytecode) of the Python files a patch changes."""
+    names = sorted({m["b"] for m in DIFF_FILE.finditer(patch) if m["b"].endswith(".py")})
+    safe = [n for n in names if re.fullmatch(r"[A-Za-z0-9_./-]+", n)]
+    expression = []
+    for rel in safe:
+        folder, _, name = rel.rpartition("/")
+        for root in ("site-packages", "dist-packages"):
+            expression.append(f'-path "*/{root}/{rel}"')
+            expression.append(
+                f'-path "*/{root}/{folder + "/" if folder else ""}__pycache__/{name[:-3]}.*.pyc"'
+            )
+    if not expression:
+        return ""
+    joined = " -o ".join(expression)
+    roots = "/opt /usr /root /home /var"
+    return f"    find {roots} -xdev -type f \\( {joined} \\) -delete 2>/dev/null || true; \\\n"
+
+
 SMITH_CHECKOUT = "    git fetch -q origin; git checkout -q {instance_id}; \\\n"
 
 TEST_SH = """#!/bin/bash
@@ -176,6 +198,20 @@ source /opt/miniconda3/bin/activate
 conda activate testbed
 python /tests/verify.py
 """
+
+
+COLLECT = (
+    "mkdir -p /logs/artifacts; cd /testbed || exit 0; "
+    "root=$(git rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1); "
+    '{ git diff --name-only --no-renames -z --diff-filter=AMT "$root" 2>/dev/null; '
+    "git ls-files -o --exclude-standard -z 2>/dev/null; } | sort -z -u | "
+    "tar --null -T - -cf /logs/artifacts/changes.tar 2>/dev/null; "
+    'git diff --name-only --no-renames -z --diff-filter=D "$root" 2>/dev/null | tr "\\0" "\\n" '
+    "> /logs/artifacts/deleted.txt; true"
+)
+"""What the agent's container hands to the verifier: the files changed since the first commit, as a tar
+file, and the names of deleted ones. The agent controls this output and can only make it smaller or
+different, which is a submission like any other: nothing from the agent's container is run by the verifier."""
 
 
 def task_toml(source: str, iid: str, repository: str, revision: str, licence: str | None, heavy: bool) -> str:
@@ -196,7 +232,17 @@ def task_toml(source: str, iid: str, repository: str, revision: str, licence: st
         "schema_version": "1.0",
         "task": {"name": f"swe-train/{source.split('/')[-1].lower()}__{iid.lower()}"[:120]},
         "metadata": meta,
-        "verifier": {"timeout_sec": 3000.0},
+        "verifier": {
+            "timeout_sec": 3000.0,
+            # Graded in a fresh container of the task image (no network under inference_only); the agent's
+            # container only hands over the files it changed.
+            "environment_mode": "separate",
+            "collect": [{"command": COLLECT, "timeout_sec": 600.0}],
+        },
+        "artifacts": [
+            {"source": "/logs/artifacts/changes.tar", "destination": "changes.tar"},
+            {"source": "/logs/artifacts/deleted.txt", "destination": "deleted.txt"},
+        ],
         "agent": {"timeout_sec": 3000.0},
         "environment": {
             "build_timeout_sec": 1800.0,
@@ -336,6 +382,7 @@ def build_smith(
                 ),
                 problem=row["problem_statement"],
                 dockerfile=DOCKERFILE.format(
+                    purge=purge(patch),
                     image=row["image_name"],
                     checkout=SMITH_CHECKOUT.format(instance_id=iid),
                     identity=" ".join(GIT_IDENTITY),
@@ -465,7 +512,9 @@ def build_gym(hf: Path, cache: Path, out: Path, ids: list[str], revision: str) -
                     "SWE-Gym/SWE-Gym", iid, row["repo"], revision, table.get(row["repo"].lower()), True
                 ),
                 problem=row["problem_statement"],
-                dockerfile=DOCKERFILE.format(image=image, checkout="", identity=" ".join(GIT_IDENTITY)),
+                dockerfile=DOCKERFILE.format(
+                    image=image, checkout="", identity=" ".join(GIT_IDENTITY), purge=purge(row["patch"])
+                ),
                 config={
                     "instance_id": iid,
                     "FAIL_TO_PASS": list(row["FAIL_TO_PASS"]),
