@@ -11,7 +11,7 @@
 # can then load or unload adapters, and evaluation trials hold that key, so use LORA_DIR only with BRIDGE=0 and
 # never on a server that evaluation sandboxes reach directly. The monitoring proxy refuses these paths.
 set -euo pipefail
-: "${VLLM_API_KEY:?}" "${MODEL_DIR:?}" "${RENDER:?e.g. renderD184}"
+: "${VLLM_API_KEY:?}" "${MODEL_DIR:?}" "${RENDER:?render node of an IDLE GPU, e.g. renderD168; see RESEARCH_PROGRESS.md Environment status}"
 IMAGE=vllm/vllm-openai-rocm@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
 bus=$(basename "$(readlink -f "/sys/class/drm/$RENDER/device")")
 busy=$(cat "/sys/bus/pci/devices/$bus/mem_info_vram_used")
