@@ -63,27 +63,33 @@ never committed.
 - **Why:** in `hard-r1`/`hard-r2` the agents could reach PyPI and GitHub, and base Pi fetched upstream tablib in all 13
   `tablib-dbf-df-ods` trials (see the tablib entry below). PR #13 made `inference_only` the default; `hard-r3` repeats `hard-r2` with it.
   Plan: `devbench/cfg/hard-r3.PLAN.md` (same hypotheses as `hard-r2`).
-- **First attempt, aborted 08:13 UTC** (`runs/hard-r3-aborted-netpool`, `-adapter-`): Docker's default address pools were used up, since every trial
-  has its own network and 29 networks already existed on the host; the 9 results recorded are all infra errors. Fixed by PR #15 (a /28 per
-  trial from `10.231.0.0/16`, concurrent trials across attempts).
+- **First attempt, started 08:13 UTC and aborted** (`runs/hard-r3-aborted-netpool`, `runs/hard-r3-adapter-aborted-netpool`): Docker's default address
+  pools were used up (every trial has its own network, and the host's pools were nearly full). The base run recorded 9 results and its manifest stayed `running`;
+  the adapter run recorded 57 and ended `failed` at 08:18:42. Of the 66 results, 61 are infra errors (all say the address pools were exhausted), 4 solved and 1
+  failed (all five adapter). Fixed by PR #15 (a /28 per trial from `10.231.0.0/16`, concurrent trials across attempts). `hard-r3.PLAN.md` was amended after
+  this attempt and before the rerun (it names PR #15 and `3c3934b`); its hypotheses and success rule were not changed.
 - **Rerun** (`runs/hard-r3`, `runs/hard-r3-adapter`, configs `cfg/hard-r3*.yaml`, code `3c3934b`, 09:01-09:50 UTC): 200 trials, no infra or
-  verifier errors, so the pipeline works: sandboxes had no internet and the per-trial subnets held up. **The result is invalid.** Both
-  configs ran 64 trials at once on one vLLM server, 128 agents together, and trials were about 13 times slower than in `hard-r2`:
+  verifier errors, so the pipeline works: sandboxes had no internet and the per-trial subnets held up. This code predates the forwarder of PR #16, so every
+  port of 172.17.0.1 was still reachable from a sandbox (no internet is still true). **The result is invalid.** Both
+  configs ran 64 trials at once on one vLLM server, 128 agents together, and the median trial was about 13 times slower than in `hard-r2` for base (about 8 times for the adapter):
 
-| | Solved / 100 | Timeouts (1800 s) | Median trial |
+| | Solved / 100 | Unsolved timeouts (trials that hit the 1800 s limit) | Median trial |
 |---|---|---|---|
-| `hard-r2` base / adapter (4 in flight each) | 85 / 84 | 0 / 1 | 108 s / 111 s |
-| `hard-r3` base / adapter (64 in flight each) | 54 / 76 | 32 / 16 | 1405 s / 892 s |
+| `hard-r2` base / adapter (4 in flight each) | 85 / 84 | 0 / 1 (0 / 1) | 108 s / 111 s |
+| `hard-r3` base / adapter (64 in flight each) | 54 / 76 | 32 / 16 (36 / 23) | 1405 s / 892 s |
 
-  A timeout then measures the queue, and the base model, which needs more turns, loses more of them, so the base-versus-adapter gap here
+  Some trials hit the limit and were still solved (4 of 36 base, 7 of 23 adapter). A timeout then measures the queue, and the base model, which needs more turns, loses more of them, so the base-versus-adapter gap here
   (22 solved) is mostly that bias. 10 of 10 base and 6 of 10 adapter `tablib-dbf-df-ods` trials timed out. No CI is reported: neither H1 nor H2 is evaluated.
 - **Lesson:** 8 trials in flight on one vLLM server (`hard-r2`) gave normal trial times, 128 did not. `hard-r4` tries 16 (8 per config)
   and its gate decides whether that is still valid. `n_concurrent: 64` is a ceiling for the runner, not a number to start a shared
   single-GPU evaluation with.
-- **`hard-r4` (the same configs, `n_concurrent` 8 each; plan `devbench/cfg/hard-r4.PLAN.md`).** Validity gate before any hypothesis: timeouts
-  at most 5% per condition and a median trial at most twice that of `hard-r2` (216 s).
+- **`hard-r4`** (`devbench/cfg/hard-r4.yaml` and `hard-r4-adapter.yaml`: the `hard-r3` configs with only `n_concurrent` changed, 64 to 8 each; plan
+  `devbench/cfg/hard-r4.PLAN.md`; code `3c3934b`, so also before PR #16). Validity gate before any hypothesis: timeouts at most 5% per condition and a median trial
+  at most twice that of `hard-r2` (216 s). "Timeouts" means trials that hit the 1800 s limit whatever their outcome, the stricter count (clarification written 14:26 UTC,
+  before any relaunch result was read; the threshold is unchanged).
   - **First attempt, stopped:** started 09:51:08 UTC (`runs/hard-r4-aborted-sigterm`, `runs/hard-r4-adapter-aborted-sigterm`). Both processes got SIGTERM
-    (rc 143) at 10:30:08 UTC from a pattern-based `pkill` run from another session; the project's code did not send it (`logs/hard-r4*-aborted-sigterm.time`).
+    (rc 143, `logs/hard-r4*-aborted-sigterm.time`) at 10:30:08 UTC. Another agent ran `pkill -TERM -f "agentlab eval -c"` to stop its own oracle run and the
+    pattern matched these processes (the "Restart" section of `hard-r4.PLAN.md`); the project's code did not send it.
     31 base and 36 adapter trials had finished (30 and 33 solved; median 317 s and 232 s). That is a part of the run, not analysed, and not pooled.
   - **Relaunched** 2026-12-02 14:18 UTC (`runs/hard-r4`, `runs/hard-r4-adapter`, the same configs and code).
   - **Result: pending.** *To be filled in when the runs finish: the validity gate, then H1 (paired 95% bootstrap CI over tasks) and H2.*
@@ -102,7 +108,7 @@ never committed.
 - **`tablib-dbf-yaml-rst`** (a `pass` in `DbfRecord.__init__`, a deleted `yaml.safe_load` assignment, `lpad = sep - ' '` in the RST grid).
   Base 13/13, adapter 6/13. All 7 adapter failures had DBF and YAML right and the RST `lpad` wrong: `' ' + sep` in 3, `sep` in 3, both `lpad` and
   `rpad` set to `sep` in 1. Base chose `sep + ' '` in all 13. Only that value passes the hidden doctest; the others are plausible and the suite cannot tell.
-- **Pattern:** the adapter explores less and commits sooner (15-38 calls against 28-114). That wins where base fails by over-exploring, and loses
+- **Pattern:** the adapter explores less and commits sooner (15-38 tool calls against 28-114, from `results.jsonl`). That wins where base fails by over-exploring, and loses
   where verifying against the existing tests would have decided: base read `tests/` in 10 of 13 trials on the RST task, the adapter in 1 of 7 failures and 4 of 6 successes.
 - **A leak, in both rounds:** the sandbox had internet. Base ran `pip download`, `git clone` or `curl` in 13 of 13 `df-ods` trials and 10 of 13 `yaml-rst` trials (upstream tablib wheels,
   version diffs); the adapter in 1 of 13 and 2 of 13. Upstream was not needed for the RST value (base got it without it too), and the diffs were noisy, so the effect on the
