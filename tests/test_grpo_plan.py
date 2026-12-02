@@ -1,4 +1,5 @@
 import ast
+import inspect
 import subprocess
 import sys
 from dataclasses import dataclass, replace
@@ -67,11 +68,18 @@ def test_stop_conditions() -> None:
 
 
 def test_screening_rows() -> None:
-    assert screening_row("t", 2, 0, 1.0) == {"task_id": "t", "attempt": 2, "outcome": "solved", "reward": 1.0}
+    assert screening_row("t", 2, 0, 1.0) == {
+        "task_id": "t",
+        "attempt": 2,
+        "outcome": "solved",
+        "reward": 1.0,
+        "exit_code": 0,
+    }
     assert screening_row("t", 1, 0, 0.0)["outcome"] == "failed"
-    assert (
-        screening_row("t", 1, 1, 1.0)["outcome"] == "infra_error"
-    )  # the server did not report a usable rollout
+    # A graded rollout whose agent timed out (OpenEnv's ok is False) is solved or failed, not infrastructure.
+    row = screening_row("t", 1, 1, 1.0)
+    assert row["outcome"] == "solved" and row["exit_code"] == 1
+    assert screening_row("t", 1, 1, 0.0)["outcome"] == "failed"
     assert screening_row("t", 1, 0, None)["outcome"] == "infra_error"  # no verdict is not a failure
 
 
@@ -219,7 +227,7 @@ def rollout(factory: grpo.LedgeredFactory, *, verify: bool = True) -> None:
         ("ok", "verdict"),
         ("timeout", "verdict"),
         ("create", "none"),
-        ("exit", "none"),
+        ("exit", "verdict"),  # graded, though OpenEnv's ok is False: TRL trains it
         ("raise", "none"),
         ("noreward", "none"),
     ],
@@ -237,13 +245,48 @@ def test_a_rollout_that_finished_but_never_reached_verify_counts_as_none(tmp_pat
     assert list(ledger.recent) == [True]
 
 
-def test_a_session_closed_on_stop_is_not_blamed(tmp_path: Path) -> None:
-    ledger = grpo.RewardLedger(str(tmp_path / "S"))
-    session = grpo.ledgered(lambda: FakeFactory(["raise"]), ledger).create("p")
-    session.close()  # the trainer stops: the live session is closed, then its blocked call fails
-    with pytest.raises(RuntimeError):
-        session.wait_for_completion()
-    assert not ledger.recent
+def test_a_session_closed_during_a_blocked_wait_is_not_blamed(tmp_path: Path) -> None:
+    import threading
+
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), window=2, limit=0.2)
+    release = threading.Event()
+
+    class Blocked(FakeSession):
+        def wait_for_completion(self, timeout_s: float | None = None) -> int:
+            release.wait(5)
+            raise RuntimeError("connection closed")
+
+    factory = FakeFactory([])
+    factory.create = lambda *a, **k: Blocked("raise")  # type: ignore[method-assign]
+    session = grpo.ledgered(lambda: factory, ledger).create("p")
+    errors: list[BaseException] = []
+
+    def wait() -> None:
+        try:
+            session.wait_for_completion()
+        except RuntimeError as exc:
+            errors.append(exc)
+
+    waiter = threading.Thread(target=wait)
+    waiter.start()
+    session.close()  # an orderly stop closes the live session while its call is blocked
+    release.set()
+    waiter.join()
+    assert errors and not ledger.recent and not (tmp_path / "S").exists()
+
+
+def test_the_session_has_every_member_of_the_trainable_protocol(tmp_path: Path) -> None:
+    """TRL checks `isinstance(session, TrainableSession)`; since Python 3.12 that ignores `__getattr__`."""
+    session = grpo.LedgeredSession(FakeSession("ok"), grpo.RewardLedger(str(tmp_path / "S")))
+    for member in ("wait_for_completion", "fetch_training_trace", "fetch_proxy_trace", "verify", "close"):
+        assert callable(inspect.getattr_static(type(session), member))
+    for member in ("initial_messages", "list_tools", "call_tool"):
+        assert callable(inspect.getattr_static(type(session), member))
+    try:
+        from openenv.core.harness.rollout import TrainableSession
+    except ImportError:
+        pytest.skip("openenv is not installed")
+    assert isinstance(session, TrainableSession)
 
 
 def test_forty_percent_sandbox_failures_stop_the_run(tmp_path: Path) -> None:

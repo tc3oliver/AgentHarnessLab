@@ -99,12 +99,15 @@ class PlanStop(TrainerCallback):
 
     def __init__(self, out):
         self.out, self.started = out, time.monotonic()
-        self.longest_step_s, self._step_start = 0.0, None
+        self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
 
     def on_step_begin(self, args, state, control, **kwargs):
         self._step_start = time.monotonic()
 
     def _check(self, state, control):
+        if self.stopped:  # the first reason stands: an orderly stop closes sessions, which must not look like an infra failure
+            control.should_training_stop = True
+            return
         reason = None
         infra = os.path.join(self.out, "STOP_INFRA")
         if os.path.exists(infra):
@@ -113,6 +116,7 @@ class PlanStop(TrainerCallback):
             state.log_history, time.monotonic() - self.started, longest_step_s=self.longest_step_s
         )
         if reason:
+            self.stopped = True
             logging.error("stop condition: %s", reason)
             with open(os.path.join(self.out, "STOPPED"), "w") as f:
                 f.write(reason + "\n")

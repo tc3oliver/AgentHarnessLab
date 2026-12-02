@@ -203,10 +203,15 @@ class RewardLedger:
 class LedgeredSession:
     """A rollout session that reports its outcome to the ledger exactly once.
 
-    No verdict: the session did not start, `wait_for_completion` returned a non-zero exit code or raised
-    (other than the agent's own timeout, which is graded), the server gave no reward, or the rollout finished
-    but never reached `verify` (its capture was rejected, or the trainer failed). Exceptions after `close` are
-    not counted: the trainer closes live sessions when it stops.
+    The verdict is the server's reward at `verify`: a graded rollout counts even if its exit code is not 0 (an
+    agent timeout or an API error after which the verifier still ran; TRL trains it). No verdict: the session
+    did not start, `wait_for_completion` raised (not the agent's own timeout, which is graded), the server
+    gave no reward, or the rollout finished but never reached `verify` (capture rejected). A call still
+    blocked when the trainer closes the session, on an orderly stop, is not counted.
+
+    Every member of OpenEnv's `ResourceSession` and `TrainableSession` is forwarded by an explicit method:
+    TRL's `isinstance(session, TrainableSession)` looks at the class (`inspect.getattr_static` since Python
+    3.12), which `__getattr__` does not satisfy.
     """
 
     def __init__(self, session: Any, ledger: RewardLedger) -> None:
@@ -222,18 +227,17 @@ class LedgeredSession:
         self._ledger.record(verdict)
 
     def wait_for_completion(self, *args: Any, **kwargs: Any) -> int:
-        self._waited = True
         try:
             code = int(self._session.wait_for_completion(*args, **kwargs))
         except TimeoutError:
+            self._waited = True  # graded all the same
             raise
         except BaseException:
             if not self._closed:
                 self._record(False)
             raise
-        if code != 0:
-            self._record(False)
-        return code
+        self._waited = True
+        return code  # not a verdict: `verify` decides
 
     def verify(self, *args: Any, **kwargs: Any) -> Any:
         result = self._session.verify(*args, **kwargs)
@@ -243,8 +247,23 @@ class LedgeredSession:
     def close(self) -> None:
         self._closed = True
         if self._waited:
-            self._record(False)  # finished or failed without a verdict; a no-op after `verify`
+            self._record(False)  # finished without reaching `verify`; a no-op after it
         self._session.close()
+
+    def fetch_training_trace(self, *args: Any, **kwargs: Any) -> Any:
+        return self._session.fetch_training_trace(*args, **kwargs)
+
+    def fetch_proxy_trace(self, *args: Any, **kwargs: Any) -> Any:
+        return self._session.fetch_proxy_trace(*args, **kwargs)
+
+    def initial_messages(self) -> Any:
+        return self._session.initial_messages()
+
+    def list_tools(self) -> Any:
+        return self._session.list_tools()
+
+    def call_tool(self, *args: Any, **kwargs: Any) -> Any:
+        return self._session.call_tool(*args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -296,11 +315,16 @@ def _number(row: dict[str, Any], key: str, default: float = 0.0) -> float:
 def screening_row(task_id: str, attempt: int, exit_code: int, reward: float | None) -> dict[str, Any]:
     """One results.jsonl row of a screening rollout.
 
-    The exit code is the session's (0: the server reported a usable rollout). A rollout without a verdict
-    is an infrastructure error, never a failure: the policy is not blamed for a sandbox that did not start.
+    The outcome comes from the reward alone: a rollout the verifier graded is solved or failed even if the
+    agent timed out or hit an API error (the exit code is OpenEnv's `ok`, not the agent's status), and one
+    without a verdict is an infrastructure error, never a failure: the policy is not blamed for a sandbox that
+    did not start. The exit code is kept as its own column.
     """
-    if exit_code != 0 or reward is None:
-        outcome = "infra_error"
-    else:
-        outcome = "solved" if float(reward) >= 1.0 else "failed"
-    return {"task_id": task_id, "attempt": attempt, "outcome": outcome, "reward": reward}
+    outcome = "infra_error" if reward is None else ("solved" if float(reward) >= 1.0 else "failed")
+    return {
+        "task_id": task_id,
+        "attempt": attempt,
+        "outcome": outcome,
+        "reward": reward,
+        "exit_code": exit_code,
+    }
