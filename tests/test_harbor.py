@@ -494,14 +494,33 @@ def test_a_host_address_endpoint_is_reached_through_a_one_port_forwarder(
     agent = harbor.restrict_agent(config, {"name": "pi", "base_url": "http://172.17.0.1:8100/v1"})
     assert agent == {
         "name": "pi",
-        "base_url": "http://inference-proxy:8100/v1",
-        "extra_allowed_hosts": ["inference-proxy"],
+        "base_url": "http://ahl-inference-fwd:8100/v1",
+        "extra_allowed_hosts": ["ahl-inference-fwd"],
     }
     body = harbor.job_config(config, agent, [], "n", tmp_path)
-    assert body["environment"] == {"type": "docker", "extra_allowed_hosts": ["inference-proxy"]}
+    assert body["environment"] == {"type": "docker", "extra_allowed_hosts": ["ahl-inference-fwd"]}
     # A named endpoint cannot be narrowed to a port and keeps the host allowlist.
     named = inference.model_copy(update={"agent_base_url": "http://models.lan:8100/v1"})
     assert harbor._proxy_upstream(config.model_copy(update={"inference": named})) is None
+
+
+def test_only_the_forwarder_is_allowed_and_an_https_address_endpoint_is_refused(
+    tasks: Path, tmp_path: Path, fake: Path
+) -> None:
+    config = EvalConfig.model_validate(restricted(tasks, tmp_path, fake))
+    runner = config.runner.model_copy(update={"environment": "docker"})
+    inference = InferenceConfig(backend="vllm", base_url="http://172.17.0.1:8100/v1", api_key_env="K")
+    config = config.model_copy(update={"inference": inference, "runner": runner})
+    agent = harbor.restrict_agent(config, {"base_url": inference.base_url})
+    # Neither the address nor any other host or port is on the list: a forged Host or SNI names the
+    # forwarder at best, and the forwarder has one fixed upstream.
+    assert agent["extra_allowed_hosts"] == [networks.PROXY_HOST]
+    assert "172.17.0.1" not in json.dumps(agent)
+    secure = inference.model_copy(update={"base_url": "https://172.17.0.1:8100/v1"})
+    with pytest.raises(ConfigError, match="http://"):
+        harbor._proxy_upstream(config.model_copy(update={"inference": secure}))
+    open_config = config.model_copy(update={"runner": runner.model_copy(update={"sandbox_network": "open"})})
+    assert harbor._proxy_upstream(open_config.model_copy(update={"inference": secure})) is None
 
 
 @pytest.mark.parametrize(

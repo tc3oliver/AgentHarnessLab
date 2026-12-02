@@ -18,6 +18,7 @@ import ipaddress
 import json
 import os
 import subprocess
+import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -158,7 +159,7 @@ class SubnetPool:
         lease.release()
 
 
-PROXY_HOST = "inference-proxy"
+PROXY_HOST = "ahl-inference-fwd"
 """Name of the forwarder in a trial's network; the only host an `inference_only` sandbox may reach."""
 
 
@@ -183,6 +184,7 @@ def overlay(subnet: Network | None, upstream: tuple[ipaddress.IPv4Address, int] 
             '    entrypoint: ["/bin/gost"]\n'
             f'    command: ["-L", "tcp://:{int(port)}/{host}:{int(port)}"]\n'
             "    networks: [default]\n"
+            "    restart: unless-stopped\n"
             "    cap_drop: [ALL]\n"
             "    read_only: true\n"
             '    security_opt: ["no-new-privileges:true"]\n'
@@ -192,3 +194,10 @@ def overlay(subnet: Network | None, upstream: tuple[ipaddress.IPv4Address, int] 
     if subnet is not None:
         text += f"networks:\n  default:\n    ipam:\n      config:\n        - subnet: {subnet}\n"
     return text
+
+
+def write_overlay(path: Path, text: str) -> None:
+    """Trials without a subnet share one file: Harbor must never read it half written."""
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    temp.write_text(text, encoding="utf-8")
+    temp.replace(path)

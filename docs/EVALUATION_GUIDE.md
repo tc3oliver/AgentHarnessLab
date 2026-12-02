@@ -19,7 +19,7 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 (`runtime.sandbox_network` and the config) and defaults to `inference_only`. A manifest from before the option counts as `open`.
 
 - `inference_only`: every task is staged with `[environment] network_mode = "allowlist"` and the job allows one host,
-  the one in `inference.agent_base_url` (or `base_url`). Harbor 0.27.0 applies the baseline to the agent and to the verifier, so
+  the one in `inference.agent_base_url` (or `base_url`), or, when that is an IPv4 address, a forwarder for its one port (below). Harbor 0.27.0 applies the baseline to the agent and to the verifier, so
   the network is never reopened and a process the agent leaves running cannot fetch anything during grading. PyPI, GitHub
   and the rest of the internet are unreachable, so an agent cannot download the upstream source or fix of a task (some
   devbench trials did this before the option existed). Needs Harbor 0.27.0 and docker's egress sidecar (an extra container with
@@ -38,18 +38,23 @@ Staged copies of the tasks (including `tests/` and `solution/`, which Harbor nee
 
 When the endpoint is an IPv4 address (the docker gateway, say `http://172.17.0.1:8100/v1`), the sidecar would allow every
 port of that address, because it filters by address. So the allowlist names a forwarder instead of the host: the trial's
-compose overlay (which we generate, one per trial, never from a task) adds a service `inference-proxy` to the trial
-network, `inference.agent_base_url` is rewritten to `http://inference-proxy:<port>/...` for the agent, and the job allows
-only `inference-proxy`. The forwarder is the sidecar's own image (already on the host, nothing is pulled) running
+compose overlay (which we generate, one per trial, never from a task) adds a service `ahl-inference-fwd` to the trial
+network, `inference.agent_base_url` is rewritten to `http://ahl-inference-fwd:<port>/...` for the agent, and the job allows
+only `ahl-inference-fwd`. The forwarder is the sidecar's own image (already on the host, nothing is pulled) running
 `gost -L tcp://:<port>/<ip>:<port>`: one fixed upstream, `cap_drop: ALL`, read-only filesystem,
 `no-new-privileges`, 128 MB, 64 pids, not privileged. It is on the trial network but outside the sidecar's network
 namespace, so the sandbox can open connections to it and nothing else about it. The sandbox gets no extra capability; the
 sidecar still has `NET_ADMIN` and `NET_RAW` and nothing more. Nothing on the host changes (no iptables or nft rule, no
-daemon setting, no interface). Checked with Harbor 0.27.0 in the agent and the verifier phase, with a probe that sends
-a request and reads the answer: the endpoint port answers HTTP 200 through the forwarder; `172.17.0.1` on any port
-(including the endpoint's own), the forwarder on any other port, other host services (SSH, Redis, Postgres, ...) and
-PyPI or GitHub get no answer, even with a forged `Host: inference-proxy` header. A named endpoint (`http://models.lan:8000`)
-cannot be narrowed this way and is allowed as a host, as before; so is any environment other than docker.
+daemon setting, no interface). The address endpoint must be `http://`: a certificate cannot name the forwarder, so
+`https://` with an address is refused before the run starts. The forwarder is restarted if it dies (`restart:
+unless-stopped`), and its name is not one a host search domain would plausibly resolve.
+
+Tested with Harbor 0.27.0 and a probe that sends data and reads the answer, in the agent phase and in the verifier phase,
+with live listeners on 172.17.0.1:18998 and the endpoint port: the endpoint port through the forwarder answers HTTP 200.
+Against 172.17.0.1 on 18998, 22, 4000, 6379, 15432 and 8813, nothing answered for a plain request, for raw TCP with
+`Host: ahl-inference-fwd` and `Host: ahl-inference-fwd:<port>`, nor for a TLS ClientHello with SNI `ahl-inference-fwd`
+(the sidecar closed each connection). The same for the forwarder on any other port, and for PyPI and GitHub. Other
+destinations are not enumerated: that the sidecar ignores a forged Host or SNI was observed on these, not proved.
 
 What the allowlist does not stop (checked with Harbor 0.27.0 on docker):
 - DNS names still resolve.

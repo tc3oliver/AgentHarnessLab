@@ -135,7 +135,13 @@ def _proxy_upstream(config: EvalConfig) -> tuple[ipaddress.IPv4Address, int] | N
         host = ipaddress.IPv4Address(parts.hostname or "")
     except ValueError:
         return None
-    return host, parts.port or (443 if parts.scheme == "https" else 80)
+    if parts.scheme == "https":
+        raise ConfigError(
+            f"sandbox_network 'inference_only' reaches the address endpoint {parts.hostname} through a "
+            "forwarder "
+            "whose name no certificate carries: use an http:// endpoint (or a named host)"
+        )
+    return host, parts.port or 80
 
 
 def _allowed_host(config: EvalConfig) -> str | None:
@@ -253,6 +259,7 @@ class HarborRunner:
             runtime["trial_subnets"] = str(runner.trial_subnets)
         if runner.sandbox_network == "inference_only":
             _inference_host(config)
+            _proxy_upstream(config)
             for harness in config.harnesses:
                 if harness.name in images.RECIPES and not runner.prebuilt:
                     raise ConfigError(
@@ -404,7 +411,7 @@ class HarborRunner:
                 stem += f"-{upstream[0]}-{upstream[1]}"
             overlay = jobs_dir / "networks" / f"{stem}.yaml"
             overlay.parent.mkdir(exist_ok=True)
-            overlay.write_text(networks.overlay(subnet, upstream), encoding="utf-8")
+            networks.write_overlay(overlay, networks.overlay(subnet, upstream))
         name = _job_name(spec)
         body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
         job_file = jobs_dir / f"{name}.config.json"
