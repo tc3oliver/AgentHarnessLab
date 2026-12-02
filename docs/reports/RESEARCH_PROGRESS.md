@@ -48,8 +48,87 @@ never committed.
 | #8 | devbench hard tier (10 tasks) | `bf71b2d` |
 | #9 | Flash-Next feasibility note | `cc92fa4` |
 | #10 | Environment status after the lab outage | `8259fcb` |
+| #11 | Paired analysis of the first hard-tier evaluation | `63fa7a2` |
+| #12 | Record `hard-r2` | `054de3a` |
+| #13 | `sandbox_network: inference_only` (default): evaluation sandboxes cut off from the internet | `6f0bc81` |
+| #14 | SWE-Gym and SWE-smith-py training dataset configs (prepared, not yet safe for RL) | `a025a9e` |
+| #15 | One Harbor job per trial, up to `n_concurrent` at once; a subnet per trial from `trial_subnets` | `3c3934b` |
+| #16 | One-port forwarder to the inference endpoint; the sandbox allowlist names the forwarder, not the host | `9f0b790` |
+| #17 | Plans and tooling for a SWE baseline eval and a first GRPO run | `27cc8b9` |
 
 ## Log
+
+### 2026-12-02: devbench hard tier with the sandbox cut off from the internet (`hard-r3` invalid, `hard-r4` pending)
+
+- **Why:** in `hard-r1`/`hard-r2` the agents could reach PyPI and GitHub, and base Pi fetched upstream tablib in all 13
+  `tablib-dbf-df-ods` trials (see the tablib entry below). PR #13 made `inference_only` the default; `hard-r3` repeats `hard-r2` with it.
+  Plan: `devbench/cfg/hard-r3.PLAN.md` (same hypotheses as `hard-r2`).
+- **First attempt, started 08:13 UTC and aborted** (`runs/hard-r3-aborted-netpool`, `runs/hard-r3-adapter-aborted-netpool`): Docker's default address
+  pools were used up (every trial has its own network, and the host's pools were nearly full). The base run recorded 9 results and its manifest stayed `running`;
+  the adapter run recorded 57 and ended `failed` at 08:18:42. Of the 66 results, 61 are infra errors (all say the address pools were exhausted), 4 solved and 1
+  failed (all five adapter). Fixed by PR #15 (a /28 per trial from `10.231.0.0/16`, concurrent trials across attempts). `hard-r3.PLAN.md` was amended after
+  this attempt and before the rerun (it names PR #15 and `3c3934b`); its hypotheses and success rule were not changed.
+- **Rerun** (`runs/hard-r3`, `runs/hard-r3-adapter`, configs `cfg/hard-r3*.yaml`, code `3c3934b`, 09:01-09:50 UTC): 200 trials, no infra or
+  verifier errors, so the pipeline works: sandboxes had no internet and the per-trial subnets held up. This code predates the forwarder of PR #16, so every
+  port of 172.17.0.1 was still reachable from a sandbox (no internet is still true). **The result is invalid.** Both
+  configs ran 64 trials at once on one vLLM server, 128 agents together, and the median trial was about 13 times slower than in `hard-r2` for base (about 8 times for the adapter):
+
+| | Solved / 100 | Unsolved timeouts (trials that hit the 1800 s limit) | Median trial |
+|---|---|---|---|
+| `hard-r2` base / adapter (4 in flight each) | 85 / 84 | 0 / 1 (0 / 1) | 108 s / 111 s |
+| `hard-r3` base / adapter (64 in flight each) | 54 / 76 | 32 / 16 (36 / 23) | 1405 s / 892 s |
+
+  Some trials hit the limit and were still solved (4 of 36 base, 7 of 23 adapter). A timeout then measures the queue, and the base model, which needs more turns, loses more of them, so the base-versus-adapter gap here
+  (22 solved) is mostly that bias. 10 of 10 base and 6 of 10 adapter `tablib-dbf-df-ods` trials timed out. No CI is reported: neither H1 nor H2 is evaluated.
+- **Lesson:** 8 trials in flight on one vLLM server (`hard-r2`) gave normal trial times, 128 did not. `hard-r4` tries 16 (8 per config)
+  and its gate decides whether that is still valid. `n_concurrent: 64` is a ceiling for the runner, not a number to start a shared
+  single-GPU evaluation with.
+- **`hard-r4`** (`devbench/cfg/hard-r4.yaml` and `hard-r4-adapter.yaml`: the `hard-r3` configs with only `n_concurrent` changed, 64 to 8 each; plan
+  `devbench/cfg/hard-r4.PLAN.md`; code `3c3934b`, so also before PR #16). Validity gate before any hypothesis: timeouts at most 5% per condition and a median trial
+  at most twice that of `hard-r2` (216 s). "Timeouts" means trials that hit the 1800 s limit whatever their outcome, the stricter count (clarification written 14:26 UTC,
+  before any relaunch result was read; the threshold is unchanged).
+  - **First attempt, stopped:** started 09:51:08 UTC (`runs/hard-r4-aborted-sigterm`, `runs/hard-r4-adapter-aborted-sigterm`). Both processes got SIGTERM
+    (rc 143, `logs/hard-r4*-aborted-sigterm.time`) at 10:30:08 UTC. Another agent ran `pkill -TERM -f "agentlab eval -c"` to stop its own oracle run and the
+    pattern matched these processes (the "Restart" section of `hard-r4.PLAN.md`); the project's code did not send it.
+    31 base and 36 adapter trials had finished (30 and 33 solved; median 317 s and 232 s). That is a part of the run, not analysed, and not pooled.
+  - **Relaunched** 2026-12-02 14:18 UTC (`runs/hard-r4`, `runs/hard-r4-adapter`, the same configs and code).
+  - **Result: pending.** *To be filled in when the runs finish: the validity gate, then H1 (paired 95% bootstrap CI over tasks) and H2.*
+  - The plan file says it was written at 09:55; the file time (09:51:08 UTC) and the launch coincide, and the first result is from 09:53.
+
+### 2026-12-02: why two tablib tasks swing in opposite directions (post hoc analysis of `hard-r1`/`hard-r2`)
+
+- **Question:** `tablib-dbf-df-ods` (base 0/3 then 5/10, adapter 3/3 then 10/10) and `tablib-dbf-yaml-rst` (base 3/3 then 10/10, adapter 2/3 then 4/10).
+  Read from the trial logs and verifier output of the 26 Pi trials per task (both rounds pooled, 13 per condition). Full note:
+  `devbench/analysis/tablib-swing-2026-12-02.md`. **Noticed after the fact, among 10 tasks and 2 conditions: hypotheses for later work, not findings.**
+- **`tablib-dbf-df-ods`** (three bugs: a deleted `DbfHeader.toString`, a deleted `DataFrame(...)` assignment, and the `None` and value branches swapped in
+  the ODS export). The local test suite has the failing tests removed, so it stays green whatever the agent does.
+  Base 5/13, adapter 13/13. All 8 base failures still had the ODS bug. 7 of the 8 hit Pi's 100-turn limit (the other stopped itself at 83 turns
+  and declared the work done). Causes: 4 rewrote the ODS *import* side (the symptom shows on read-back; the bug is in the export), 1 made the
+  right edit and lost it with `git stash` at call 75, 3 made no ODS edit. The adapter edited `_ods.py` at calls 10-36 and solved in 17-38 calls.
+- **`tablib-dbf-yaml-rst`** (a `pass` in `DbfRecord.__init__`, a deleted `yaml.safe_load` assignment, `lpad = sep - ' '` in the RST grid).
+  Base 13/13, adapter 6/13. All 7 adapter failures had DBF and YAML right and the RST `lpad` wrong: `' ' + sep` in 3, `sep` in 3, both `lpad` and
+  `rpad` set to `sep` in 1. Base chose `sep + ' '` in all 13. Only that value passes the hidden doctest; the others are plausible and the suite cannot tell.
+- **Pattern:** the adapter explores less and commits sooner (15-38 tool calls against 28-114, from `results.jsonl`). That wins where base fails by over-exploring, and loses
+  where verifying against the existing tests would have decided: base read `tests/` in 10 of 13 trials on the RST task, the adapter in 1 of 7 failures and 4 of 6 successes.
+- **A leak, in both rounds:** the sandbox had internet. Base ran `pip download`, `git clone` or `curl` in 13 of 13 `df-ods` trials and 10 of 13 `yaml-rst` trials (upstream tablib wheels,
+  version diffs); the adapter in 1 of 13 and 2 of 13. Upstream was not needed for the RST value (base got it without it too), and the diffs were noisy, so the effect on the
+  swing is not known. This is what `inference_only` (PR #13) closes; `hard-r3`/`hard-r4` test the same tasks without it.
+
+### 2026-12-02: training-data survey, and why SWE-Gym plus SWE-smith-py
+
+- **Survey** (read from the dataset cards at pinned revisions, GitHub and Hugging Face APIs; `datasets/dataset-survey-2026-12-02.md`): 16 groups of sets, among them SWE-smith,
+  SWE-Gym, R2E-Gym, SWE-rebench v1 and V2, Multi-SWE-RL, Nemotron-SWE and Nemotron-Terminal, Terminal-Lego-15k, LiteCoder, TerminalWorld, FineEnvs MiMo-V2.6, OpenThoughts-Agent,
+  endless-terminals and the Terminal-Bench family. Licence first: SWE-Gym (card MIT, GitHub Apache-2.0) and SWE-smith-py (MIT) rank first, FineEnvs second, Terminal-Lego third.
+  Not recommended: trajectory sets (SFT), TerminalWorld (benchmark), Multi-SWE-RL (`other` header against a CC0 body), OpenThoughts-Agent (no licence).
+  **Card licences and set sizes are as the cards say; they were not re-checked here.** Open in the survey: no repository audit of SWE-rebench or FineEnvs against the
+  11 SWE-bench Pro repositories, and no 27B solve rate for any set.
+- **Chosen by the owner:** SWE-Gym and SWE-smith-py (PR #14; rules and counts in docs/DATASETS.md). Checked against the data on disk: 2,438 SWE-Gym task directories; 46,778
+  SWE-smith-py (50,908 rows less 373 Terminal-Bench 2.1 and 3,757 copyleft); the validation shares (145 of 2,438 = 5.9%, 3,346 of 46,778 = 7.2%) match the first split files.
+- **Not yet safe for RL** (docs/DATASETS.md): the answer is readable from git history in the images, and the Dockerfiles and verifiers use the network. Task #13 is rebuilding the
+  sets (`datasets/out-final`: 2,176 SWE-Gym and 37,040 SWE-smith-py tasks after dropping tasks without an image, with a broken environment or with a pull-request mirror); it is not merged.
+  **The split files at `datasets/splits/` were rewritten at 14:08 UTC** (SWE-Gym validation now 141 of 2,176, SWE-smith validation without dask), so the hashes in docs/DATASETS.md, the
+  selections and `configs/datasets/swe*-val-eval.yaml` of PR #17 refer to the first build and must be regenerated when #13 lands.
+- **Plans (PR #17):** `docs/plans/swe-baseline-eval.md` and `swe-grpo-run1.md`, not run yet; GPUs 4 and 5 only; full plan 18.6 GPU-hours.
 
 ### 2026-12-02: devbench hard tier, Pi base vs adapter with 10 attempts (`hard-r2`)
 
