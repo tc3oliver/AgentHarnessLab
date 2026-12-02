@@ -1,0 +1,36 @@
+#!/bin/bash
+# GRPO on SWE tasks: trainer on GPU 4 (renderD168), OpenEnv server on the bridge (172.17.0.1:8200, serve_openenv.sh),
+# vLLM on GPU 5 directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
+# Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
+#   MODE=screen runs screen_swe.py (ATTEMPTS=4, CONCURRENCY=64) and needs no GPU device.
+set -u
+STAGED=$(cd "$1" && pwd); NAME_OUT=$2; MODE=${MODE:-train}
+HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../src" && pwd)
+EXP=/data3/users/oliver/experiments/agentlab/rl/grpo-swe
+# Wall limit: `timeout` around `docker run` kills only the client and the container keeps running (pilot rung 5 ran 105
+# min against a 90 min limit). The limit is enforced inside the container (timeout as PID 1's child, `--init`) and by a
+# host watchdog that stops the container LIMIT+300 s after launch.
+LIMIT=${LIMIT:-7200}
+NAME=agentlab-grpo-swe-$MODE
+( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
+WATCHDOG=$!
+trap 'kill $WATCHDOG 2>/dev/null' EXIT
+export AGENTLAB_API_KEY=$(cat /data3/users/oliver/experiments/agentlab/devbench/key)
+if [ "$MODE" = screen ]; then
+  DEVICE=(); SCRIPT=screen_swe.py; ARGS=(http://172.17.0.1:8200 "$STAGED" "/out/$NAME_OUT.jsonl" "${ATTEMPTS:-4}" "${CONCURRENCY:-64}")
+else
+  DEVICE=(--device /dev/kfd --device /dev/dri/renderD168 --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)")
+  SCRIPT=grpo_swe.py; ARGS=(http://172.17.0.1:8200 "$STAGED" "/out/$NAME_OUT")
+fi
+mkdir -p "$EXP/out"
+# The trainer keeps the pilot's settings: --init, no-new-privileges, offline Hub, read-only mounts except the output.
+# It stays on the host network because vLLM listens on loopback; it needs no outbound access, which this does not
+# enforce (moving vLLM to an internal network is not done).
+docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
+  --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
+  -e AGENTLAB_API_KEY -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e VLLM_URL=http://127.0.0.1:8110 -e ROLLOUT_LLM_URL=http://127.0.0.1:8110/v1 -e STAGED_INDEX_DIR="$STAGED" \
+  -e PYTHONPATH=/openenv-envs:/src \
+  -v /data3/models/qwen3.8-27b:/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
+  -v /home/oliver/Developer/scratch/OpenEnv/envs:/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/out \
+  --entrypoint timeout agentlab-trainer:trl1.19.0-openenv0.14.0 -s TERM -k 60 "$LIMIT" python3 -s "/work/$SCRIPT" "${ARGS[@]}"
