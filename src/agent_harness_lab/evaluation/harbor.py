@@ -166,15 +166,31 @@ def _environment(config: EvalConfig) -> dict[str, Any]:
     return {"type": runner.environment, "extra_allowed_hosts": [host] if host else []}
 
 
-def _subnet_pool(config: EvalConfig) -> networks.SubnetPool | None:
+def _leases_needed(config: EvalConfig, spec: TrialSpec) -> int:
+    """A trial with a separate verifier container has two networks at once: its own and the verifier's."""
+    if _harbor(config).sandbox_network != "inference_only":
+        return 1
+    return 2 if images.separate_verifier(spec.task) else 1
+
+
+def _uses_subnets(config: EvalConfig) -> bool:
     runner = _harbor(config)
-    if runner.trial_subnets is None or runner.environment != "docker" or runner.version == "0.25.0":
+    return not (runner.trial_subnets is None or runner.environment != "docker" or runner.version == "0.25.0")
+
+
+def _subnet_pool(config: EvalConfig, plan: Sequence[TrialSpec] = ()) -> networks.SubnetPool | None:
+    runner = _harbor(config)
+    if not _uses_subnets(config):
         return None
-    pool = networks.SubnetPool(networks.parse_pool(runner.trial_subnets), networks.taken())
-    if pool.usable() < runner.n_concurrent:
+    pool = networks.SubnetPool(networks.parse_pool(str(runner.trial_subnets)), networks.taken())
+    # The worst case: the n_concurrent trials that need the most networks are in flight together.
+    needs = sorted((_leases_needed(config, s) for s in plan), reverse=True)[: runner.n_concurrent]
+    needed = sum(needs) + max(runner.n_concurrent - len(needs), 0)
+    if pool.usable() < needed:
         raise ConfigError(
             f"trial_subnets {runner.trial_subnets} has {pool.usable()} free /{networks.PREFIX} networks "
-            f"(the rest overlap networks or routes that exist), n_concurrent is {runner.n_concurrent}"
+            f"(the rest overlap networks or routes that exist), {needed} are needed at once "
+            f"(n_concurrent is {runner.n_concurrent}; a separate verifier container takes a second one)"
         )
     return pool
 
@@ -255,7 +271,7 @@ class HarborRunner:
             raise ConfigError(f"runner.version is {runner.version} but the command reports {found}")
         _check_names(plan)
         runtime = {"harbor": runner.version, "sandbox_network": runner.sandbox_network}
-        if _subnet_pool(config) is not None:
+        if _subnet_pool(config, plan) is not None:
             runtime["trial_subnets"] = str(runner.trial_subnets)
         if runner.sandbox_network == "inference_only":
             _inference_host(config)
@@ -266,8 +282,19 @@ class HarborRunner:
                         f"harness '{harness.name}' installs itself from the network: "
                         "sandbox_network 'inference_only' needs runner.prebuilt"
                     )
+            prebuilt_tasks = {s.task.path for s in plan if _prebuilt(config, s.harness.name)}
             for task in {s.task.path: s.task for s in plan}.values():
                 images.check_network(task)
+                # The edit of task.toml that staging will make, without copying anything: a task it cannot
+                # edit stops the run now, not in the middle of it.
+                images.stage_task(
+                    task,
+                    Path(),
+                    image="sha256:preflight" if task.path in prebuilt_tasks else None,
+                    inference_only=True,
+                    verifier_subnet=_uses_subnets(config),
+                    dry_run=True,
+                )
         if runner.environment == "docker":
             runtime["docker"] = _output(["docker", "version", "--format", "{{.Server.Version}}"], env)
         for harness in config.harnesses:
@@ -326,7 +353,7 @@ class HarborRunner:
             agents[spec.harness.name] = agent
         jobs_dir = run_dir.resolve() / "harbor"
         jobs_dir.mkdir(parents=True, exist_ok=True)
-        pool = _subnet_pool(config)
+        pool = _subnet_pool(config, plan)
         queue = list(plan)
         active: list[_Job] = []
         silent = 0
@@ -395,38 +422,71 @@ class HarborRunner:
         path = spec.task.path.resolve()
         inference_only = _harbor(config).sandbox_network == "inference_only"
         staged: Path | None = None
+        own_verifier_net = inference_only and pool is not None and images.separate_verifier(spec.task)
         if image is not None or inference_only:
             # Once per harness, dataset and task for the whole run: attempts and jobs share the copy.
             staged = jobs_dir / "tasks" / spec.harness.name / _safe(spec.dataset) / spec.task.task_id
             if not staged.exists():
-                images.stage_task(spec.task, staged, image=image, inference_only=inference_only)
+                images.stage_task(
+                    spec.task,
+                    staged,
+                    image=image,
+                    inference_only=inference_only,
+                    verifier_subnet=own_verifier_net,
+                )
             path = staged
-        lease = pool.acquire() if pool is not None else None
-        overlay = None
-        upstream = _proxy_upstream(config)
-        if lease is not None or upstream is not None:
-            subnet = lease.subnet if lease is not None else None
-            stem = f"{subnet.network_address}-{subnet.prefixlen}" if subnet is not None else "no-subnet"
-            if upstream is not None:
-                stem += f"-{upstream[0]}-{upstream[1]}"
-            overlay = jobs_dir / "networks" / f"{stem}.yaml"
-            overlay.parent.mkdir(exist_ok=True)
-            networks.write_overlay(overlay, networks.overlay(subnet, upstream))
-        name = _job_name(spec)
-        body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
-        job_file = jobs_dir / f"{name}.config.json"
-        job_file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-        log = jobs_dir / f"{name}.log"
-        with log.open("w", encoding="utf-8") as out:
-            process = subprocess.Popen(  # noqa: S603
-                [*_harbor(config).command, "run", "-c", str(job_file), "-y"],
-                env=harbor_env(config),
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        return _Job(spec, path, process, log, jobs_dir / name, image, lease)
+        leases: list[networks.Lease] = []
+        try:
+            for _ in range(_leases_needed(config, spec) if pool is not None else 0):
+                leases.append(pool.acquire())  # type: ignore[union-attr]
+        except BaseException:
+            for lease in leases:
+                lease.release()
+            raise
+        try:
+            subnet_env: dict[str, str] = {}
+            if own_verifier_net:
+                # The staged compose file of this task takes both networks from these variables (stage_task);
+                # the job's overlay then carries no subnet of its own.
+                subnet_env = {
+                    networks.MAIN_SUBNET_VAR: str(leases[0].subnet),
+                    networks.VERIFIER_SUBNET_VAR: str(leases[1].subnet),
+                }
+            overlay = None
+            upstream = _proxy_upstream(config)
+            subnet = leases[0].subnet if leases and not own_verifier_net else None
+            text = networks.overlay(subnet, upstream)
+            if text:
+                stem = f"{subnet.network_address}-{subnet.prefixlen}" if subnet is not None else "no-subnet"
+                if upstream is not None:
+                    stem += f"-{upstream[0]}-{upstream[1]}"
+                overlay = jobs_dir / "networks" / f"{stem}.yaml"
+                overlay.parent.mkdir(exist_ok=True)
+                networks.write_overlay(overlay, text)
+            name = _job_name(spec)
+            body = job_config(config, agent, [(path, spec.dataset)], name, jobs_dir, overlay)
+            job_file = jobs_dir / f"{name}.config.json"
+            job_file.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+            log = jobs_dir / f"{name}.log"
+            out = log.open("w", encoding="utf-8")
+            try:
+                process = subprocess.Popen(  # noqa: S603
+                    [*_harbor(config).command, "run", "-c", str(job_file), "-y"],
+                    env={**harbor_env(config), **subnet_env},
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            finally:
+                with suppress(OSError):
+                    out.close()
+        except BaseException:
+            for lease in leases:  # the trial never started: nothing else will give the subnets back
+                lease.release()
+            raise
+        # Past this point the process is alive: the leases belong to the job, whose cleanup stops it first.
+        return _Job(spec, path, process, log, jobs_dir / name, image, leases)
 
 
 class _Job:
@@ -440,10 +500,10 @@ class _Job:
         log: Path,
         job_dir: Path,
         image: str | None,
-        lease: networks.Lease | None,
+        leases: list[networks.Lease],
     ) -> None:
         self.spec, self.path, self.process, self.log = spec, path, process, log
-        self.job_dir, self.image, self.lease = job_dir, image, lease
+        self.job_dir, self.image, self.leases = job_dir, image, leases
         self.produced = False
         self.start_failed = False
         self._seen: set[Path] = set()
@@ -477,9 +537,10 @@ class _Job:
     def finish(self, config: EvalConfig, pool: networks.SubnetPool | None) -> Iterator[TrialResult]:
         """After the process exited: what it did not report, and the checks that need the finished trial."""
         _stop_all([self])
-        if self.start_failed and self.lease is not None and pool is not None:
-            pool.discard(self.lease)  # whatever is wrong with this subnet, the next trial gets another
-            self.lease = None
+        if self.start_failed and self.leases and pool is not None:
+            for lease in self.leases:
+                pool.discard(lease)  # whatever is wrong with these subnets, the next trial gets others
+            self.leases = []
         if not self.produced:
             yield _result(self.spec, Outcome.INFRA_ERROR, "Harbor wrote no result for this trial")
         if hash_task(self.spec.task.path) != self.spec.task.content_hash:
@@ -656,6 +717,7 @@ def _stop_all(jobs: Sequence[_Job]) -> None:
         for job in jobs:
             with suppress(subprocess.TimeoutExpired):
                 job.process.wait(10)
-            if job.lease is not None and not _group_alive(job.process):
-                job.lease.release()
-                job.lease = None
+            if job.leases and not _group_alive(job.process):
+                for lease in job.leases:
+                    lease.release()
+                job.leases = []

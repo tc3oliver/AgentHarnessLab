@@ -24,6 +24,7 @@ from agent_harness_lab.core.config import HarnessConfig
 from agent_harness_lab.dataset.base import TaskRef
 from agent_harness_lab.dataset.loaders import IGNORED, hash_task
 from agent_harness_lab.errors import ConfigError, RunError
+from agent_harness_lab.evaluation import networks
 
 BASE = "python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
 """Only used to run the installers; the glibc Node build it fetches works on any newer glibc image."""
@@ -92,8 +93,24 @@ def task_tag(task: TaskRef, harness: HarnessConfig) -> str:
     return f"agentlab/task-{_tag_part(task.task_id)}:{harness.name}-{key}"
 
 
+def _refuse_verifier_environment_files(task: TaskRef) -> None:
+    """Harbor builds a separate verifier from `tests/` when it has a Dockerfile or a compose file, and such a
+    file can ask for host networking or leave the egress sidecar, so the verifier would have a network and run
+    what the agent left. Checked by `check_task` (prebuilt images) and `check_network` (`inference_only`),
+    for any verifier mode and whatever the spelling."""
+    tests = task.path / "tests"
+    if tests.is_dir():
+        for entry in tests.iterdir():
+            name = entry.name.lower()
+            if name.startswith("dockerfile") or ("compose" in name and name.endswith((".yaml", ".yml"))):
+                raise ConfigError(
+                    f"task {task.task_id}: tests/{entry.name} would define a container for the verifier"
+                )
+
+
 def check_task(task: TaskRef) -> None:
     """Refuse what the recipe would get wrong instead of evaluating something else."""
+    _refuse_verifier_environment_files(task)
     environment = task.path / "environment"
     if not (environment / "Dockerfile").is_file():
         raise ConfigError(f"task {task.task_id}: prebuilt images need environment/Dockerfile")
@@ -120,17 +137,31 @@ def _sets_network(node: Any) -> bool:
 
 def check_network(task: TaskRef) -> None:
     """Refuse what would let the agent past `inference_only`: the task's own policy, or a compose file."""
+    _refuse_verifier_environment_files(task)
     if any((task.path / "environment").glob("*compose*.y*ml")):
         raise ConfigError(f"task {task.task_id}: compose services can bypass the network restriction")
     meta = tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))
     if _sets_network(meta):
         raise ConfigError(f"task {task.task_id}: sets its own network policy in task.toml")
     verifier = meta.get("verifier", {})
-    if isinstance(verifier, dict) and ({"environment", "environment_mode"} & verifier.keys()):
-        # A separate verifier sandbox does not inherit the allowlist and would grade with a public network.
+    if isinstance(verifier, dict) and (
+        "environment" in verifier or verifier.get("environment_mode") not in {None, "shared", "separate"}
+    ):
+        # Its own [verifier.environment] has its own network settings, which staging does not control.
         raise ConfigError(
             f"task {task.task_id}: a separate verifier environment bypasses the network restriction"
         )
+
+
+def separate_verifier(task: TaskRef) -> bool:
+    """Whether the task grades in a fresh container (which then needs a network of its own)."""
+    return _separate_verifier(tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8")))
+
+
+def _separate_verifier(meta: dict[str, Any]) -> bool:
+    """A fresh container of the task's own environment grades the trial, so the agent cannot alter it."""
+    verifier = meta.get("verifier", {})
+    return isinstance(verifier, dict) and verifier.get("environment_mode") == "separate"
 
 
 def stage_task(
@@ -140,17 +171,28 @@ def stage_task(
     image: str | None = None,
     inference_only: bool = False,
     allowed_hosts: Sequence[str] = (),
+    verifier_subnet: bool = False,
+    dry_run: bool = False,
 ) -> Path:
     """Copy a task, name its image and, if asked, restrict its network. Everything else is unchanged.
 
-    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too). The
+    `inference_only` makes the whole trial an allowlist (the baseline, so the verifier is covered too) and,
+    for a task that grades in a separate container (`[verifier] environment_mode = "separate"`), gives that
+    container no network. The
     allowed hosts come from the job's environment config, or from `allowed_hosts`, which writes them into the
     task for callers that have no job config (OpenEnv builds its own).
+
+    `verifier_subnet` is for a separate verifier whose network must come from `runner.trial_subnets`: Harbor
+    drops the job's compose overlay for that container, so the staged copy gets a compose file of ours (never
+    the task's; `check_network` refuses those) that takes the subnet from `AHL_SUBNET`, and each of the two
+    environments gets its own value of that variable through its `env` table (`AHL_MAIN_SUBNET` and
+    `AHL_VERIFIER_SUBNET`, set per job).
     """
     if inference_only:
         check_network(task)
-    shutil.copytree(task.path, target)
-    path = target / "task.toml"
+    if not dry_run:
+        shutil.copytree(task.path, target)
+    path = (task.path if dry_run else target) / "task.toml"
     text = path.read_text(encoding="utf-8")
     before = tomllib.loads(text)
     env = dict(before.get("environment", {}))
@@ -164,10 +206,59 @@ def stage_task(
             hosts = json.dumps(list(allowed_hosts))
             text = _add(text, tomllib.loads(text), "environment", f"allowed_hosts = {hosts}")
             env["allowed_hosts"] = list(allowed_hosts)
-    if tomllib.loads(text) != {**before, **({"environment": env} if env else {})}:
+    expected = {**before, **({"environment": env} if env else {})}
+    if inference_only and _separate_verifier(before):
+        # The fresh verifier container gets no network at all, not even the model endpoint. Harbor builds it
+        # from [verifier.environment], which does not inherit [environment], so the sizes are copied.
+        sizes = {k: v for k, v in env.items() if k not in _NOT_COPIED}
+        text += _table("verifier.environment", {**sizes, "network_mode": "no-network"}, task.task_id)
+        expected["verifier"] = {
+            **before["verifier"],
+            "environment": {**sizes, "network_mode": "no-network"},
+        }
+    if inference_only and verifier_subnet and _separate_verifier(before):
+        if "env" in before.get("environment", {}):
+            raise ConfigError(f"task {task.task_id}: has [environment.env], which the verifier network needs")
+        text += f'\n[environment.env]\nAHL_SUBNET = "${{{networks.MAIN_SUBNET_VAR}}}"\n'
+        text += f'\n[verifier.environment.env]\nAHL_SUBNET = "${{{networks.VERIFIER_SUBNET_VAR}}}"\n'
+        expected["environment"] = {
+            **expected.get("environment", {}),
+            "env": {"AHL_SUBNET": f"${{{networks.MAIN_SUBNET_VAR}}}"},
+        }
+        expected["verifier"]["environment"]["env"] = {"AHL_SUBNET": f"${{{networks.VERIFIER_SUBNET_VAR}}}"}
+        if not dry_run:
+            (target / "environment").mkdir(exist_ok=True)
+            (target / "environment" / "docker-compose.yaml").write_text(
+                networks.STAGED_COMPOSE, encoding="utf-8"
+            )
+    try:
+        edited = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"task {task.task_id}: cannot edit task.toml: {exc}") from exc
+    if edited != expected:
         raise ConfigError(f"task {task.task_id}: cannot edit task.toml")
-    path.write_text(text, encoding="utf-8")
+    if not dry_run:
+        path.write_text(text, encoding="utf-8")
     return target
+
+
+_NOT_COPIED = frozenset({"docker_image", "network_mode", "allowed_hosts"})
+
+
+def _table(name: str, values: dict[str, Any], task_id: str) -> str:
+    """A TOML table of scalars and lists of scalars, appended to a task.toml."""
+    lines = []
+    for key, value in values.items():
+        if isinstance(value, dict) or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            raise ConfigError(f"task {task_id}: cannot copy [environment].{key} to the verifier environment")
+        scalar = (str, int, float, bool)
+        if not (
+            isinstance(value, scalar)
+            or (isinstance(value, list) and all(isinstance(v, scalar) for v in value))
+        ):
+            raise ConfigError(f"task {task_id}: cannot copy [environment].{key} to the verifier environment")
+        lines.append(f"{key} = {json.dumps(value)}")
+    return f"\n[{name}]\n" + "\n".join(lines) + "\n"
 
 
 def _add(text: str, parsed: dict[str, Any], section: str, line: str) -> str:

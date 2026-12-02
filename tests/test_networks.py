@@ -186,3 +186,93 @@ def test_a_shared_overlay_is_replaced_whole_and_leaves_no_temp_file(tmp_path: Pa
         networks.write_overlay(target, text)
         assert target.read_text() == text
     assert [p.name for p in tmp_path.iterdir()] == ["no-subnet.yaml"]
+
+
+def specs(*separate: bool) -> list[Any]:
+    from types import SimpleNamespace
+
+    return [SimpleNamespace(task=SimpleNamespace(sep=s)) for s in separate]
+
+
+def test_only_a_separate_verifier_needs_a_second_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_harness_lab.evaluation import images
+
+    monkeypatch.setattr(images, "separate_verifier", lambda task: task.sep)
+    config = EvalConfig.model_validate(
+        eval_dict(tmp_path, tmp_path, **runner(trial_subnets="10.231.0.0/24", n_concurrent=4))
+    )
+    plain, sep = specs(False, True)
+    assert harbor._leases_needed(config, plain) == 1 and harbor._leases_needed(config, sep) == 2
+    # Worst case in flight: the 4 trials with the most networks. Three separate ones and one plain: 7 /28s.
+    plan = specs(True, True, True, False, False, False)
+    monkeypatch.setattr(networks, "taken", lambda: [net("10.231.0.112/28"), net("10.231.0.128/25")])  # 7 free
+    assert harbor._subnet_pool(config, plan) is not None
+    monkeypatch.setattr(networks, "taken", lambda: [net("10.231.0.96/27"), net("10.231.0.128/25")])  # 6 free
+    with pytest.raises(ConfigError, match="7 are needed at once"):
+        harbor._subnet_pool(config, plan)
+    # Devbench-style tasks (none separate) keep one network per concurrent trial.
+    assert harbor._subnet_pool(config, specs(False, False, False, False, False)) is not None
+
+
+@pytest.mark.parametrize("failure", ["overlay", "popen"])
+def test_leases_are_released_when_a_job_cannot_be_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from types import SimpleNamespace
+
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    (task_dir / "task.toml").write_text('[verifier]\nenvironment_mode = "separate"\n')
+    spec = SimpleNamespace(
+        task=SimpleNamespace(path=task_dir, task_id="t"),
+        harness=SimpleNamespace(name="oracle"),
+        dataset="d",
+        attempt=1,
+    )
+    config = EvalConfig.model_validate(
+        eval_dict(tmp_path, tmp_path, **runner(trial_subnets="10.231.0.0/27", n_concurrent=1))
+    )
+    pool = SubnetPool(parse_pool("10.231.0.0/27"), [], tmp_path / "locks", scan=lambda: [])
+    if failure == "overlay":
+        monkeypatch.setattr(
+            networks, "write_overlay", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+        )
+        monkeypatch.setattr(harbor, "_proxy_upstream", lambda c: (ipaddress.IPv4Address("172.17.0.1"), 8100))
+    else:
+        monkeypatch.setattr(
+            harbor.subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(OSError("no fork"))
+        )
+    (tmp_path / "jobs").mkdir()
+    with pytest.raises(OSError, match=r"disk full|no fork"):
+        harbor.HarborRunner._start(config, {}, spec, tmp_path / "jobs", None, pool)  # type: ignore[arg-type]
+    # Both of its two slots (a /27 holds two /28) are free again.
+    assert {str(pool.acquire().subnet) for _ in range(2)} == {"10.231.0.0/28", "10.231.0.16/28"}
+
+
+def test_leases_stay_with_a_job_whose_process_is_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    (task_dir / "task.toml").write_text('[verifier]\nenvironment_mode = "separate"\n')
+    spec = SimpleNamespace(
+        task=SimpleNamespace(path=task_dir, task_id="t"),
+        harness=SimpleNamespace(name="oracle"),
+        dataset="d",
+        attempt=1,
+    )
+    config = EvalConfig.model_validate(
+        eval_dict(tmp_path, tmp_path, **runner(trial_subnets="10.231.0.0/27", n_concurrent=1))
+    )
+    pool = SubnetPool(parse_pool("10.231.0.0/27"), [], tmp_path / "locks", scan=lambda: [])
+    started = SimpleNamespace(pid=1)
+    monkeypatch.setattr(harbor.subprocess, "Popen", lambda *a, **k: started)
+    (tmp_path / "jobs").mkdir()
+    job = harbor.HarborRunner._start(config, {}, spec, tmp_path / "jobs", None, pool)  # type: ignore[arg-type]
+    assert job.process is started and len(job.leases) == 2
+    with pytest.raises(ConfigError, match="no free /28"):
+        pool.acquire()  # both slots belong to the job until its process is gone

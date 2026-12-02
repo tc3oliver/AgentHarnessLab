@@ -7,6 +7,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 from conftest import ROOT, make_task
 from scripted_endpoint import KEY, MODEL, ScriptedEndpoint
 from test_harbor import fake, harbor_dict  # noqa: F401
@@ -340,12 +341,118 @@ def test_compose_tasks_are_refused_when_restricted(tmp_path: Path, name: str) ->
 
 @pytest.mark.parametrize(
     "toml",
-    ['[verifier.environment]\ndocker_image = "x"\n', '[verifier]\nenvironment_mode = "separate"\n'],
+    ['[verifier.environment]\ndocker_image = "x"\n', '[verifier]\nenvironment_mode = "elsewhere"\n'],
 )
-def test_separate_verifier_environment_is_refused_when_restricted(tmp_path: Path, toml: str) -> None:
+def test_a_verifier_environment_of_its_own_is_refused_when_restricted(tmp_path: Path, toml: str) -> None:
     ref = task(tmp_path, toml=toml)
     with pytest.raises(ConfigError, match="separate verifier"):
         images.check_network(ref)
+
+
+def test_a_separate_verifier_container_gets_no_network_and_the_sizes_of_the_environment(
+    tmp_path: Path,
+) -> None:
+    toml = '[environment]\ncpus = 2\nmemory_mb = 4096\n[verifier]\nenvironment_mode = "separate"\n'
+    ref = task(tmp_path, toml=toml)
+    images.check_network(ref)  # allowed: a fresh container of the same image
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True)
+    new = tomllib.loads((copy / "task.toml").read_text())
+    assert new["environment"]["network_mode"] == "allowlist"
+    assert new["verifier"]["environment_mode"] == "separate"
+    assert new["verifier"]["environment"] == {"cpus": 2, "memory_mb": 4096, "network_mode": "no-network"}
+    open_copy = images.stage_task(ref, tmp_path / "out" / "u", image="sha256:abc")
+    assert "environment" not in tomllib.loads((open_copy / "task.toml").read_text())["verifier"]
+
+
+SEPARATE = '[environment]\ncpus = 2\n[verifier]\nenvironment_mode = "separate"\n'
+
+
+def test_a_separate_verifier_takes_its_network_from_a_compose_file_of_ours(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml=SEPARATE)
+    copy = images.stage_task(
+        ref, tmp_path / "out" / "t", image="sha256:abc", inference_only=True, verifier_subnet=True
+    )
+    compose = yaml.safe_load((copy / "environment" / "docker-compose.yaml").read_text())
+    assert compose == {"networks": {"default": {"ipam": {"config": [{"subnet": "${AHL_SUBNET:?}"}]}}}}
+    new = tomllib.loads((copy / "task.toml").read_text())
+    assert new["environment"]["env"] == {"AHL_SUBNET": "${AHL_MAIN_SUBNET}"}
+    assert new["verifier"]["environment"]["env"] == {"AHL_SUBNET": "${AHL_VERIFIER_SUBNET}"}
+    assert new["verifier"]["environment"]["network_mode"] == "no-network"
+    assert not (ref.path / "environment" / "docker-compose.yaml").exists()  # the source task is untouched
+    for kwargs in ({"inference_only": True}, {"verifier_subnet": True}):
+        other = images.stage_task(ref, tmp_path / "out" / f"o{len(kwargs)}{next(iter(kwargs))}", **kwargs)
+        assert not (other / "environment" / "docker-compose.yaml").exists()
+    plain = task(tmp_path, "p")
+    copy = images.stage_task(plain, tmp_path / "out" / "p", inference_only=True, verifier_subnet=True)
+    assert not (copy / "environment" / "docker-compose.yaml").exists()  # not a separate verifier
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        SEPARATE + '[verifier.environment.env]\nAHL_SUBNET = "10.0.0.0/28"\n',
+        SEPARATE + '[verifier.environment]\ndocker_image = "x"\n',
+    ],
+)
+def test_a_task_cannot_supply_its_own_verifier_environment(tmp_path: Path, toml: str) -> None:
+    ref = task(tmp_path, toml=toml)
+    with pytest.raises(ConfigError, match="separate verifier"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True, verifier_subnet=True)
+
+
+def test_a_task_cannot_supply_its_own_compose_file_for_the_verifier_network(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml=SEPARATE)
+    (ref.path / "environment" / "docker-compose.yaml").write_text("services: {}\n")
+    with pytest.raises(ConfigError, match="compose"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True, verifier_subnet=True)
+
+
+def test_a_task_with_its_own_environment_env_is_refused_for_the_verifier_network(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml=SEPARATE + '[environment.env]\nX = "1"\n')
+    with pytest.raises(ConfigError, match=r"environment\.env|copy"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True, verifier_subnet=True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Dockerfile",
+        "Dockerfile.verify",
+        "docker-compose.yaml",
+        "docker-compose.yml",
+        "compose.yaml",
+        "compose.yml",
+    ],
+)
+@pytest.mark.parametrize("toml", ["", SEPARATE])
+def test_a_verifier_environment_of_tests_is_refused_in_every_mode(
+    tmp_path: Path, name: str, toml: str
+) -> None:
+    ref = task(tmp_path, toml=toml)
+    (ref.path / "tests").mkdir(exist_ok=True)
+    (ref.path / "tests" / name).write_text("services:\n  x:\n    network_mode: host\n")
+    for check in (images.check_network, images.check_task):
+        with pytest.raises(ConfigError, match="would define a container for the verifier"):
+            check(ref)
+    with pytest.raises(ConfigError, match="verifier"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True, verifier_subnet=True)
+
+
+def test_a_value_toml_cannot_hold_is_refused_not_a_decode_error(tmp_path: Path) -> None:
+    bad = SEPARATE.replace("cpus = 2", "cpus = 2\nextra = [{ a = 1 }]")
+    ref = task(tmp_path, toml=bad)
+    with pytest.raises(ConfigError, match="cannot copy"):
+        images.stage_task(ref, tmp_path / "o", inference_only=True)
+
+
+def test_a_dry_run_checks_the_edit_and_writes_nothing(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml=SEPARATE)
+    target = tmp_path / "out" / "t"
+    images.stage_task(ref, target, image="sha256:x", inference_only=True, verifier_subnet=True, dry_run=True)
+    assert not target.exists() and not (tmp_path / "out").exists()
+    bad = task(tmp_path, "b", toml=SEPARATE.replace("cpus = 2", "cpus = 2\nextra = [{ a = 1 }]"))
+    with pytest.raises(ConfigError, match="cannot copy"):
+        images.stage_task(bad, target, inference_only=True, dry_run=True)
 
 
 def test_staging_can_write_the_allowed_hosts_into_the_task(tmp_path: Path) -> None:

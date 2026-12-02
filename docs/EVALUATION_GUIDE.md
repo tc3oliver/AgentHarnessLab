@@ -29,7 +29,8 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 
 Checked before the run starts: a task that sets any network key in `task.toml` (`network_mode`, `allowed_hosts`,
 `allow_internet`, in any section), has a compose file or a separate verifier environment (`[verifier.environment]`,
-`verifier.environment_mode`, which would not inherit the allowlist) is refused, and so is a harness that installs itself
+`verifier.environment_mode`, which would not inherit the allowlist) is refused, as is a `Dockerfile` or compose file in `tests/`
+(Harbor would build the verifier from it, with whatever network it asks for), in every mode, and so is a harness that installs itself
 (`pi`, `opencode` without `runner.prebuilt`), because the install needs the network. The task verifiers must not need it
 either; the devbench ones do not.
 
@@ -84,6 +85,17 @@ use them up ("all predefined address pools have been fully subnetted"). With Har
 one /28 each from `runner.trial_subnets` (default `10.231.0.0/16`, 4096 slots) through a compose overlay that
 the runner writes (`<run>/harbor/networks/`). It sets the address range of the trial's default network and nothing else; tasks with
 their own compose files are still refused. The Docker daemon is not reconfigured.
+
+A task that grades in a fresh container (`[verifier] environment_mode = "separate"`) has a second network, the verifier's, and
+Harbor does not give that container the job's overlay. For such a task (and only when `trial_subnets` is set) the staged copy
+gets `environment/docker-compose.yaml` with one fixed content, a default network whose subnet is `${AHL_SUBNET}`, and each of
+its two environments gets its own value through its `env` table: `[environment.env]` reads `AHL_MAIN_SUBNET` and
+`[verifier.environment.env]` reads `AHL_VERIFIER_SUBNET`, which the runner sets in the environment of that trial's Harbor
+process from two leased /28s. The job's overlay then carries only the forwarder. A task's own compose file, `[environment.env]`
+or `[verifier.environment]` is still refused. Such a trial holds two slots, so the pool check counts two for each separate-verifier
+trial among the `n_concurrent` that could run together (one for the others, devbench among them). Checked with Harbor 0.27.0
+(`docker network inspect` during grading): main in the first /28, verifier in the second, both networks and both leases gone
+after the trial and after a SIGTERM of the runner.
 
 - Pick a range that no network or route on the host uses: `ip route` and `docker network inspect $(docker network ls -q)`.
   Slots that overlap one are skipped, checked again each time a slot is leased, and the run stops before it starts if fewer than
