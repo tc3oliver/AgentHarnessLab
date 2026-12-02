@@ -479,6 +479,31 @@ def test_restricted_run_allows_the_endpoint_host_in_agent_and_environment(
     assert body["environment"] == {"type": "fake", "extra_allowed_hosts": ["172.17.0.1"]}
 
 
+def test_a_host_address_endpoint_is_reached_through_a_one_port_forwarder(
+    tasks: Path, tmp_path: Path, fake: Path
+) -> None:
+    config = EvalConfig.model_validate(restricted(tasks, tmp_path, fake))
+    runner = config.runner.model_copy(update={"environment": "docker"})
+    inference = InferenceConfig(
+        backend="vllm",
+        base_url="http://localhost:8000/v1",
+        agent_base_url="http://172.17.0.1:8100/v1",
+        api_key_env="K",
+    )
+    config = config.model_copy(update={"inference": inference, "runner": runner})
+    agent = harbor.restrict_agent(config, {"name": "pi", "base_url": "http://172.17.0.1:8100/v1"})
+    assert agent == {
+        "name": "pi",
+        "base_url": "http://inference-proxy:8100/v1",
+        "extra_allowed_hosts": ["inference-proxy"],
+    }
+    body = harbor.job_config(config, agent, [], "n", tmp_path)
+    assert body["environment"] == {"type": "docker", "extra_allowed_hosts": ["inference-proxy"]}
+    # A named endpoint cannot be narrowed to a port and keeps the host allowlist.
+    named = inference.model_copy(update={"agent_base_url": "http://models.lan:8100/v1"})
+    assert harbor._proxy_upstream(config.model_copy(update={"inference": named})) is None
+
+
 @pytest.mark.parametrize(
     ("toml", "message"),
     [('[agent]\nnetwork_mode = "public"\n', "own network policy"), ("", "compose")],

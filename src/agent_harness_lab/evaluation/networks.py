@@ -158,6 +158,37 @@ class SubnetPool:
         lease.release()
 
 
-def overlay(subnet: Network) -> str:
-    """The only thing a trial gets from us: an address range for its default network."""
-    return f"networks:\n  default:\n    ipam:\n      config:\n        - subnet: {subnet}\n"
+PROXY_HOST = "inference-proxy"
+"""Name of the forwarder in a trial's network; the only host an `inference_only` sandbox may reach."""
+
+
+def overlay(subnet: Network | None, upstream: tuple[ipaddress.IPv4Address, int] | None = None) -> str:
+    """The only things a trial gets from us: an address range for its default network and, when the
+    model endpoint is an address on the host, a forwarder for that one port.
+
+    The sandbox's allowlist names the forwarder, not the host: the sidecar filters by address, so
+    allowing the host would open every port on it. The forwarder is the sidecar's own image (already
+    on the host, nothing is pulled) running gost as a plain TCP forward to a fixed address and port. It
+    has no capabilities, a read-only filesystem and no way to gain any. It sits on the trial network
+    outside the sidecar's namespace (`networks` is explicit, so Harbor does not move it there) and
+    nothing in the sandbox can change what it forwards.
+    """
+    text = ""
+    if upstream is not None:
+        host, port = upstream
+        text += (
+            "services:\n"
+            f"  {PROXY_HOST}:\n"
+            "    image: ${EGRESS_CONTROL_SIDECAR_IMAGE_NAME}\n"
+            '    entrypoint: ["/bin/gost"]\n'
+            f'    command: ["-L", "tcp://:{int(port)}/{host}:{int(port)}"]\n'
+            "    networks: [default]\n"
+            "    cap_drop: [ALL]\n"
+            "    read_only: true\n"
+            '    security_opt: ["no-new-privileges:true"]\n'
+            "    mem_limit: 128m\n"
+            "    pids_limit: 64\n"
+        )
+    if subnet is not None:
+        text += f"networks:\n  default:\n    ipam:\n      config:\n        - subnet: {subnet}\n"
+    return text
