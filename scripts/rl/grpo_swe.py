@@ -3,7 +3,8 @@
 Derived from the rung 5 pilot (itself adapted from TRL v1.19.0 examples/async_grpo_harbor/async_grpo_harbor.py,
 Apache-2.0). Kept from the pilot, all on the trainer side so the vLLM server keeps its security settings:
 - vLLM runs without VLLM_SERVER_DEV_MODE (its dev routes are unauthenticated): `get_server_info` returns the
-  known settings (SERVER_INFO must match the serve command) and `pause` / `resume` do nothing. That is safe only
+  known settings (SERVER_INFO must match the serve command: `run_grpo_swe.sh` reads the engine and refuses one
+  that does not, see `grpo.serving_problems`) and `pause` / `resume` do nothing. That is safe only
   because LoRA sync is a hot-load under a new adapter name, never an in-place weight write.
 - TRL's vLLM client sends no API key; requests to VLLM_URL get $AGENTLAB_API_KEY.
 - Tree attention uses the image's ROCm flash_attn.
@@ -43,8 +44,9 @@ from agent_harness_lab.training.grpo import (
 
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
-# S0 (the 3-step smoke, docs/plans/swe-grpo-run1.md) shortens the run with MAX_STEPS and LIMIT (wall limit in seconds); S3 uses
-# the pre-registered values. What is used is printed in the "plan" line and written to <out>/plan.json.
+# S0 (the 3-step smoke, docs/plans/swe-grpo-run1.md) shortens the run with MAX_STEPS and LIMIT (wall limit in seconds) and may lower
+# MAX_CONCURRENT_ROLLOUTS; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
+# line and written to <out>/plan.json (with the overrides).
 RUN, OVERRIDES = run1_from_env(os.environ)
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
 _vllm = urlsplit(VLLM_URL).netloc

@@ -2,8 +2,14 @@
 # GRPO on SWE tasks: trainer on one GPU (TRAIN_RENDER), OpenEnv env server on loopback (127.0.0.1:8200, serve_openenv.sh),
 # vLLM on another GPU directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
 # Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
-#   S0 smoke: SMOKE=1 MAX_STEPS=3 LIMIT=10800 (steps, wall limit in seconds). Values that differ from Run1 are refused
-#   without SMOKE=1 (MODE=train); the trainer writes the effective plan and the overrides to $EXP/out/OUTPUT_NAME/plan.json.
+#   S0 smoke: SMOKE=1 MAX_STEPS=3 LIMIT=10800 (steps, wall limit in seconds); SMOKE=1 alone sets no step count.
+#   MAX_CONCURRENT_ROLLOUTS=<n> lowers the 16 rollouts in flight (never raises them); S0 decides n. S3 (no SMOKE=1) must set
+#   S0_PLAN=<S0's plan.json> and the same n in MAX_CONCURRENT_ROLLOUTS (even when S0 kept 16); otherwise it is refused. Other values that differ from Run1 are refused without SMOKE=1 (MODE=train);
+#   the trainer writes the effective plan and the overrides to $EXP/out/OUTPUT_NAME/plan.json.
+#   MODE=train first reads the engine (ENGINE_NAME, default agentlab-vllm): `docker inspect` goes, without the environment
+#   or the host mounts, to $EXP/out/OUTPUT_NAME/serving.json, and the run is refused if its arguments lack
+#   --logprobs-mode processed_logprobs, --enable-lora, --max-lora-rank 32, --max-loras 4, --max-model-len 65536 or
+#   --attention-backend ROCM_AITER_FA. TRAIN_RENDER must be idle (under 1 GB of VRAM) and not the engine's render node.
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
 #   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
@@ -26,7 +32,15 @@ export AGENTLAB_API_KEY
 # host watchdog that stops the container LIMIT+300 s after launch.
 if [ "$MODE" != screen ]; then
   OVERRIDES=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import run1_from_env; print(*run1_from_env(os.environ)[1])") || exit 2
-  [ -z "$OVERRIDES" ] || [ "${SMOKE:-}" = 1 ] || { echo "MAX_STEPS/LIMIT differ from Run1 ($OVERRIDES): that is the S0 smoke, set SMOKE=1" >&2; exit 2; }
+  for o in $OVERRIDES; do
+    [ "$o" = max_concurrent_rollouts ] || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
+  done
+  if [ "${SMOKE:-}" != 1 ]; then   # S3: the concurrency S0 decided, from S0's plan.json
+    PYTHONPATH="$SRC" python3 -c "
+import os, sys
+from agent_harness_lab.training.grpo import s3_binding_problem
+sys.exit(s3_binding_problem(os.environ))" || exit 2
+  fi
   LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 else
   LIMIT=${LIMIT:-43200}
@@ -37,7 +51,8 @@ LLM_URL=${LLM_URL:-http://127.0.0.1:8110}
 [ "$MODE" = screen ] || [ "$LLM_URL" = http://127.0.0.1:8110 ] || { echo "LLM_URL is only for MODE=screen" >&2; exit 2; }
 NAME=agentlab-grpo-swe-$MODE-$NAME_OUT
 ENV_URL=http://127.0.0.1:${ENV_PORT:-8200}
-( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
+# The watchdog sleeps in short steps and keeps no pipe of this script open, so killing it leaves nothing behind for long.
+( end=$((SECONDS + LIMIT + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 5; done; docker stop -t 60 "$NAME" ) >/dev/null 2>&1 &
 WATCHDOG=$!
 trap 'kill $WATCHDOG 2>/dev/null' EXIT
 if [ "$MODE" = screen ]; then
@@ -49,12 +64,28 @@ else
   SCRIPT=grpo_swe.py; ARGS=("$ENV_URL" "$STAGED" "/adapters/$NAME_OUT")
 fi
 mkdir -p "$EXP/out"
+if [ "$MODE" != screen ]; then
+  ENGINE=${ENGINE_NAME:-agentlab-vllm}
+  mkdir -p "$EXP/out/$NAME_OUT"
+  docker inspect "$ENGINE" 2>/dev/null | PYTHONPATH="$SRC" python3 -c "
+import json, sys
+from agent_harness_lab.training.grpo import serving_record
+print(json.dumps(serving_record(json.load(sys.stdin)), indent=1))" > "$EXP/out/$NAME_OUT/serving.json" || { echo "cannot read the engine container '$ENGINE' (docker inspect)" >&2; exit 2; }
+  PROBLEMS=$(python3 -c "import json,sys; print(*json.load(open(sys.argv[1]))['problems'], sep='\n')" "$EXP/out/$NAME_OUT/serving.json")
+  [ -z "$PROBLEMS" ] || { echo "the engine does not match the plan:" >&2; echo "$PROBLEMS" >&2; exit 2; }
+  ENGINE_NODES=$(python3 -c "import json,sys; print(*json.load(open(sys.argv[1]))['render_nodes'])" "$EXP/out/$NAME_OUT/serving.json")
+  case " $ENGINE_NODES " in *" $TRAIN_RENDER "*) echo "TRAIN_RENDER $TRAIN_RENDER is the engine's GPU ($ENGINE_NODES)" >&2; exit 2;; esac
+  bus=$(basename "$(readlink -f "/sys/class/drm/$TRAIN_RENDER/device")")
+  busy=$(cat "/sys/bus/pci/devices/$bus/mem_info_vram_used") || { echo "cannot read the VRAM of $TRAIN_RENDER" >&2; exit 2; }
+  echo "trainer GPU $bus VRAM used: $busy bytes; engine on: $ENGINE_NODES"
+  [ "$busy" -lt 1000000000 ] || { echo "the trainer GPU $bus is not idle" >&2; exit 1; }
+fi
 # The trainer keeps the pilot's settings: --init, no-new-privileges, offline Hub, read-only mounts except the output.
 # It stays on the host network because vLLM listens on loopback; it needs no outbound access, which this does not
 # enforce (moving vLLM to an internal network is not done).
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
-  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
