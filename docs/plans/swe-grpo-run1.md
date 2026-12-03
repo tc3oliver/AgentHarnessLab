@@ -1,6 +1,6 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and seven times on 2026-12-03, before any training (Amendment 5 after S0, Amendment 7 after S2, Amendment 8 during S3, Amendment 9 after S3b) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and seven times on 2026-12-03 (Amendments 2-4 before any training, 5 after S0, 7 after S2, 8 during S3, 9 after S3b; see below). Status: **S0, S2, S3 and S3b have run; the final evaluation is next**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
