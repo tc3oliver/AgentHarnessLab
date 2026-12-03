@@ -363,7 +363,7 @@ def test_the_factory_forwards_what_trl_uses_and_survives_pickling(tmp_path: Path
 def test_the_plan_runs_16_rollouts_and_stops_when_they_are_slow() -> None:
     run = Run1()
     assert run.max_concurrent_rollouts == 16
-    limit = run.duration_stop_frac * run.agent_timeout_sec  # 300 s
+    limit = run.duration_stop_frac * run.agent_timeout_sec  # 600 s
     slow = [step(i, **{"rollout/duration_s": limit + 1}) for i in range(3)]
     assert "median rollout duration" in (stop_reason(slow) or "")
     assert stop_reason(slow[:2]) is None  # needs the whole window

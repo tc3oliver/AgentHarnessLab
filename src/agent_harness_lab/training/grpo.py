@@ -70,8 +70,8 @@ class Run1:
     """Per model turn."""
     max_context: int = 65536
     """vLLM --max-model-len for training; the longest sequence the trainer was shown to fit (pilot rung 2)."""
-    agent_step_limit: int = 40
-    """Model calls per rollout."""
+    agent_step_limit: int = 64
+    """Model calls per rollout: 64, not 40, since in S0 almost every rollout hit 40 (plan Amendment 5)."""
     agent_timeout_sec: float = 1200.0
     max_staleness: int = 1
     save_steps: int = 2
@@ -80,7 +80,7 @@ class Run1:
     stop_margin_s: int = 900
     """The run stops itself, saves and writes its log this long before the wall limit (the hard stop). The
     margin grows to 1.2 times the longest step seen, so a step that starts at the limit still ends in time."""
-    duration_stop_frac: float = 0.25
+    duration_stop_frac: float = 0.5
     duration_window: int = 3
     """Stop when the median of `rollout/duration_s` over the last `duration_window` logged steps is above this
     fraction of `agent_timeout_sec`: rollouts that long mean the endpoint or the sandboxes are saturated."""
