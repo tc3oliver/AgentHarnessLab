@@ -11,6 +11,15 @@ unauthenticated non-`/v1` routes.
 
 Run: `python -m agent_harness_lab.monitoring.proxy --listen 127.0.0.1:8100 --listen 172.17.0.1:8100
 --upstream http://127.0.0.1:8110 --log requests.jsonl` (needs the `monitor` extra).
+
+`--upstream` may be repeated to serve one evaluation from several engines (for example one vLLM per GPU).
+Routing is sticky per client IP, so a trial keeps hitting the same engine and its prefix cache: a client's
+first inference request goes to the upstream with the fewest requests in flight (ties: lowest index), and the
+choice is remembered in an LRU mapping of `MAX_STICKY_CLIENTS` entries. Other paths (`/v1/models`, ...) use
+the client's upstream if it has one, else the least loaded, without remembering. A connection error is
+logged and answered with 502; the request is never retried on another upstream, as it may not be
+idempotent. Each log record carries `upstream` (its URL) and `upstream_in_flight_at_start` next to the
+global `in_flight_at_start`.
 """
 
 from __future__ import annotations
@@ -19,6 +28,7 @@ import argparse
 import asyncio
 import json
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +59,10 @@ ALLOWED_PATHS = frozenset(
         "/version",
     }
 )
+
+
+STICKY_PATHS = frozenset({"/v1/chat/completions", "/v1/completions", "/v1/responses"})
+MAX_STICKY_CLIENTS = 4096
 
 
 class StreamStats:
@@ -111,12 +125,38 @@ def _has_output(part: dict[str, Any]) -> bool:
 
 
 class Proxy:
-    def __init__(self, upstream: str, log: Path, allowed_paths: frozenset[str] = ALLOWED_PATHS) -> None:
-        self.upstream = upstream.rstrip("/")
+    def __init__(
+        self,
+        upstream: str | list[str],
+        log: Path,
+        allowed_paths: frozenset[str] = ALLOWED_PATHS,
+        max_sticky: int = MAX_STICKY_CLIENTS,
+    ) -> None:
+        urls = [upstream] if isinstance(upstream, str) else upstream
+        if not urls:
+            raise ValueError("at least one upstream is required")
+        self.upstreams = [u.rstrip("/") for u in urls]
+        self.upstream_in_flight = [0] * len(self.upstreams)
+        self.sticky: OrderedDict[str | None, int] = OrderedDict()
+        self.max_sticky = max_sticky
         self.allowed_paths = allowed_paths
         self.log = log.open("a", encoding="utf-8")
         self.in_flight = 0
         self.session: ClientSession | None = None
+
+    def pick_upstream(self, client: str | None, remember: bool) -> int:
+        """The client's remembered upstream, else the least loaded one (ties: lowest index)."""
+        index = self.sticky.get(client)
+        if index is None:
+            index = min(range(len(self.upstreams)), key=lambda i: (self.upstream_in_flight[i], i))
+            if not remember:
+                return index
+            self.sticky[client] = index
+            if len(self.sticky) > self.max_sticky:
+                self.sticky.popitem(last=False)
+        else:
+            self.sticky.move_to_end(client)
+        return index
 
     async def start(self, app: web.Application) -> None:
         self.session = ClientSession(timeout=ClientTimeout(total=None, sock_read=3600), auto_decompress=False)
@@ -154,7 +194,9 @@ class Proxy:
                 model, stream = parsed.get("model"), parsed.get("stream")
             except (ValueError, AttributeError):
                 pass
+        index = self.pick_upstream(request.remote, request.path in STICKY_PATHS)
         self.in_flight += 1
+        self.upstream_in_flight[index] += 1
         record: dict[str, Any] = {
             "client": request.remote,
             "method": request.method,
@@ -162,7 +204,9 @@ class Proxy:
             "model": model,
             "stream": stream,
             "start": start,
+            "upstream": self.upstreams[index],
             "in_flight_at_start": self.in_flight,
+            "upstream_in_flight_at_start": self.upstream_in_flight[index],
         }
         # Ask for an uncompressed body: the proxy parses it, and drops Content-Encoding on the way back.
         # Removing the client's header is not enough: aiohttp would then send its default "gzip, deflate".
@@ -176,7 +220,7 @@ class Proxy:
         response: web.StreamResponse | None = None
         try:
             async with self.session.request(
-                request.method, self.upstream + request.path_qs, headers=headers, data=body
+                request.method, self.upstreams[index] + request.path_qs, headers=headers, data=body
             ) as upstream:
                 response = web.StreamResponse(
                     status=upstream.status,
@@ -205,6 +249,7 @@ class Proxy:
             response = web.Response(status=502, text="upstream error")
         finally:
             self.in_flight -= 1
+            self.upstream_in_flight[index] -= 1
             usage = stats.usage or {}
             details = usage.get("prompt_tokens_details") or {}
             record.update(
@@ -224,7 +269,7 @@ class Proxy:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--listen", action="append", required=True, help="host:port; repeatable")
-    parser.add_argument("--upstream", required=True)
+    parser.add_argument("--upstream", action="append", required=True, help="base URL; repeatable")
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
     proxy = Proxy(args.upstream, args.log)
