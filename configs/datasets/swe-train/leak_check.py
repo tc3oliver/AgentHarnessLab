@@ -25,11 +25,13 @@ import subprocess
 import sys
 import tempfile
 
-REPO = "/testbed"
+# The repository directory. `/testbed` is a symlink in some images: everything below compares real paths, so resolve it once.
+# SWE-rebench images keep it elsewhere; rebench.py inner prints the SWE_TRAIN_REPO= line for the image's layout.
+REPO = os.path.realpath(os.environ.get("SWE_TRAIN_REPO", "/testbed"))
 EMPTY_BLOB = (
     "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"  # an empty file reveals nothing: every `__init__.py` is one
 )
-SKIP_DIRS = ("/proc", "/sys", "/dev", "/task", "/tests", "/solution", "/logs", "/leak")
+SKIP_DIRS = ("/proc", "/sys", "/dev", "/task", "/tests", "/solution", "/logs", "/leak", "/testbed", REPO)
 
 
 def git(*args, cwd=REPO, check=True, stdin=None):
@@ -242,6 +244,66 @@ def compiled_copy(path, rels, lines):
     return enough(sum(1 for lit in literals if lit in data), len(literals))
 
 
+TEXT_CAP = 2000000
+BINARY_SUFFIXES = (
+    ".so",
+    ".pyc",
+    ".pyo",
+    ".a",
+    ".o",
+    ".gz",
+    ".xz",
+    ".bz2",
+    ".zip",
+    ".whl",
+    ".png",
+    ".jpg",
+    ".ico",
+    ".mo",
+)
+
+
+def git_dirs_outside(repo=REPO, skip=SKIP_DIRS, root="/"):
+    """Every `.git` (a directory, or the file of a worktree or submodule) outside the repository: a second copy of the
+    history, a clone the harness left behind, anything `git log` could read the fix from."""
+    found = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if os.path.join(base, d) not in skip and os.path.join(base, d) != repo]
+        for name in dirs + files:
+            if name == ".git":
+                found.append(os.path.join(base, name))
+        dirs[:] = [d for d in dirs if d != ".git"]
+    return found
+
+
+def text_leaks(rels, lines, repo=REPO, skip=SKIP_DIRS, cap=TEXT_CAP, root="/"):
+    """Text files outside the repository (each at most `cap` bytes) that hold the reference patch: a `diff --git` header
+    naming a file the fix changes, a diff that also holds the distinctive added lines of the fix, or (three lines or more)
+    those lines alone. An instance file with the patch inside (SWE-rebench's /swebench_instance.json) is what this is for."""
+    needles = [("diff --git a/%s" % rel).encode() for rel in rels]
+    found = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if os.path.join(base, d) not in skip and os.path.join(base, d) != repo]
+        for name in files:
+            path = os.path.join(base, name)
+            if name.endswith(BINARY_SUFFIXES) or os.path.islink(path):
+                continue
+            try:
+                if os.path.getsize(path) > cap:
+                    continue
+                with open(path, "rb") as handle:
+                    data = handle.read(cap)
+            except OSError:
+                continue
+            if b"\0" in data[:2048]:
+                continue
+            if any(needle in data for needle in needles):
+                found.append("%s holds a diff of a fixed file" % path)
+            elif (b"diff --git" in data or len(lines) >= 3) and shares_fix(path, lines, data):
+                found.append("%s holds the distinctive lines of the fix" % path)
+    return found
+
+
 def check(task, repo=REPO, scan=True):
     problems = history_problems(repo)
     objects = all_objects(repo)
@@ -308,6 +370,10 @@ def check(task, repo=REPO, scan=True):
             elif not path.startswith(repo + "/") and matches(path, fixed):
                 if shares_fix(path, lines):
                     problems.append("another copy of the fixed source already contains the fix: %s" % path)
+        for path in git_dirs_outside(repo):
+            problems.append("a git directory outside the repository: %s" % path)
+        for problem in text_leaks(sorted(fixed), lines, repo):
+            problems.append(problem)
         for path in archives:
             for member in archive_copies(path, set(fixed), lines):
                 problems.append("an archive holds a copy of the fixed source: %s in %s" % (member, path))

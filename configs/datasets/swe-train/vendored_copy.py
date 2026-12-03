@@ -22,7 +22,9 @@ import json
 import os
 import sys
 
-REPO = "/testbed"
+REPO = os.path.realpath(
+    os.environ.get("SWE_TRAIN_REPO", "/testbed")
+)  # as leak_check.py: another directory in SWE-rebench images
 SKIP_DIRS = ("/proc", "/sys", "/dev", "/task", "/tests", "/solution", "/logs", "/leak", "/testbed")
 NOT_PACKAGES = frozenset(
     "tests test testing docs doc examples example benchmarks benchmark scripts script tools build dist setup conftest "
