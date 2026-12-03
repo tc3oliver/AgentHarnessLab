@@ -176,7 +176,7 @@ def flag_value(args: Sequence[str], name: str) -> str | None:
 
 def redact_secrets(args: Sequence[str]) -> list[str]:
     """The arguments with the value of the secret flags hidden: `--api-key`, `--hf-token` and any flag whose
-    name ends in `-key` or `-token` (not `-tokens`: `--max-num-batched-tokens` and `--tokenizer` stay readable)."""
+    name ends in `-key` or `-token`; `--max-num-batched-tokens` and `--tokenizer` stay readable."""
 
     def secret(flag: str) -> bool:
         name = flag.lower()
