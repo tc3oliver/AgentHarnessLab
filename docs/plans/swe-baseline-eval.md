@@ -14,6 +14,11 @@ python-openxml/python-docx. They are found by a property of the task, not by any
 - **Trials:** per condition 141 x 2 + 63 x 1 = 345, 690 in all.
   - The final run of three arms (GRPO plan, Amendment 4) has 3 x 345 = 1,035 trials.
   - The predicted cost changes by under 1 GPU-hour and stays under the cap of 56.
+- **The new B selection** (the 68 minus the 5, rule fields `blank_instructions_removed` and `removed_from`): selection hash
+  `sha256:4ef9cb40b03c1fa56ef2f1cddac6884cdb284cec27aaaa10a222db3de8f119b5`, `tasks_hash`
+  `sha256:488afd87c5a1832e5f159bfd5522c5f7ee999dfd562d38bc9df847424ad031fe`. `configs/datasets/swesmith-py-val-eval.yaml` carries the 63 task
+  names and this `tasks_hash`, so `agentlab eval` on stratum B can no longer start a blank task. The selection file stays with the
+  experiment files (`selections-v3/eval-swesmith-63.json`).
 - **Stratum A, the SWE-Gym pool and the S0 tasks:** none is empty.
 - **The SWE-smith pool:** 13 of 60 are empty. They were taken out of S2's staging before any screening (S2 screens 127 tasks).
   The band rule is unchanged.
