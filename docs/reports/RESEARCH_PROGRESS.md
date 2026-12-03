@@ -13,7 +13,7 @@ never committed.
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
-| Training | pilot rungs 1-5 passed; S0 passed; **S2 found a band of 39 tasks** (Amendment 7); **S3, the first trained LoRA, ran 19 steps** (a throughput limit found, Amendment 8); S3b (GA 6) stopped on the duration rule after 5 steps (Amendment 9); **final three-arm evaluation complete** ([report](swe-grpo-run1-final.md)): the reference adapter beats base by +8.5 pp on SWE-Gym (p = 0.015), the S3 adapter does not differ from base; next is S3c, GRPO from the reference adapter |
+| Training | pilot rungs 1-5 passed; S0 passed; **S2 found a band of 39 tasks** (Amendment 7); **S3, the first trained LoRA, ran 19 steps** (a throughput limit found, Amendment 8); S3b (GA 6) stopped on the duration rule after 5 steps (Amendment 9); **final three-arm evaluation complete** ([report](swe-grpo-run1-final.md)): the reference adapter beats base by +8.5 pp on SWE-Gym (p = 0.015), the S3 adapter shows no measurable difference from base; next is S3c, GRPO from the reference adapter |
 
 ## Environment status (2026-12-02)
 
@@ -90,7 +90,7 @@ never committed.
 
 ## Log
 
-### 2026-12-03: final three-arm evaluation: H1 holds, the S3 adapter does not differ from base
+### 2026-12-03: final three-arm evaluation: H1 holds, the S3 adapter shows no measurable difference from base
 
 - **What:** base, reference, trained (S3) and, on stratum A only, S3b, all paired in one run on two engines. Stratum A
   is SWE-Gym, 141 x 2; stratum B is SWE-smith-py, 63 x 1. Run directories `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/final/runs/`,
