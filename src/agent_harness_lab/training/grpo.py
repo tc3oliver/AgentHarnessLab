@@ -458,9 +458,9 @@ def concurrency_report(peak: int, mean: float, run: Run1) -> tuple[str, bool]:
 
 def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: float | None = None) -> None:
     """Log step N's time, the median so far, a warning for a slow step and how the rollouts so far ended
-    (from `rollouts.jsonl`), and append a line to `step_times.jsonl` with the step's `end_time` (epoch seconds).
-    Whatever goes wrong here (a full disk, a cut-short file) is logged and swallowed: this is bookkeeping and
-    must never stop a training run."""
+    (from `rollouts.jsonl`), and append a line to `step_times.jsonl` with the step's `end_time` (epoch
+    seconds). Whatever goes wrong here (a full disk, a cut-short file) is logged and swallowed: this is
+    bookkeeping and must never stop a training run."""
     try:
         line, warning = clock.record(step, step_s)
         logging.info("%s", line)
