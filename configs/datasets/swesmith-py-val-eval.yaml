@@ -1,13 +1,15 @@
 name: swesmith-py-val-eval
-version: sha256:47f148a37004
+version: sha256:e693ae89ed05
 source:
   type: local
-  path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swesmith-py
+  path: "${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final/swesmith-py"
 split: validation
 license: MIT
 redistributable: false
-notes: '83 tasks of 6 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
-  15, ''max_repos'': None, ''excluded'': 0, ''unrecorded_ids_skipped'': 0}); selection hash sha256:47f148a3700440092ed5b03309ec5f14131b5ff2bf77d0d959a7e1d05293c938,
+notes: '68 tasks of 5 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
+  15, ''max_repos'': None, ''excluded'': 385, ''unrecorded_ids_skipped'': 0, ''excluded_repositories'': [''agronholm/typeguard'',
+  ''davidhalter/parso'', ''hukkin/tomli'', ''jd/tenacity'', ''mahmoud/boltons'', ''pudo/dataset'', ''pygments/pygments'',
+  ''pyparsing/pyparsing'']}); selection hash sha256:e693ae89ed05b182b38e6162cce8466ca3428f766b612ef56e3d687cf55792a5,
   split file hash sha256:27338f7171333f6eb7971b4008b01461096a3e305f7e2d3b5a49a0ab383ac312. Part of swesmith-py-train;
   the directory is not in git.'
 task_names:
@@ -34,21 +36,6 @@ task_names:
 - gweis__isodate-17cb25eb-func_basic__ydtogylj
 - gweis__isodate-17cb25eb-combine_module__y86nqtvo
 - gweis__isodate-17cb25eb-combine_file__ru8x6s7s
-- pyparsing__pyparsing-533adf47-func_basic__vy3p4jst
-- pyparsing__pyparsing-533adf47-func_pm_class_rm_base__n6ff45ph
-- pyparsing__pyparsing-533adf47-func_basic__kzzsx4yq
-- pyparsing__pyparsing-533adf47-combine_file__g1bm9f3i
-- pyparsing__pyparsing-533adf47-func_basic__72p3rw7p
-- pyparsing__pyparsing-533adf47-func_basic__3movq3eq
-- pyparsing__pyparsing-533adf47-func_basic__kzpm60nu
-- pyparsing__pyparsing-533adf47-combine_file__cej27pp2
-- pyparsing__pyparsing-533adf47-func_basic__fyy34whh
-- pyparsing__pyparsing-533adf47-func_basic__fyn7xr1e
-- pyparsing__pyparsing-533adf47-func_basic__8o18akcs
-- pyparsing__pyparsing-533adf47-combine_file__wx6190f8
-- pyparsing__pyparsing-533adf47-func_basic__1udfzr0e
-- pyparsing__pyparsing-533adf47-func_basic__30rt795x
-- pyparsing__pyparsing-533adf47-func_basic__dbds1cw9
 - python-openxml__python-docx-0cf6d71f-func_basic__4eto1z41
 - python-openxml__python-docx-0cf6d71f-func_basic__luu7ej31
 - python-openxml__python-docx-0cf6d71f-func_pm_ctrl_shuffle__mbbwkxnl
@@ -94,4 +81,4 @@ task_names:
 - weaveworks__grafanalib-5c3b17ed-func_basic__j5mzihda
 - weaveworks__grafanalib-5c3b17ed-func_basic__zob0phhn
 - weaveworks__grafanalib-5c3b17ed-func_basic__kiox5g79
-tasks_hash: sha256:7d43d65cef34080a4da14a58ed6dfddf6eff1f57fe508848d9e5b9f3aae2492c
+tasks_hash: sha256:7593482fc71472ea7e45343de70c955d85443c3c01ca4f204dfd90efa3e3fbeb

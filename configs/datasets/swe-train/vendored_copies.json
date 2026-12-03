@@ -1,0 +1,90 @@
+{
+ "swegym": {},
+ "swesmith-py": {
+  "agronholm/typeguard": {
+   "reasons": [
+    "vendored copy of typeguard at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/setuptools/_vendor/typeguard (13 of 13 files)"
+   ],
+   "task": "agronholm__typeguard-b6a7e438-lm_rewrite__mlk3s0bv"
+  },
+  "davidhalter/parso": {
+   "reasons": [
+    "other copy of parso at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/parso-0.8.4-py3.10.egg/parso (21 of 21 files)",
+    "a copy of a fixed or hidden file is at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/parso-0.8.4-py3.10.egg/parso/python/pep8.py",
+    "a copy of a fixed or hidden file is at build/lib/parso/python/pep8.py",
+    "an archive holds a copy of the fixed source: parso/python/pep8.py in /testbed/dist/parso-0.8.4-py3.10.egg"
+   ],
+   "task": "davidhalter__parso-338a5760-lm_rewrite__j3bzwimc"
+  },
+  "hukkin/tomli": {
+   "reasons": [
+    "vendored copy of tomli at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/pip/_vendor/tomli (4 of 4 files)",
+    "vendored copy of tomli at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/setuptools/_vendor/tomli (4 of 4 files)",
+    "vendored copy of tomli at /opt/miniconda3/lib/python3.12/site-packages/pip/_vendor/tomli (4 of 4 files)",
+    "vendored copy of tomli at /opt/miniconda3/lib/python3.12/site-packages/setuptools/_vendor/tomli (4 of 4 files)",
+    "vendored copy of tomli at /usr/lib/python3/dist-packages/pip/_vendor/tomli (3 of 4 files)",
+    "stdlib copy of tomli at /opt/miniconda3/lib/python3.12/tomllib (4 of 4 files)",
+    "vendored copy of tomli at /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/pip-23.0.1-py3-none-any.whl:pip/_vendor/tomli/__init__.py (4 of 4 files)",
+    "vendored copy of tomli at /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/setuptools-65.5.0-py3-none-any.whl:setuptools/_vendor/tomli/__init__.py (4 of 4 files)",
+    "vendored copy of tomli at /opt/miniconda3/lib/python3.12/ensurepip/_bundled/pip-23.2.1-py3-none-any.whl:pip/_vendor/tomli/__init__.py (4 of 4 files)"
+   ],
+   "task": "hukkin__tomli-443a0c1b-lm_rewrite__58grwkl8"
+  },
+  "jd/tenacity": {
+   "reasons": [
+    "vendored copy of tenacity at /opt/miniconda3/lib/python3.12/site-packages/pip/_vendor/tenacity (10 of 12 files)",
+    "vendored copy of tenacity at /usr/lib/python3/dist-packages/pip/_vendor/tenacity (10 of 12 files)",
+    "vendored copy of tenacity at /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/pip-23.0.1-py3-none-any.whl:pip/_vendor/tenacity/__init__.py (10 of 12 files)",
+    "vendored copy of tenacity at /opt/miniconda3/lib/python3.12/ensurepip/_bundled/pip-23.2.1-py3-none-any.whl:pip/_vendor/tenacity/__init__.py (10 of 12 files)",
+    "another copy of the fixed source already contains the fix: /usr/lib/python3/dist-packages/pip/_vendor/tenacity/__init__.py",
+    "another copy of the fixed source already contains the fix: /opt/miniconda3/lib/python3.12/site-packages/pip/_vendor/tenacity/__init__.py",
+    "an archive holds a copy of the fixed source: pip/_vendor/tenacity/__init__.py in /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/pip-23.0.1-py3-none-any.whl",
+    "an archive holds a copy of the fixed source: pip/_vendor/tenacity/__init__.py in /opt/miniconda3/lib/python3.12/ensurepip/_bundled/pip-23.2.1-py3-none-any.whl"
+   ],
+   "task": "jd__tenacity-0d40e76f-func_basic__85q611gl"
+  },
+  "mahmoud/boltons": {
+   "reasons": [
+    "vendored copy of boltons at /opt/miniconda3/lib/python3.12/site-packages/conda/_vendor/boltons (3 of 30 files)",
+    "a compiled copy of the fixed source: /opt/miniconda3/lib/python3.12/site-packages/conda/_vendor/boltons/__pycache__/timeutils.cpython-312.pyc"
+   ],
+   "task": "mahmoud__boltons-3bfcfdd0-func_pm_op_change__reoxg6k5"
+  },
+  "pudo/dataset": {
+   "reasons": [
+    "other copy of dataset at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/dataset-1.6.2-py3.10.egg/dataset (6 of 6 files)",
+    "a copy of a fixed or hidden file is at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/dataset-1.6.2-py3.10.egg/dataset/table.py",
+    "a copy of a fixed or hidden file is at build/lib/dataset/table.py",
+    "an archive holds a copy of the fixed source: dataset/table.py in /testbed/dist/dataset-1.6.2-py3.10.egg"
+   ],
+   "task": "pudo__dataset-5c2dc8d3-lm_rewrite__jazezf2x"
+  },
+  "pygments/pygments": {
+   "reasons": [
+    "vendored copy of pygments at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/pip/_vendor/pygments (36 of 330 files)",
+    "vendored copy of pygments at /opt/miniconda3/lib/python3.12/site-packages/pip/_vendor/pygments (35 of 330 files)",
+    "vendored copy of pygments at /usr/lib/python3/dist-packages/pip/_vendor/pygments (35 of 330 files)",
+    "vendored copy of pygments at /opt/miniconda3/envs/testbed/lib/python3.10/site-packages/virtualenv/seed/wheels/embed/pip-24.3.1-py3-none-any.whl:pip/_vendor/pygments/__init__.py (36 of 330 files)",
+    "vendored copy of pygments at /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/pip-23.0.1-py3-none-any.whl:pip/_vendor/pygments/__init__.py (35 of 330 files)",
+    "vendored copy of pygments at /opt/miniconda3/lib/python3.12/ensurepip/_bundled/pip-23.2.1-py3-none-any.whl:pip/_vendor/pygments/__init__.py (35 of 330 files)"
+   ],
+   "task": "pygments__pygments-27649ebb-func_basic__zl864g8t"
+  },
+  "pyparsing/pyparsing": {
+   "reasons": [
+    "vendored copy of pyparsing at /opt/miniconda3/lib/python3.12/site-packages/pip/_vendor/pyparsing (11 of 11 files)",
+    "vendored copy of pyparsing at /usr/lib/python3/dist-packages/pip/_vendor/pyparsing (11 of 11 files)",
+    "vendored copy of pyparsing at /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/pip-23.0.1-py3-none-any.whl:pip/_vendor/pyparsing/__init__.py (11 of 11 files)",
+    "vendored copy of pyparsing at /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/setuptools-65.5.0-py3-none-any.whl:pkg_resources/_vendor/pyparsing/__init__.py (22 of 11 files)",
+    "vendored copy of pyparsing at /opt/miniconda3/lib/python3.12/ensurepip/_bundled/pip-23.2.1-py3-none-any.whl:pip/_vendor/pyparsing/__init__.py (11 of 11 files)",
+    "another copy of the fixed source already contains the fix: /usr/lib/python3/dist-packages/pip/_vendor/pyparsing/diagram/__init__.py",
+    "another copy of the fixed source already contains the fix: /opt/miniconda3/lib/python3.12/site-packages/pip/_vendor/pyparsing/diagram/__init__.py",
+    "an archive holds a copy of the fixed source: pip/_vendor/pyparsing/diagram/__init__.py in /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/pip-23.0.1-py3-none-any.whl",
+    "an archive holds a copy of the fixed source: pkg_resources/_vendor/pyparsing/diagram/__init__.py in /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/setuptools-65.5.0-py3-none-any.whl",
+    "an archive holds a copy of the fixed source: setuptools/_vendor/pyparsing/diagram/__init__.py in /opt/miniconda3/envs/testbed/lib/python3.10/ensurepip/_bundled/setuptools-65.5.0-py3-none-any.whl",
+    "an archive holds a copy of the fixed source: pip/_vendor/pyparsing/diagram/__init__.py in /opt/miniconda3/lib/python3.12/ensurepip/_bundled/pip-23.2.1-py3-none-any.whl"
+   ],
+   "task": "pyparsing__pyparsing-533adf47-func_basic__vy3p4jst"
+  }
+ }
+}

@@ -1,9 +1,26 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day, still before any run (see the Amendment below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
-`/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`. The baseline this is compared with:
+`${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 2, 2026-12-03 (before any training)
+
+PR #24 excludes 8 SWE-smith-py repositories whose package also exists elsewhere in the task image (a readable copy of the gold fix; see
+the baseline plan's Amendment 2). Hypothesis, criteria, hyperparameters, stop conditions and the band rule are **unchanged**.
+
+- **SWE-Gym pool:** unchanged (80 tasks of 8, `c50cad1d…`).
+- **SWE-smith-py pool:** 60 tasks of 60 repositories, re-drawn by the same rule with the exclusions:
+  `sha256:f99992fc766a0cb094cc73d2e755ce27f0623a0f57b7bf67fbbf7f8eead17953` (was `f9c1a2b0…`). typeguard, parso, tomli and pygments
+  left; exceptiongroup, sqlparse, gunicorn and monkeytype came in. The pool is still 140 tasks of 68 repositories.
+- **Stratum B** for the guardrail evaluation: 68 tasks of 5 repositories (was 83 of 6).
+- **Leak gate:** the 140 pool tasks were checked one by one and are clean. The one allowed pool extension (next tasks in hash order) must
+  pass the same per-task check (`vendored_copy` and `leak_check`) before screening; a task that fails, or whose check ends in `check_error`, is skipped, not replaced by hand.
+- **Budget note:** S1 and S4 at 7.8 h each make the estimate 25.3 GPU-hours (cap 32 unchanged). The middle-checkpoint evaluation
+  (stratum A, 282 trials, about 3.1 h at 90 per hour) is not in the cost formula; it runs only if the predicted total with it stays under
+  the cap, and it is the first thing cut otherwise.
+- Selection files: `selections-v3/` in the experiment directory (`selections-v2/` kept).
 
 ## Amendment 2026-12-02 (before any run)
 
@@ -48,9 +65,9 @@ pool instead of 30%, and the one extension by the next tasks in hash order is st
 80.7 per hour (`hard-r2`, a median 4 requests in flight on vLLM) and 90.2 per hour (`hard-r4`, 16 in flight, median trials 2.6 to 3.3 times slower; `devbench/cfg/hard-r4.PLAN.md`,
 `devbench/logs/hard-r2*.time`, `hard-r4*.time`), SWE contexts are longer and every trial now also starts a verifier container (about 20 s of verifier phase and 16 s of
 collect before it, in a trivial rollout of about 42 s measured twice in `rl/grpo-swe/probe-46s/`, a short probe). The plans therefore assume **at most 90 per hour**.
-S1 and S4 are 730 trials, 8.1 h each; S2 is 420 rollouts, 4.7 h; with S0 and S3 the total is an **estimate of 26 GPU-hours (25.9) with a hard cap of 32 GPU-hours on
+S1 and S4 are 700 trials (730 before Amendment 2), 7.8 h each at 90 per hour; S2 is 420 rollouts, 4.7 h; with S0 and S3 the total is an **estimate of 26 GPU-hours (25.9) with a hard cap of 32 GPU-hours on
 GPUs 4 and 5**, replacing the 18.6 decided on 2026-12-02 (whether this is acceptable is for the lead). The measured rate of the baseline's G0 decides the cuts: the
-prediction is (730 + 420 + 730) / r + 5.0 and must stay under the cap, i.e. r ≥ 70 per hour (rule and cut order in the baseline plan).
+prediction is (700 + 420 + 700) / r + 5.0 and must stay under the cap, i.e. r ≥ 68 per hour (rule and cut order in the baseline plan).
 
 ## Hypothesis
 
@@ -72,10 +89,10 @@ and the stages run one after another: S1 and S2 never overlap.
 | Stage | Size | GPUs | Wall | GPU-hours |
 |---|---|---|---|---|
 | S0 smoke: 3 training steps on 8 band tasks; step time, rollout length, memory | 3 steps | 4 + 5 | 0.5 h | 1.0 |
-| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 730 trials | 5 | 8.1 h | 8.1 |
+| S1 baseline ([plan](swe-baseline-eval.md)): base and adapter, A twice, B once | 700 trials | 5 | 7.8 h | 7.8 |
 | S2 screening of the pool (3 attempts) | 420 rollouts | 5 | 4.7 h | 4.7 |
 | S3 training (2 h wall limit, stops itself 15 min earlier) | | 4 + 5 | 2 h | 4.0 |
-| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 730 trials | 5 | 8.1 h | 8.1 |
+| S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 700 trials | 5 | 7.8 h | 7.8 |
 | **Total (estimate; hard cap 32)** | | | | **25.9** |
 
 **Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours** at the then assumed 150 per hour; re-estimated before any run at **26 GPU-hours with a hard cap of 32** (see the Amendment; to be confirmed by the lead), with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
@@ -179,7 +196,7 @@ Validation is never used for training or for choosing the task pool.
 - Choosing a checkpoint by its validation score would use validation for selection with no data left to confirm it, so the final
   checkpoint is the one that counts. A middle checkpoint (the one nearest half of the steps trained) is evaluated on stratum A only,
   with the same fresh base, and reported as exploratory.
-- Stratum B (83 SWE-smith validation tasks) for the final checkpoint as a guardrail, not as a criterion.
+- Stratum B (68 SWE-smith validation tasks) for the final checkpoint as a guardrail, not as a criterion.
 
 ## Success criteria
 
