@@ -1,9 +1,15 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and twice on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and three times on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 4, 2026-12-03 (before any training)
+
+The project owner raised the cap from 32 to 56 GPU-hours, putting result quality first. See the baseline plan's Amendment 4: the
+G0 attempt 3 result, r = 41.8 per serving GPU, and a predicted 48.5 GPU-hours. S1 and S4 run without cuts. Hypothesis,
+hyperparameters, reward, band rule and stop conditions are **unchanged**. S3 stays at its 2 h wall limit.
 
 ## Amendment 3, 2026-12-03 (before any training)
 

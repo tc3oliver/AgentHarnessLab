@@ -1,7 +1,34 @@
 # Plan: Pi base vs Pi + pi-adapted on the SWE validation carve-out
 
-Pre-registered 2026-12-02, before any run; amended the same day and twice on 2026-12-03, before any run except G0 (see the Amendments below). Status: **planned, not run**. Code `grpo-swe` branch. Experiment
+Pre-registered 2026-12-02, before any run; amended the same day and three times on 2026-12-03, before any run except G0 (see the Amendments below). Status: **planned, not run**. Code `grpo-swe` branch. Experiment
 directory (outside git): `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`.
+
+## Amendment 4, 2026-12-03 (after G0 attempt 3, before S1)
+
+**Decision of the project owner, made after seeing G0 attempt 3:** result quality comes first. The GPU-hour cap is raised so that no
+pre-registered cut is needed, and S1 runs in full (700 trials). This is recorded as a decision taken after the G0 result, not as part of
+the original design. Hypotheses, sampling, harness, selections, success criteria and analysis are **unchanged**.
+
+- **G0 attempt 3 result** (8 + 8 trials over two engines):
+  - **Server criteria:** all pass on both engines. Model-time timeouts were 0 in both conditions. Median decode of turns of 500
+    tokens or more was 102.6 and 78.6 tok/s per condition, and 101.5 and 77.0 tok/s per engine. Requests were queued in 0.0% and
+    0.1% of samples, with no preemptions.
+  - **Tool-time timeouts:** 2 (base) and 1 (adapter), each a tool call that never returned. The tool-time ratio against attempt 2
+    was 0.94 and 1.00. Infra errors and verifier start failures were 0.
+  - **One criterion fails:** the adapter's p95 trial latency is 1,446 s against 1,080 s (base 683 s). The long trials are tool
+    hangs and slow verifiers, not model time. Strictly, "all must hold" fails. **The owner accepted this**, because the latency
+    criterion exists to detect a saturated server, and every server criterion passed.
+- **Throughput:** r = 41.8 trials per hour per serving GPU by the pre-registered formula (128 trials in 1.52 h on 2 GPUs). The
+  wall time is dominated by the drain at the end: the last 15 trials took 49 minutes, one of them a 2,722 s verifier
+  (`dask__dask-6854`). While at least 12 of the 16 slots were busy, the rate was about 80. Both numbers are recorded, and costs are
+  predicted with the pre-registered 41.8.
+- **Budget:** predicted programme cost at r = 41.8 is (700 + 420 + 700) / 41.8 + 5.0 = **48.5 GPU-hours**.
+  - **Cap raised from 32 to 56 GPU-hours** (the prediction plus about 15%).
+  - The cuts to S1 and S4 no longer apply.
+  - The middle-checkpoint evaluation and a fresh reference arm in S4 still run only if the cost prediction made after S3 stays
+    under 56, in that cut order.
+  - If a prediction made after S1 or S2 exceeds 56, the run is reported to the owner and not cut silently.
+- **Stop conditions unchanged:** the S1 wall limit of 10 h, the rolling-window stops and the hourly GPU check.
 
 ## Amendment 3, 2026-12-03 (before S1; only G0 attempts 1 and 2 have run, both failed)
 
