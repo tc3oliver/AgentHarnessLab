@@ -271,6 +271,11 @@ def check(task, repo=REPO, scan=True):
                 continue
             oid = git("hash-object", path, cwd=os.path.dirname(path), check=False).strip()
             shown = os.path.relpath(path, repo) if path.startswith(repo + "/") else path
+            if (
+                path.startswith(repo + "/")
+                and oid == git("rev-parse", "--verify", "-q", "HEAD:" + shown, cwd=repo, check=False).strip()
+            ):
+                continue  # a file of the agent's own commit, unchanged: the same content as a fixed file is no copy
             if oid in forbidden:
                 problems.append("a copy of a fixed or hidden file is at %s" % shown)
             elif not path.startswith(repo + "/") and matches(path, fixed):
