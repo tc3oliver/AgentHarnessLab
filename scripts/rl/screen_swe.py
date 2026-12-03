@@ -17,7 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from agent_harness_lab.training.grpo import Run1, graded_pairs, screening_row
+from agent_harness_lab.training.grpo import Run1, drop_partial_tail, graded_pairs, read_rows, screening_row
 from harbor_env.harness import HarborSessionFactory
 
 RUN = Run1()
@@ -54,25 +54,37 @@ def main() -> None:
         sys.exit(f"the server lists {len(tasks)} tasks, the staged index {len(names)}")
     lock = threading.Lock()
     done = set()
-    if os.path.exists(
-        out
-    ):  # resume: graded pairs are done, infra_error pairs run again (their old rows stay, band ignores them)
-        done = graded_pairs(map(json.loads, open(out)))
+    if os.path.exists(out):  # resume: graded pairs are done; infra_error and verifier_failed pairs run again
+        if drop_partial_tail(out):
+            print(f"{out}: dropped a truncated last line", file=sys.stderr)
+        done = graded_pairs(read_rows(out))
 
     def one(index: int, attempt: int) -> dict:
-        task_id = names[index].split("__", 1)[1]
         started = time.monotonic()
-        session = factory().create(tasks[index]["instruction"])
+        task_id = names[index].split("__", 1)[1]
         try:
-            code = session.wait_for_completion()
-            reward = session.verify([]).env_reward
-            rewards = getattr(session.result, "rewards", None) or {}
-            flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
+            session = factory().create(tasks[index]["instruction"])
+            try:
+                code = session.wait_for_completion()
+                reward = session.verify([]).env_reward
+                rewards = getattr(session.result, "rewards", None) or {}
+                flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
+                return screening_row(
+                    task_id,
+                    attempt,
+                    code,
+                    reward,
+                    flags,
+                    engine=ENGINE,
+                    duration_s=time.monotonic() - started,
+                )
+            finally:
+                session.close()
+        except Exception as exc:  # one task must not kill the screener: no verdict is an infra_error row
+            error = {"error": f"{type(exc).__name__}: {exc}"[:200]}
             return screening_row(
-                task_id, attempt, code, reward, flags, engine=ENGINE, duration_s=time.monotonic() - started
+                task_id, attempt, 1, None, error, engine=ENGINE, duration_s=time.monotonic() - started
             )
-        finally:
-            session.close()
 
     jobs = [
         (i, a)

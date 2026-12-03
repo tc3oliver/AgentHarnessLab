@@ -8,6 +8,7 @@ docs/plans/swe-grpo-run1.md.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import statistics
 import threading
@@ -15,6 +16,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -401,13 +403,65 @@ GRADED = ("solved", "failed")
 """The outcomes of a rollout that has a verdict; `infra_error` has none and is run again on resume."""
 
 
-def graded_pairs(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, int]]:
-    """(task id, attempt) of the screening rows that are done: the graded ones only.
+def is_graded(row: Mapping[str, Any]) -> bool:
+    """A screening row that counts: it has a verdict and its verifier did not fail.
 
-    A resumed screening re-runs the `infra_error` pairs and appends their new rows; the old rows stay, and
-    `selection.solve_rates` ignores them.
+    A row with `verifier_failed` is scored 0 in training (the policy must not profit from crashing the
+    verifier), but a screening wants the task's real solve rate: it is not an attempt, and a resumed
+    screening runs it again.
     """
-    return {(r["task_id"], r["attempt"]) for r in rows if r.get("outcome") in GRADED}
+    return row.get("outcome") in GRADED and not row.get("verifier_failed")
+
+
+def read_rows(path: str | Path) -> list[dict[str, Any]]:
+    """The JSON lines of a results file.
+
+    A last line that does not parse (a write cut short) is skipped with a warning; a bad line anywhere
+    else is an error.
+    """
+    lines = Path(path).read_text(encoding="utf-8").split("\n")
+    rows: list[dict[str, Any]] = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            if any(rest.strip() for rest in lines[number:]):
+                raise ValueError(f"{path}: line {number} is not JSON") from None
+            logging.getLogger(__name__).warning(
+                "%s: skipping a truncated last line (%d bytes)", path, len(line)
+            )
+    return rows
+
+
+def drop_partial_tail(path: str | Path) -> bool:
+    """Cut a results file back to its last complete line, so that appending cannot glue a row to a fragment.
+
+    Returns whether a fragment was dropped.
+    """
+    text = Path(path).read_bytes()
+    body, _, tail = text.rpartition(b"\n")
+    if not tail.strip():
+        return False
+    try:
+        json.loads(tail)
+        if text.endswith(b"\n"):
+            return False
+        Path(path).write_bytes(text + b"\n")  # a complete last row that only lacks its newline
+        return False
+    except ValueError:
+        Path(path).write_bytes(body + b"\n" if body else b"")
+        return True
+
+
+def graded_pairs(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, int]]:
+    """(task id, attempt) of the screening rows that are done: the graded ones only (`is_graded`).
+
+    A resumed screening re-runs the `infra_error` and `verifier_failed` pairs and appends their new rows;
+    the old rows stay, and `selection.solve_rates` ignores them.
+    """
+    return {(r["task_id"], r["attempt"]) for r in rows if is_graded(r)}
 
 
 def screening_row(

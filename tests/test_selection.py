@@ -154,6 +154,35 @@ def test_solve_rates_counts_a_resumed_attempt_once_and_refuses_mixed_files() -> 
         sel.solve_rates([*resumed, row("t", 1, "failed")])
 
 
+def test_band_ignores_failed_verifiers_and_reports_them(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile], capsys: pytest.CaptureFixture[str]
+) -> None:
+    def row(task: str, attempt: int, outcome: str, **more: object) -> dict[str, object]:
+        return {"task_id": task, "attempt": attempt, "outcome": outcome, **more}
+
+    attempts = [row("t", 1, "solved"), row("t", 2, "failed", verifier_failed=1.0), row("t", 2, "solved")]
+    assert sel.solve_rates(attempts) == {"t": (2, 2)}  # the failed verifier is not an attempt; the re-run is
+    config, split = source
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    common = ["--dataset", str(dataset), "--split-file", str(split_file), "--seed", "9"]
+    assert sel.main(["pool", *common, "--per-repo", "2", "--out", str(tmp_path / "pool.json")]) == 0
+    pool = sel.Selection.read(tmp_path / "pool.json")
+    t1, t2, *_ = pool.task_ids
+    lines = [row(t1, a, o) for a, o in ((1, "solved"), (2, "failed"), (3, "failed"))]
+    lines += [row(t2, 1, "failed", verifier_failed=1.0), row(t2, 2, "solved")]
+    results = tmp_path / "r.jsonl"
+    results.write_text("\n".join(json.dumps(r) for r in lines) + "\n" + '{"task_id": "x", "att')  # cut short
+    capsys.readouterr()
+    rc = sel.main(["band", *common[:4], "--pool", str(tmp_path / "pool.json"), "--results", str(results),
+                   "--min-graded", "3", "--out", str(tmp_path / "band.json")])  # fmt: skip
+    out = capsys.readouterr().out
+    assert rc == 0 and "verifier_failed rows of this pool (not counted as attempts): 1" in out
+    assert sel.Selection.read(tmp_path / "band.json").task_ids == [t1]  # t2 has only one real attempt
+
+
 def test_dataset_config_of_a_selection_pins_its_tasks(
     tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
 ) -> None:
