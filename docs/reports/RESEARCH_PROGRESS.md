@@ -12,8 +12,8 @@ never committed.
 | Models served | Qwen3.8-27B `37561816e66b` with the reference Pi adapter `41396a9f14d9` as a LoRA module, vLLM 0.33.0 ROCm, one MI325X per server |
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
-| SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). S1 is not run yet: it runs at the end, together with S4 |
-| Training | pilot rungs 1-5 passed; S0 passed; **S2 found a band of 39 tasks** (Amendment 7); **S3, the first trained LoRA, ran 19 steps** (a throughput limit found, Amendment 8); **S3b, a second run with `GRAD_ACCUM=6`, is running**; the final three-arm evaluation follows |
+| SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
+| Training | pilot rungs 1-5 passed; S0 passed; **S2 found a band of 39 tasks** (Amendment 7); **S3, the first trained LoRA, ran 19 steps** (a throughput limit found, Amendment 8); S3b (GA 6) stopped on the duration rule after 5 steps (Amendment 9); **final three-arm evaluation complete** ([report](swe-grpo-run1-final.md)): the reference adapter beats base by +8.5 pp on SWE-Gym (p = 0.015), the S3 adapter does not differ from base; next is S3c, GRPO from the reference adapter |
 
 ## Environment status (2026-12-02)
 
@@ -84,8 +84,40 @@ never committed.
 | #48 | Plan Amendment 8: S3b, a second run with a larger gradient accumulation | `1861c4d` |
 | #49 | `GRAD_ACCUM` override (1 to 8, recorded in `plan.json`), the token-budget gate explained in the RL guide, and a check of the peak rollouts in flight between steps 1 and 3 | `54b40a0` |
 | #50 | Amendment 8: S3b starts at gradient accumulation 6, restarts once at 8 if the peak in flight is below 12 | `26acdb7` |
+| #51 | Progress log: S2, S3 and the throughput finding | `2863ad6` |
+| #52 | Plan Amendment 9: S3b stopped on the duration rule; S3 is the trained arm, S3b an extra arm | `1006e59` |
+| #53 | Each rollout records its dispatch time, the overhead outside the agent and the teardown time | `ae4bd92` |
 
 ## Log
+
+### 2026-12-03: final three-arm evaluation: H1 holds, the S3 adapter does not differ from base
+
+- **What:** base, reference, trained (S3) and, on stratum A only, S3b, all paired in one run on two engines. Stratum A
+  is SWE-Gym, 141 x 2; stratum B is SWE-smith-py, 63 x 1. Run directories `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/final/runs/`,
+  analysis `final/analysis/final-final.txt`. Report: [swe-grpo-run1-final.md](swe-grpo-run1-final.md).
+- **Result:**
+  - **Reference vs base, A:** +8.5 pp (32.4% to 41.1%, CI [+2.1, +14.9], p = 0.015), with 16 tool calls against 79,
+    145k input tokens against 1.63M, and 82 s against 226 s median latency.
+  - **B:** no difference for any arm. Base solves 68%.
+  - **Trained (S3) vs base, A:** -3.9 pp, CI [-9.6, +1.8]. Its behaviour matches base: about 80 tool calls.
+  - **S3b vs base, A:** -2.8 pp, also not significant.
+  - **Infrastructure:** one error in 1,725 trials.
+- **Reading:** 19 steps of 2 to 4 samples from a zero-initialised LoRA did not move the policy. The pipeline is proven;
+  the training budget per run was too small, and the start point was the weaker policy.
+- **Incident:** the pair-A guard crashed on a slow hourly GPU check, and pair B started early. It was stopped within 6
+  minutes and rerun after pair A. Latency from 15:55 to 16:00Z is contaminated; outcomes are not.
+- **Spent:** about 8.0 h of wall time on two GPUs (16 GPU-h). That is under the 31.5 GPU-h predicted, because the
+  rate was about 108 trials per GPU-hour, against r = 41.8.
+- **Next:** S3c, GRPO initialised from the reference adapter, with a band screened under the reference policy
+  (Amendment 10). The per-rollout overhead outside the agent is measured first.
+
+### 2026-12-03: S3b stopped on the duration rule (Amendment 9, PR #52)
+
+- S3b (gradient accumulation 6) reached two groups in flight (peak 16). It stopped itself after 5 steps, when the median
+  `rollout/duration_s` hit 614 s against the 600 s limit. The agent's own median wall time was 256 s, so about 350 s
+  per rollout was spent outside the agent.
+- By the Amendment 8 fallback, S3 is the trained arm and S3b is an extra, descriptive arm. PR #53 records dispatch,
+  overhead and teardown times per rollout, so that the next run can split that time.
 
 ### 2026-12-03: S3 throughput finding, Amendment 8 (PRs #48, #50) and the `GRAD_ACCUM` override (PR #49)
 
