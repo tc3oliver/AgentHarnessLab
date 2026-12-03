@@ -1,9 +1,34 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and twice on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and three times on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 4, 2026-12-03 (before any training)
+
+The project owner raised the cap from 32 to 56 GPU-hours, putting result quality first. See the baseline plan's Amendment 4: the
+G0 attempt 3 result, r = 41.8 per serving GPU, and a predicted 48.5 GPU-hours. S1 and S4 run without cuts. Hypothesis,
+hyperparameters, reward, band rule and stop conditions are **unchanged**. S3 stays at its 2 h wall limit.
+
+**Order of work changed (owner, 2026-12-03): training first.** The aim is to learn early whether training works, before
+spending GPU-hours on the baseline. The stages and their gates are unchanged; only their order changes.
+1. **S0 now**, as a pure mechanics smoke: trainer on one GPU, one serving engine on the other.
+   - Its 8 tasks are the first 8 of the SWE-Gym pool in selection order, not band tasks, since S2 has not run.
+   - S0 tests the trainer, the rollouts, hot-loading, the logprob gate and memory. A learning signal is not expected from it.
+2. **S2** on both engines, then **S3** on the band.
+3. **S1 and S4 together** at the end: base, reference adapter and trained adapter run at the same time on the same engines,
+   which removes the cross-run drift between S1 and S4.
+   - **Load:** about 16 trials in flight in total, so n_concurrent 5 per arm with three arms.
+   - **Configs:** the S1 configs and the S4 trained arm.
+   - **Comparisons:** H1 (adapter against base) and the S4 comparisons are then paired within one run.
+   - **If S3 gives no usable checkpoint** (diverged, or a stop condition fired): S1 still runs with base and reference adapter
+     at 8 + 8, to answer H1.
+- **S0 limits of this order.** S0 runs on the first 8 SWE-Gym pool tasks, not band tasks. The `max_concurrent_rollouts` and
+  40-call limits it sets may therefore be optimistic, since band tasks may run longer. If rollouts in S3 run longer, the existing
+  stop condition on median rollout duration applies.
+- **Feasibility gate before training:** G0 attempt 3's base result on A, 19 of 64 (about 30%), plus the band gate (at least 48
+  tasks). H3 on S1 is reported afterwards and no longer gates training.
 
 ## Amendment 3, 2026-12-03 (before any training)
 
