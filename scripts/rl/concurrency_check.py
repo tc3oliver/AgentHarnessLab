@@ -7,7 +7,9 @@ step in `step_times.jsonl` (step 1 is left out because it runs on the larger ini
 and the mean beside it. Exit 0 if the peak is at least 12, 1 below (restart once with `GRAD_ACCUM=8`), 2 if
 `plan.json`, `step_times.jsonl` or `rollouts.jsonl` is missing or unreadable or the run has not reached step 3.
 The trainer logs the same line itself when step 4 ends, or 460 s after step 3 ends if that comes first, so that
-rollouts still running at the end of step 3 are counted; run this script after that. TRL's `rollout/concurrency`
+rollouts still running at the end of step 3 are counted; run this script after that. Note: since PR #53 `time` is written
+after the sandbox teardown, so a rollout's end is `time - close_s` and its start is `dispatch` (rows that have them; older runs
+have neither, and this script, which reads `time - wall_s`, is unchanged by that). TRL's `rollout/concurrency`
 is not used: it is sampled after a group finishes, when nothing runs.
 """
 

@@ -560,31 +560,49 @@ class LedgeredSession:
     3.12), which `__getattr__` does not satisfy.
     """
 
-    def __init__(self, session: Any, ledger: RewardLedger) -> None:
+    def __init__(self, session: Any, ledger: RewardLedger, dispatched: float | None = None) -> None:
         self._session, self._ledger = session, ledger
+        self._dispatched = (
+            time.time() if dispatched is None else dispatched
+        )  # when the rollout was dispatched
         self._lock = threading.Lock()
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
+        self._row: dict[str, Any] | None = None
 
     def _finish(self, status: str, verdict: bool | None, **row: Any) -> bool:
-        """The one outcome of this rollout, counted by the ledger (`verdict` None: not counted, the trainer is
-        stopping) and logged with a `status`. Later calls do nothing."""
+        """The one outcome of this rollout: counted by the ledger now (`verdict` None: not counted, the
+        trainer is stopping) and kept as the row to log, which `close` writes once the session is torn
+        down. Later calls do nothing."""
         with self._lock:
             if self._recorded:
                 return False
             self._recorded = True
         if verdict is not None:
             self._ledger.record(verdict, verifier_failed=bool(row.get("verifier_failed")))
-        self._ledger.log(
-            {
-                "status": status,
-                "task_index": getattr(self._session, "_task_index", None),
-                "harness": getattr(self._session, "_harness", None),
-                "exit_code": self._exit_code,
-                **row,
-            }
-        )
+        self._row = {
+            "status": status,
+            "task_index": getattr(self._session, "_task_index", None),
+            "harness": getattr(self._session, "_harness", None),
+            "exit_code": self._exit_code,
+            **row,
+        }
         return True
+
+    def _flush(self, close_s: float) -> None:
+        """Write the row, after the inner session has been closed. `dispatch`: when the factory was asked for
+        this rollout's session, nearest to TRL's own `t_dispatch` (TRL's `rollout/duration_s` counts from
+        there). `close_s`: how long closing the session took (the sandbox teardown). `overhead_s`: what lies
+        between the dispatch and this row besides the server's own clock, (time - dispatch) - wall_s, teardown
+        included. A negative `overhead_s` means the dispatch time is wrong (taken after the rollout began)."""
+        with self._lock:  # two closes (a stop closes sessions that are closing) must not write one row twice
+            row, self._row = self._row, None
+        if row is None:
+            return
+        timing: dict[str, Any] = {"dispatch": round(self._dispatched, 1), "close_s": round(close_s, 1)}
+        if isinstance(row.get("wall_s"), (int, float)):
+            timing["overhead_s"] = round(time.time() - self._dispatched - row["wall_s"], 1)
+        self._ledger.log({**row, **timing})
 
     def wait_for_completion(self, *args: Any, **kwargs: Any) -> int:
         try:
@@ -652,7 +670,11 @@ class LedgeredSession:
             )
         else:
             self._finish("closed", None)  # closed before the rollout ended: the trainer is stopping
-        self._session.close()
+        started = time.time()
+        try:
+            self._session.close()
+        finally:  # the row is written even if the teardown raises
+            self._flush(time.time() - started)
 
     def fetch_training_trace(self, *args: Any, **kwargs: Any) -> Any:
         return self._session.fetch_training_trace(*args, **kwargs)
@@ -683,13 +705,14 @@ class LedgeredFactory:
         object.__setattr__(self, "_ledger", ledger)
 
     def create(self, *args: Any, **kwargs: Any) -> LedgeredSession:
+        dispatched = time.time()  # before the sandbox is asked for, so that its start-up counts as overhead
         try:
             session = self._factory.create(*args, **kwargs)
         except Exception as exc:
             self._ledger.record(False)
             self._ledger.log({"status": "create_failed", "error": type(exc).__name__})
             raise
-        return LedgeredSession(session, self._ledger)
+        return LedgeredSession(session, self._ledger, dispatched)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__") or name in {"_factory", "_ledger"}:
