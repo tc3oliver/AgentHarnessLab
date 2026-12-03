@@ -560,8 +560,11 @@ class LedgeredSession:
     3.12), which `__getattr__` does not satisfy.
     """
 
-    def __init__(self, session: Any, ledger: RewardLedger) -> None:
+    def __init__(self, session: Any, ledger: RewardLedger, dispatched: float | None = None) -> None:
         self._session, self._ledger = session, ledger
+        self._dispatched = (
+            time.time() if dispatched is None else dispatched
+        )  # when the rollout was dispatched
         self._lock = threading.Lock()
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
@@ -575,12 +578,19 @@ class LedgeredSession:
             self._recorded = True
         if verdict is not None:
             self._ledger.record(verdict, verifier_failed=bool(row.get("verifier_failed")))
+        # `dispatch`: when the factory was asked for this rollout's session, the nearest thing we see to TRL's own
+        # `t_dispatch` (TRL's `rollout/duration_s` counts from there). `overhead_s`: what lies between the dispatch
+        # and the result besides the server's own clock, (time - dispatch) - wall_s.
+        timing: dict[str, Any] = {"dispatch": round(self._dispatched, 1)}
+        if isinstance(row.get("wall_s"), (int, float)):
+            timing["overhead_s"] = round(time.time() - self._dispatched - row["wall_s"], 1)
         self._ledger.log(
             {
                 "status": status,
                 "task_index": getattr(self._session, "_task_index", None),
                 "harness": getattr(self._session, "_harness", None),
                 "exit_code": self._exit_code,
+                **timing,
                 **row,
             }
         )
@@ -683,13 +693,14 @@ class LedgeredFactory:
         object.__setattr__(self, "_ledger", ledger)
 
     def create(self, *args: Any, **kwargs: Any) -> LedgeredSession:
+        dispatched = time.time()  # before the sandbox is asked for, so that its start-up counts as overhead
         try:
             session = self._factory.create(*args, **kwargs)
         except Exception as exc:
             self._ledger.record(False)
             self._ledger.log({"status": "create_failed", "error": type(exc).__name__})
             raise
-        return LedgeredSession(session, self._ledger)
+        return LedgeredSession(session, self._ledger, dispatched)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__") or name in {"_factory", "_ledger"}:

@@ -1140,3 +1140,65 @@ def test_logging_a_step_never_stops_training(tmp_path: Path, caplog: pytest.LogC
     caplog.clear()
     grpo.log_step(None, str(tmp_path), 4, 1.0)  # type: ignore[arg-type]
     assert "could not log the step time" in caplog.text
+
+
+class Clock:
+    """A stand-in for time.time(): the test moves it."""
+
+    def __init__(self, now: float) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_rollout_row_says_when_it_was_dispatched_and_how_much_time_the_server_clock_missed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(1000.0)
+    monkeypatch.setattr(grpo.time, "time", clock)
+
+    class Factory(FakeFactory):
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            clock.now += 20.0  # the sandbox takes 20 s to start: counted from before it
+            session = super().create(prompt, seed, episode_id)
+            session.result.wall_s = 250.0  # the clock inside the rollout body
+            return session
+
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    factory = grpo.ledgered(lambda: Factory(["ok", "reject"]), ledger)
+    session = factory.create("p")  # dispatched at 1000.0
+    clock.now = 1300.0
+    session.wait_for_completion()
+    session.verify([])
+    session.close()
+    row = json.loads(log.read_text())
+    assert row["status"] == "graded" and row["dispatch"] == 1000.0 and row["time"] == 1300.0
+    assert (
+        row["wall_s"] == 250.0 and row["overhead_s"] == 50.0
+    )  # (1300 - 1000) - 250: the start-up and the rest
+    # a rollout that never reached verify has dispatch too, and overhead when the result carried a wall_s
+    clock.now = 2000.0
+    second = factory.create("p")
+    clock.now = 2100.0
+    second.wait_for_completion()
+    second.close()
+    row = json.loads(log.read_text().splitlines()[-1])
+    assert row["status"] == "no_verify" and row["dispatch"] == 2000.0 and row["overhead_s"] == -150.0
+    # the stop rules are untouched: the same ledger still counts verdicts only
+    assert list(ledger.recent) == [False, True]
+
+
+def test_a_row_without_a_wall_clock_has_a_dispatch_time_and_no_overhead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(grpo.time, "time", Clock(500.0))
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    rollout(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger))
+    row = json.loads(log.read_text())
+    assert row["dispatch"] == 500.0 and "overhead_s" not in row
+    # a session made without the factory (a test, a retry) dispatches when the wrapper is created
+    session = grpo.LedgeredSession(FakeSession("ok"), ledger)
+    assert session._dispatched == 500.0
