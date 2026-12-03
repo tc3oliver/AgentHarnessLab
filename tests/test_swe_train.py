@@ -1025,25 +1025,69 @@ def test_an_empty_fixed_or_hidden_file_is_not_a_leak(tmp_path: Path) -> None:
     )
 
 
-def test_a_fixed_file_equal_to_another_file_of_head_is_still_a_leak_unless_renamed(tmp_path: Path) -> None:
-    leak = load("leak_check")
+def leak_task(tmp_path: Path, patch: str, hidden: dict[str, str]) -> tuple[Path, Path]:
     repo = tmp_path / "repo"
     git_repo(repo)
     (repo / "a").mkdir()
-    commit(repo, "a/one.py", "x = 1\n")
+    commit(repo, "a/boiler.py", "x = 1\n")
     commit(repo, "a/two.py", "x = 2\n")
-    # the fix gives two.py the content of one.py: equal to another file of HEAD, still the leaked fixed state
     task = tmp_path / "task"
     (task / "solution").mkdir(parents=True)
-    (task / "tests" / "restore").mkdir(parents=True)
-    (task / "solution" / "solution.diff").write_text(
-        "diff --git a/a/two.py b/a/two.py\n--- a/a/two.py\n+++ b/a/two.py\n@@ -1 +1 @@\n-x = 2\n+x = 1\n"
-    )
-    problems = leak.check(str(task), repo=str(repo), scan=False)["problems"]
-    assert any("a/two.py is in the git database" in p for p in problems)
-    # a pure rename keeps the agent's own content: not a leak
-    (task / "solution" / "solution.diff").write_text(
-        "diff --git a/a/one.py b/a/three.py\nsimilarity index 100%\n"
-        "rename from a/one.py\nrename to a/three.py\n"
-    )
+    (task / "solution" / "solution.diff").write_text(patch)
+    for name, body in hidden.items():
+        (task / "tests" / "restore" / name).parent.mkdir(parents=True, exist_ok=True)
+        (task / "tests" / "restore" / name).write_text(body)
+    return repo, task
+
+
+NEW_FILE = (
+    "diff --git a/new/x.py b/new/x.py\nnew file mode 100644\n--- /dev/null\n+++ b/new/x.py\n"
+    "@@ -0,0 +1 @@\n+x = 1\n"
+)
+
+
+def test_a_fixed_blob_that_a_tracked_file_has_is_not_in_the_database_as_a_leak(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    two = "diff --git a/a/two.py b/a/two.py\n--- a/a/two.py\n+++ b/a/two.py\n@@ -1 +1 @@\n-x = 2\n+x = 1\n"
+    repo, task = leak_task(tmp_path / "t1", two, {})
+    # the fixed blob equals a tracked blob (a/boiler.py): it is in the database anyway
     assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "database" in p]
+    repo, task = leak_task(tmp_path / "t2", NEW_FILE.replace("x = 1", "x = 3"), {})
+    commit(repo, "a/three.py", "x = 3\n")
+    commit(repo, "a/three.py", "x = 4\n")  # the fixed blob is only in the history
+    assert any("new/x.py" in p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"])
+    # a pure rename keeps the agent's own content: not a leak
+    rename = (
+        "diff --git a/a/two.py b/a/three.py\nsimilarity index 100%\n"
+        "rename from a/two.py\nrename to a/three.py\n"
+    )
+    repo, task = leak_task(tmp_path / "t3", rename, {})
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "database" in p]
+
+
+def test_the_name_search_skips_unchanged_tracked_files_but_not_copies_of_hidden_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leak = load("leak_check")
+    repo, task = leak_task(tmp_path / "t1", NEW_FILE, {})
+    boiler = str(repo / "a" / "boiler.py")  # tracked, unchanged, with the content of the fixed new/x.py
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))
+    copy = "a copy of a fixed or hidden file"
+    assert not [p for p in leak.check(str(task), repo=str(repo))["problems"] if p.startswith(copy)]
+    # the same tracked file is also the content of a hidden test: that is a copy
+    repo, task = leak_task(tmp_path / "t2", NEW_FILE, {"hidden_test.py": "x = 1\n"})
+    boiler = str(repo / "a" / "boiler.py")
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))
+    assert any(
+        "a copy of a fixed or hidden file is at a/boiler.py" in p
+        for p in leak.check(str(task), repo=str(repo))["problems"]
+    )
+    # a copy of the fixed file outside the repository is found
+    outside = tmp_path / "elsewhere.py"
+    outside.write_text("x = 1\n")
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([str(outside)], [], []))
+    repo, task = leak_task(tmp_path / "t3", NEW_FILE, {})
+    assert any(
+        "a copy of a fixed or hidden file is at" in p
+        for p in leak.check(str(task), repo=str(repo))["problems"]
+    )

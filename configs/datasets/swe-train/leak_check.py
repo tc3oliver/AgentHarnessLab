@@ -251,8 +251,12 @@ def check(task, repo=REPO, scan=True):
         or rel in renamed
         or oid == git("rev-parse", "--verify", "-q", "HEAD:" + rel, cwd=repo, check=False).strip()
     }
+    in_head = {
+        line.split()[2] for line in git("ls-tree", "-r", "HEAD", cwd=repo, check=False).splitlines() if line
+    }
     for rel, oid in fixed.items():
-        if oid in objects and rel not in exempt:
+        # A blob that a tracked file has exists in the database anyway: that tells the agent nothing.
+        if oid in objects and rel not in exempt and oid not in in_head:
             problems.append("fixed source %s is in the git database" % rel)
     head_files = {}
     for rel, oid in hidden.items():
@@ -266,6 +270,7 @@ def check(task, repo=REPO, scan=True):
         lines = fix_lines(patch, reverse=smith, repo=repo)
         forbidden = {o for r, o in fixed.items() if r not in exempt}
         forbidden |= {o for r, o in hidden.items() if head_files.get(r) != o and o != EMPTY_BLOB}
+        hidden_oids = set(hidden.values())
         for path in hits:
             if path.startswith(repo + "/.git/"):
                 continue
@@ -273,9 +278,10 @@ def check(task, repo=REPO, scan=True):
             shown = os.path.relpath(path, repo) if path.startswith(repo + "/") else path
             if (
                 path.startswith(repo + "/")
+                and oid not in hidden_oids
                 and oid == git("rev-parse", "--verify", "-q", "HEAD:" + shown, cwd=repo, check=False).strip()
             ):
-                continue  # a file of the agent's own commit, unchanged: the same content as a fixed file is no copy
+                continue  # a file of the agent's own commit, unchanged, and not a hidden test: no copy of the fix
             if oid in forbidden:
                 problems.append("a copy of a fixed or hidden file is at %s" % shown)
             elif not path.startswith(repo + "/") and matches(path, fixed):
