@@ -14,12 +14,17 @@ Run: `python -m agent_harness_lab.monitoring.proxy --listen 127.0.0.1:8100 --lis
 
 `--upstream` may be repeated to serve one evaluation from several engines (for example one vLLM per GPU).
 Routing is sticky per client IP, so a trial keeps hitting the same engine and its prefix cache: a client's
-first inference request goes to the upstream with the fewest requests in flight (ties: lowest index), and the
-choice is remembered in an LRU mapping of `MAX_STICKY_CLIENTS` entries. Other paths (`/v1/models`, ...) use
-the client's upstream if it has one, else the least loaded, without remembering. A connection error is
-logged and answered with 502; the request is never retried on another upstream, as it may not be
-idempotent. Each log record carries `upstream` (its URL) and `upstream_in_flight_at_start` next to the
-global `in_flight_at_start`.
+first inference request goes to the upstream with the fewest sticky clients seen in the last
+`ACTIVE_WINDOW_S` (agents sit in tool calls, so in-flight alone is usually tied), then the fewest requests in
+flight, then the lowest index. The choice is remembered in an LRU mapping of `MAX_STICKY_CLIENTS` entries.
+The key is the source IP; a reused IP after a subnet rotation just lands on the same or a fresh pick, which
+is harmless. Other paths (`/v1/models`, ...) use the client's upstream if it has one, else the same pick,
+without remembering.
+
+A connection error is logged and answered with 502; the request is never retried on another upstream, as
+it may not be idempotent. The upstream is then marked unhealthy for `UNHEALTHY_S` and skipped for new
+clients while any other upstream is healthy, and the failing client's mapping is dropped. Each log record
+carries `upstream` (its URL) and `upstream_in_flight_at_start` next to the global `in_flight_at_start`.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import ClientConnectionError, ClientSession, ClientTimeout, web
 
 HOP_BY_HOP = {
     "connection",
@@ -63,6 +68,8 @@ ALLOWED_PATHS = frozenset(
 
 STICKY_PATHS = frozenset({"/v1/chat/completions", "/v1/completions", "/v1/responses"})
 MAX_STICKY_CLIENTS = 4096
+ACTIVE_WINDOW_S = 600.0
+UNHEALTHY_S = 30.0
 
 
 class StreamStats:
@@ -137,7 +144,11 @@ class Proxy:
             raise ValueError("at least one upstream is required")
         self.upstreams = [u.rstrip("/") for u in urls]
         self.upstream_in_flight = [0] * len(self.upstreams)
-        self.sticky: OrderedDict[str | None, int] = OrderedDict()
+        self.sticky: OrderedDict[str | None, tuple[int, float]] = (
+            OrderedDict()
+        )  # client -> (index, last seen)
+        self.unhealthy_until = [0.0] * len(self.upstreams)
+        self.clock = time.monotonic
         self.max_sticky = max_sticky
         self.allowed_paths = allowed_paths
         self.log = log.open("a", encoding="utf-8")
@@ -145,18 +156,33 @@ class Proxy:
         self.session: ClientSession | None = None
 
     def pick_upstream(self, client: str | None, remember: bool) -> int:
-        """The client's remembered upstream, else the least loaded one (ties: lowest index)."""
-        index = self.sticky.get(client)
-        if index is None:
-            index = min(range(len(self.upstreams)), key=lambda i: (self.upstream_in_flight[i], i))
-            if not remember:
-                return index
-            self.sticky[client] = index
+        """The client's remembered upstream, else the least loaded healthy one (see the module docstring)."""
+        now = self.clock()
+        entry = self.sticky.get(client)
+        if entry is not None:
+            self.sticky[client] = (entry[0], now)
+            self.sticky.move_to_end(client)
+            return entry[0]
+        active = [0] * len(self.upstreams)
+        for index, seen in self.sticky.values():
+            if now - seen <= ACTIVE_WINDOW_S:
+                active[index] += 1
+        candidates = [i for i in range(len(self.upstreams)) if self.unhealthy_until[i] <= now]
+        index = min(
+            candidates or range(len(self.upstreams)),
+            key=lambda i: (active[i], self.upstream_in_flight[i], i),
+        )
+        if remember:
+            self.sticky[client] = (index, now)
             if len(self.sticky) > self.max_sticky:
                 self.sticky.popitem(last=False)
-        else:
-            self.sticky.move_to_end(client)
         return index
+
+    def mark_failed(self, client: str | None, index: int) -> None:
+        self.unhealthy_until[index] = self.clock() + UNHEALTHY_S
+        entry = self.sticky.get(client)
+        if entry is not None and entry[0] == index:
+            del self.sticky[client]
 
     async def start(self, app: web.Application) -> None:
         self.session = ClientSession(timeout=ClientTimeout(total=None, sock_read=3600), auto_decompress=False)
@@ -243,6 +269,8 @@ class Proxy:
             record["error"] = type(exc).__name__
             raise
         except Exception as exc:
+            if response is None and isinstance(exc, ClientConnectionError):
+                self.mark_failed(request.remote, index)
             record["error"] = f"{type(exc).__name__}: {exc}"[:300]
             if response is not None:
                 raise  # headers sent: drop the connection so the client sees a broken stream, not a 200
