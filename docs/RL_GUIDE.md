@@ -99,10 +99,27 @@ of this page was the host-address allowlist, and is gone for rollouts and for `a
 
 ### Oracle and nop through the OpenEnv path, no model
 
-`scripts/rl/openenv_oracle_check.py STAGED oracle|nop --out DIR [--solutions-root DIR]` (venv of `serve_openenv.sh`) imports
+`scripts/rl/openenv_oracle_check.py STAGED oracle|nop --out DIR [--solutions-root DIR] [--concurrency N]` (venv of `serve_openenv.sh`) imports
 `serve_openenv`, so the trial config, the per-rollout /28s, the forwarder, the separate verifier and the hard-linked task copies are the
 real ones, and runs each staged task with Harbor's `oracle` (solve.sh) or `nop` agent instead of Pi. Oracle must give reward 1 and
-nop reward 0. It needs no GPU and no model endpoint. Use a staged directory of its own for `oracle`: the script copies `solution/` into it.
+nop reward 0, with `verifier_failed` and `forbidden` 0 and no exception (a broken verifier scores 0 and must not pass as a nop). It needs no GPU and no model
+endpoint. The staged directory is copied to `OUT/staged` first and never modified; the script adds `solution/` to the copy.
+
+### Screening on two engines (S2)
+
+The screening (`MODE=screen run_grpo_swe.sh`) is the base policy only, so it needs no LoRA admin path and can go straight to an engine
+(`LLM_URL=http://127.0.0.1:8110`) or through the monitoring proxy. With two engines (one per GPU) do **not** put both behind the sticky proxy:
+all OpenEnv traffic comes from the OpenEnv server's one address, so sticky routing would send the whole screening to one engine. Instead run
+one OpenEnv server per engine and split the pool in two halves by hash order:
+
+- `ENV_PORT` / `CAPTURE_PORT` (defaults 8200 / 8300) give the second server its own ports (8201 / 8301), `LLM_URL` points each server and
+  its screener at its own engine, and each half has its own staged directory, so overlays and per-rollout task copies do not collide.
+  Subnet leases are host-wide file locks, so two servers draw /28s from `trial_subnets` without clashing (16 in flight per engine need 32 /28s each).
+- Each screener writes its own file (`out/screen-s2-a.jsonl`, `-b`); `training.selection band --results` takes both.
+- OpenEnv starts with `LLM_URL` at an engine directly (the default is the engine on :8110, the pilot's setup): the engine has no path
+  allowlist, the probe is `GET /v1/models` and chat completions with the key from `OPENENV_LLM_API_KEY`, and the capture proxy forwards chat completions
+  with the token-id parameters to it. The monitoring proxy would also pass this (it allows those paths) but is not needed.
+- A screening has no GPU of its own to protect: its wall limit defaults to 12 h (`LIMIT`) and it resumes where a result file ends.
 
 ### Grading in a separate verifier container
 

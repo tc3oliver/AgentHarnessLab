@@ -18,7 +18,7 @@ import logging
 import os
 import shutil
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -205,3 +205,21 @@ class TrialNetworks:
 
     def held(self) -> int:
         return len(self._held)
+
+
+def check_passes(mode: str, rewards: Mapping[str, Any], exception_type: str | None = None) -> bool:
+    """Whether an oracle (reward 1) or nop (reward 0) run through the OpenEnv path is what it should be.
+
+    The reward alone is not enough: a verifier that failed is scored 0 with `verifier_failed` 1, which would
+    make every nop run look right. So the verdict must exist, `verifier_failed` and `forbidden` must be 0 and
+    the trial must have raised nothing.
+    """
+    expected = {"oracle": 1.0, "nop": 0.0}[mode]
+    reward = rewards.get("reward")
+    return (
+        isinstance(reward, int | float)
+        and float(reward) == expected
+        and not rewards.get("verifier_failed")
+        and not rewards.get("forbidden")
+        and exception_type is None
+    )

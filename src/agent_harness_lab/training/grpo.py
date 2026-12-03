@@ -13,8 +13,8 @@ import statistics
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
 
 
@@ -121,6 +121,35 @@ class Run1:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+SMOKE_OVERRIDES = {"max_steps": "MAX_STEPS", "wall_limit_s": "LIMIT"}
+"""The only fields the S0 smoke may shorten, and the environment variables that carry them."""
+
+
+def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
+    """Run1 with the S0 smoke's shortened `max_steps` and `wall_limit_s`, and the values that differ from it.
+
+    A variable that is unset, empty or equal to the plan's value changes nothing. The returned dict is what
+    was overridden (empty for S3); `run_grpo_swe.sh` refuses it unless `SMOKE=1`, and the trainer writes it
+    to `plan.json`.
+    """
+    default = Run1()
+    overrides: dict[str, int] = {}
+    for field, name in SMOKE_OVERRIDES.items():
+        raw = environ.get(name)
+        if raw:
+            value = int(raw)
+            if value <= 0:
+                raise ValueError(f"{name} must be positive, got {value}")
+            if value != getattr(default, field):
+                overrides[field] = value
+    plan = replace(
+        default,
+        max_steps=overrides.get("max_steps", default.max_steps),
+        wall_limit_s=overrides.get("wall_limit_s", default.wall_limit_s),
+    )
+    return plan, overrides
 
 
 def stop_reason(

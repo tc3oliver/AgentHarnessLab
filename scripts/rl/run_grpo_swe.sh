@@ -2,11 +2,14 @@
 # GRPO on SWE tasks: trainer on one GPU (TRAIN_RENDER), OpenEnv env server on loopback (127.0.0.1:8200, serve_openenv.sh),
 # vLLM on another GPU directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
 # Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
-#   S0 smoke: MAX_STEPS=3 LIMIT=1800 (steps and wall limit in seconds; unset = the plan's Run1 values).
+#   S0 smoke: SMOKE=1 MAX_STEPS=3 LIMIT=10800 (steps, wall limit in seconds). Values that differ from Run1 are refused
+#   without SMOKE=1 (MODE=train); the trainer writes the effective plan and the overrides to $EXP/out/OUTPUT_NAME/plan.json.
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
 #   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
-#   MODE=screen runs screen_swe.py (ATTEMPTS=3, CONCURRENCY=16, at most 16) and needs no GPU device. It reads the model
+#   MODE=screen runs screen_swe.py (ATTEMPTS=3, CONCURRENCY=16, at most 16) and needs no GPU device; its wall limit defaults to
+#   12 h (LIMIT; it resumes, finished (task, attempt) pairs are skipped). ENV_PORT (default 8200) is the OpenEnv server's port,
+#   so two servers can run side by side (see docs/RL_GUIDE.md, two engines). It reads the model
 #   from LLM_URL (default http://127.0.0.1:8110, the engine; set http://127.0.0.1:8100 to go through the monitoring proxy:
 #   the base policy needs no LoRA admin path). MODE=train always uses the engine directly.
 # vLLM must mount $EXP/out at /adapters (serve_vllm_rocm.sh with LORA_DIR=$EXP/out BRIDGE=0), so that the adapters
@@ -21,22 +24,29 @@ export AGENTLAB_API_KEY
 # Wall limit: `timeout` around `docker run` kills only the client and the container keeps running (pilot rung 5 ran 105
 # min against a 90 min limit). The limit is enforced inside the container (timeout as PID 1's child, `--init`) and by a
 # host watchdog that stops the container LIMIT+300 s after launch.
-LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
+if [ "$MODE" != screen ]; then
+  OVERRIDES=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import run1_from_env; print(*run1_from_env(os.environ)[1])") || exit 2
+  [ -z "$OVERRIDES" ] || [ "${SMOKE:-}" = 1 ] || { echo "MAX_STEPS/LIMIT differ from Run1 ($OVERRIDES): that is the S0 smoke, set SMOKE=1" >&2; exit 2; }
+  LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
+else
+  LIMIT=${LIMIT:-43200}
+fi
 : "${LIMIT:?the wall limit could not be read from Run1}"
 export LIMIT
 LLM_URL=${LLM_URL:-http://127.0.0.1:8110}
 [ "$MODE" = screen ] || [ "$LLM_URL" = http://127.0.0.1:8110 ] || { echo "LLM_URL is only for MODE=screen" >&2; exit 2; }
-NAME=agentlab-grpo-swe-$MODE
+NAME=agentlab-grpo-swe-$MODE-$NAME_OUT
+ENV_URL=http://127.0.0.1:${ENV_PORT:-8200}
 ( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
 WATCHDOG=$!
 trap 'kill $WATCHDOG 2>/dev/null' EXIT
 if [ "$MODE" = screen ]; then
   DEVICE=(); SCRIPT=screen_swe.py; CONC=${CONCURRENCY:-16}
   [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the GPU more than the baseline plan allows" >&2; exit 2; }
-  ARGS=(http://127.0.0.1:8200 "$STAGED" "/adapters/$NAME_OUT.jsonl" "${ATTEMPTS:-3}" "$CONC")
+  ARGS=("$ENV_URL" "$STAGED" "/adapters/$NAME_OUT.jsonl" "${ATTEMPTS:-3}" "$CONC")
 else
   DEVICE=(--device /dev/kfd --device "/dev/dri/${TRAIN_RENDER:?render node of the trainer GPU}" --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)")
-  SCRIPT=grpo_swe.py; ARGS=(http://127.0.0.1:8200 "$STAGED" "/adapters/$NAME_OUT")
+  SCRIPT=grpo_swe.py; ARGS=("$ENV_URL" "$STAGED" "/adapters/$NAME_OUT")
 fi
 mkdir -p "$EXP/out"
 # The trainer keeps the pilot's settings: --init, no-new-privileges, offline Hub, read-only mounts except the output.
