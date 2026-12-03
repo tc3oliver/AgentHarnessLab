@@ -773,19 +773,15 @@ def test_a_repeated_flag_takes_its_last_value_and_secrets_are_not_recorded() -> 
     )
     # the documented S0 command: serve_vllm_rocm.sh's own 131072 then the caller's 65536
     assert grpo.serving_problems([*GOOD_ARGS[:1], "--max-model-len", "131072", *GOOD_ARGS[1:]]) == []
-    hidden = grpo.redact_secrets(
-        ["--api-key", "sk-abc", "--hf-token=hf_x", "--max-model-len", "65536", "--lora-key-x", "v", "/model"]
-    )
-    assert hidden == [
-        "--api-key",
-        "***",
-        "--hf-token=***",
-        "--max-model-len",
-        "65536",
-        "--lora-key-x",
-        "***",
-        "/model",
-    ]
+    given = [
+        "--api-key", "sk-abc", "--hf-token=hf_x", "--max-model-len", "65536", "--lora-key", "v",
+        "--max-num-batched-tokens", "4096", "--tokenizer", "t", "/model",
+    ]  # fmt: skip
+    kept = [
+        "--api-key", "***", "--hf-token=***", "--max-model-len", "65536", "--lora-key", "***",
+        "--max-num-batched-tokens", "4096", "--tokenizer", "t", "/model",
+    ]  # fmt: skip
+    assert grpo.redact_secrets(given) == kept  # -tokens and --tokenizer are not secrets
     record = grpo.serving_record(inspected([*GOOD_ARGS, "--api-key", "sk-abc"]))
     assert "sk-abc" not in json.dumps(record) and record["args"][-2:] == ["--api-key", "***"]
 

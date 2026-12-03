@@ -175,10 +175,12 @@ def flag_value(args: Sequence[str], name: str) -> str | None:
 
 
 def redact_secrets(args: Sequence[str]) -> list[str]:
-    """The arguments with the value of each flag with `key` or `token` in its name (`--api-key`) hidden."""
+    """The arguments with the value of the secret flags hidden: `--api-key`, `--hf-token` and any flag whose
+    name ends in `-key` or `-token` (not `-tokens`: `--max-num-batched-tokens` and `--tokenizer` stay readable)."""
 
     def secret(flag: str) -> bool:
-        return flag.startswith("--") and any(word in flag.lower() for word in ("key", "token"))
+        name = flag.lower()
+        return name in {"--api-key", "--hf-token"} or name.endswith(("-key", "-token"))
 
     out: list[str] = []
     hide = False
