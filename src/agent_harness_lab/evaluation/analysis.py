@@ -201,9 +201,14 @@ def gpu_seconds(runs: Sequence[Run], gpus: int, shared: bool) -> dict[int, float
     if not ends:
         return dict.fromkeys(range(len(runs)))
     latest = max(ends)
-    known = [(i, start, latest if end is None else end) for i, (start, end) in enumerate(spans)]
+    # a run with no end that started after every other run ended has no known overlap: its time is unknown
+    unknown = {i for i, (start, end) in enumerate(spans) if end is None and start >= latest}
+    known = [
+        (i, start, latest if end is None else end) for i, (start, end) in enumerate(spans) if i not in unknown
+    ]
     edges = sorted({t for _, start, end in known for t in (start, end)})
     charged: dict[int, float | None] = {i: 0.0 for i, _, _ in known}
+    charged.update(dict.fromkeys(unknown))
     for left, right in pairwise(edges):
         active = [i for i, start, end in known if start <= left and right <= end]
         for i in active:
@@ -400,11 +405,13 @@ def analyze(
     charged = gpu_seconds(runs, gpus, shared)
     notes = []
     if shared:
-        notes += [
-            f"{r.label}:{r.manifest.name} has no end time: counted as running until the latest end of the set"
-            for r in runs
-            if r.manifest.finished_at is None
-        ]
+        latest = max((r.manifest.finished_at for r in runs if r.manifest.finished_at), default=None)
+        for open_run in (x for x in runs if x.manifest.finished_at is None):
+            name = f"{open_run.label}:{open_run.manifest.name}"
+            if latest is None or open_run.manifest.created_at >= latest:
+                notes.append(f"{name} has no end time and no run overlaps it: its GPU time is unknown")
+            else:
+                notes.append(f"{name} has no end time: counted as running until the latest end of the set")
     infos = []
     trials: dict[tuple[str, str, str], list[TrialResult]] = defaultdict(list)
     everything: dict[tuple[str, str, str], list[TrialResult]] = defaultdict(list)
