@@ -212,6 +212,41 @@ def redact_secrets(args: Sequence[str]) -> list[str]:
     return out
 
 
+def init_adapter_from_env(environ: Mapping[str, str]) -> str | None:
+    """The directory of the LoRA the run starts from (`INIT_ADAPTER`, the path inside the trainer
+    container), or None for a fresh LoRA. S3c starts from the reference Pi adapter, not from zero."""
+    return environ.get("INIT_ADAPTER") or None
+
+
+def init_adapter_problems(config: Mapping[str, Any], run: Run1 | None = None) -> list[str]:
+    """Why an adapter's `adapter_config.json` cannot be the trainer's starting point: the trainer's LoRA
+    is built from `Run1` (rank, alpha, the seven projections), vLLM serves with `--max-lora-rank` of that
+    rank, and the weights are copied tensor by tensor, so every setting that changes the tensors or how they
+    are applied has to be the same."""
+    run = run or Run1()
+    problems: list[str] = []
+    if config.get("peft_type") != "LORA":
+        problems.append(f"peft_type is {config.get('peft_type')!r}, not LORA")
+    if config.get("r") != run.lora_rank:
+        problems.append(f"rank {config.get('r')} differs from the plan's {run.lora_rank}")
+    if config.get("lora_alpha") != run.lora_alpha:
+        problems.append(f"lora_alpha {config.get('lora_alpha')} differs from the plan's {run.lora_alpha}")
+    targets = config.get("target_modules")
+    if not isinstance(targets, list) or sorted(targets) != sorted(run.lora_targets):
+        problems.append(f"target_modules {targets} differ from the plan's {sorted(run.lora_targets)}")
+    for key in ("rank_pattern", "alpha_pattern"):
+        if config.get(key):
+            problems.append(f"{key} is set: the plan has one rank and one alpha")
+    for key in ("use_dora", "use_rslora", "lora_bias"):
+        if config.get(key):
+            problems.append(f"{key} is on: the trainer's LoRA has it off")
+    if config.get("bias") not in (None, "none"):
+        problems.append(f"bias is {config.get('bias')!r}, not 'none'")
+    if config.get("modules_to_save"):
+        problems.append("modules_to_save is set: those weights do not ride in a LoRA sync")
+    return problems
+
+
 def stale_policy_adapters(models: Iterable[str]) -> list[str]:
     """The `trl-policy-*` adapters an engine already serves. TRL publishes the policy as `trl-policy-v<N>` and
     vLLM refuses a name it holds (`already been loaded`): a training run needs an engine with none."""

@@ -1257,3 +1257,30 @@ def test_two_closes_write_the_row_once(tmp_path: Path) -> None:
     for thread in threads:
         thread.join()
     assert len(log.read_text().splitlines()) == 1
+
+
+def test_init_adapter_is_read_from_the_environment_and_checked_against_the_plan() -> None:
+    assert grpo.init_adapter_from_env({}) is None
+    assert grpo.init_adapter_from_env({"INIT_ADAPTER": ""}) is None
+    assert grpo.init_adapter_from_env({"INIT_ADAPTER": "/init-adapter"}) == "/init-adapter"
+    # the reference Pi adapter's own adapter_config.json (rank 32, alpha 64, seven projections) is accepted
+    reference = {
+        "peft_type": "LORA",
+        "r": 32,
+        "lora_alpha": 64,
+        "bias": "none",
+        "use_dora": False,
+        "use_rslora": False,
+        "lora_bias": False,
+        "rank_pattern": {},
+        "alpha_pattern": {},
+        "modules_to_save": None,
+        "target_modules": ["k_proj", "o_proj", "gate_proj", "v_proj", "up_proj", "down_proj", "q_proj"],
+    }
+    assert grpo.init_adapter_problems(reference) == []
+    for change in (
+        {"r": 16}, {"lora_alpha": 32}, {"use_dora": True}, {"use_rslora": True}, {"lora_bias": True},
+        {"bias": "all"}, {"rank_pattern": {"q_proj": 8}}, {"modules_to_save": ["lm_head"]},
+        {"target_modules": ["q_proj", "v_proj"]}, {"peft_type": "IA3"},
+    ):  # fmt: skip
+        assert grpo.init_adapter_problems({**reference, **change}), change

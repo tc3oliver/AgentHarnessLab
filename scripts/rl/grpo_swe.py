@@ -43,6 +43,8 @@ from agent_harness_lab.training.grpo import (
     ledgered,
     log_step,
     in_flight,
+    init_adapter_from_env,
+    init_adapter_problems,
     read_rows,
     run1_from_env,
     stop_reason,
@@ -55,6 +57,9 @@ KEY = os.environ["AGENTLAB_API_KEY"]
 # MAX_CONCURRENT_ROLLOUTS; GRAD_ACCUM (1 to 8) sets the micro-batches per step and the generator's token lead; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
 # line and written to <out>/plan.json (with the overrides).
 RUN, OVERRIDES = run1_from_env(os.environ)
+INIT_ADAPTER = init_adapter_from_env(
+    os.environ
+)  # S3c: start from this LoRA (the reference Pi adapter), not from a fresh one
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
@@ -180,6 +185,56 @@ class PlanStop(TrainerCallback):
         self._check(state, control)
 
 
+def init_adapter_sha1(path):
+    import hashlib
+
+    digest = hashlib.sha1(usedforsecurity=False)
+    with open(os.path.join(path, "adapter_model.safetensors"), "rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def load_init_adapter(trainer, path):
+    """Copy a LoRA's tensors into the trainer's freshly built (random-A, zero-B) adapter, which stays trainable.
+
+    Equivalent to `PeftModel.from_pretrained(model, path, is_trainable=True)`, which cannot be used here: the trainer
+    builds the PeftModel itself from `peft_config` (and refuses a PeftModel together with one). The adapter's settings are
+    checked against the plan first (`init_adapter_problems`), so the trainer's LoRA and the file have the same tensors.
+    TRL's cold sync at the start of training publishes these weights as `trl-policy-v1`, so the engine serves what the
+    trainer holds. Every tensor is compared after the copy; a missing, extra or different one stops the run before step 1."""
+    import torch
+    from peft import set_peft_model_state_dict
+    from safetensors.torch import load_file
+
+    problems = init_adapter_problems(json.load(open(os.path.join(path, "adapter_config.json"))), RUN)
+    if problems:
+        sys.exit("the init adapter does not match the plan: " + "; ".join(problems))
+    state = load_file(os.path.join(path, "adapter_model.safetensors"))
+    model = trainer.accelerator.unwrap_model(trainer.model)
+    set_peft_model_state_dict(model, state, adapter_name=trainer._adapter_name)
+    infix = f".{trainer._adapter_name}."
+    params = {
+        name.replace(f".lora_A{infix}", ".lora_A.").replace(f".lora_B{infix}", ".lora_B."): param
+        for name, param in model.named_parameters()
+        if ".lora_" in name
+    }
+    missing, extra = sorted(set(params) - set(state)), sorted(set(state) - set(params))
+    different = [
+        key
+        for key, param in params.items()
+        if key in state and not torch.equal(param.detach().cpu(), state[key].to(param.dtype))
+    ]
+    trainable = sum(param.requires_grad for param in params.values())
+    if missing or extra or different or trainable != len(params):
+        sys.exit(
+            f"init adapter {path}: {len(missing)} tensors missing in the file, {len(extra)} not in the model, "
+            f"{len(different)} differ after the copy, {len(params) - trainable} not trainable "
+            f"(first: {(missing + extra + different)[:3]})"
+        )
+    logging.info("init adapter %s loaded: %d tensors, all trainable", path, len(params))
+
+
 def write_history(trainer, out):
     with open(os.path.join(out, "log_history.json"), "w") as f:
         json.dump(trainer.state.log_history, f, indent=1)
@@ -223,7 +278,15 @@ def main() -> None:
         os.path.join(out, "plan.json"), "w"
     ) as f:  # the effective plan and what differs from Run1 (S0 only)
         json.dump(
-            {"plan": RUN.as_dict(), "overrides": OVERRIDES, "tasks": len(dataset), "harness": HARNESS},
+            {
+                "plan": RUN.as_dict(),
+                "overrides": OVERRIDES,
+                "tasks": len(dataset),
+                "harness": HARNESS,
+                "init_adapter": (
+                    {"path": INIT_ADAPTER, "sha1": init_adapter_sha1(INIT_ADAPTER)} if INIT_ADAPTER else None
+                ),
+            },
             f,
             indent=1,
         )
@@ -246,6 +309,11 @@ def main() -> None:
             r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
         ),
     )
+
+    if INIT_ADAPTER:
+        load_init_adapter(
+            trainer, INIT_ADAPTER
+        )  # before train(): the optimizer and the cold sync see these weights
 
     # SIGTERM (the container's `timeout`, a watchdog's `docker stop`) leaves 60 s before SIGKILL: write the log, then
     # try to save the adapter to final/ (a LoRA is some hundreds of MB). The handler runs in the main thread between
