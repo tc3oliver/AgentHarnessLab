@@ -212,6 +212,8 @@ def purge(patch: str) -> str:
     """Shell lines that delete installed copies (and their bytecode) of the Python files a patch changes."""
     names = sorted({m["b"] for m in DIFF_FILE.finditer(patch) if m["b"].endswith(".py")})
     safe = [n for n in names if re.fullmatch(r"[A-Za-z0-9_./-]+", n)]
+    # A src layout installs `src/pkg/x.py` as `site-packages/pkg/x.py`: delete under both names.
+    safe = sorted({n for rel in safe for n in (rel, rel.removeprefix("src/"))})
     expression = []
     for rel in safe:
         folder, _, name = rel.rpartition("/")

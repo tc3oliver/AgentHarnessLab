@@ -26,6 +26,7 @@ trial time, the images work with `agentlab images` (prebuilt harness images), an
   (removed); `ignore_p2p` lists pass-to-pass tests that fail in the sandbox with the reference solution (dropped). See
   docs/DATASETS.md for how it was derived; rerun `calibrate.py` after new oracle runs and review the diff.
 - `leak_check.py`, `run_leak_check.py`: the answer-leak check (below). `make_adversarial.py`: hostile variants of tasks.
+- `vendored_copy.py`, `run_vendored_check.py`, `vendored_copies.json`: per repository, a copy of the package under test elsewhere in the image (vendored in pip or setuptools, a standard library twin, an archive); the flagged repositories are left out of the eval and pool selections (docs/DATASETS.md).
 - `record_expansions.py`, `expansions.json`: nodeids that truncated or non-ASCII ids stand for, recorded from oracle runs (`expanded` in `tests/config.json`).
 
 ## Rebuild
@@ -42,7 +43,7 @@ Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does no
 
 `--per-repo N --rank-start K` selects N tasks of every repository (used for the oracle sweeps). The script refuses a non-empty
 `OUT/<source>`. Two runs gave the same `tasks_hash`. The configs point at
-`${AGENTLAB_DATASETS_DIR}/out-final/...`: set that variable to the directory that holds `OUT` (or edit `source.path`); the `tasks_hash` still has to match.
+`${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final/...` (the loader expands `${VAR}` in `source.path`; set the variable to the directory that holds the built datasets, the `tasks_hash` still has to match).
 
 ## What a task looks like
 

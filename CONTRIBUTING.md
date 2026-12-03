@@ -30,7 +30,7 @@ It does not need the details of the machine they ran on. Do not commit:
 - **Internal names:** host names, service, container and network names of a site, account and user names, e-mail addresses,
   ticket or chat references, and non-essential network topology (ports and addresses of other services).
 - **Real paths:** absolute paths of a machine's data disks or home directories, and local checkout or worktree paths.
-  Use `${AGENTLAB_EXPERIMENTS_DIR}`, `${AGENTLAB_DATASETS_DIR}`, `MODEL_DIR`, `RENDER` and similar variables or placeholders.
+  Use `${AGENTLAB_EXPERIMENTS_DIR}`, `MODEL_DIR`, `RENDER` and similar variables or placeholders.
 - **Secrets:** keys, tokens and files that hold them (see above).
 
 Write host-specific constraints as configuration (for example `HIP_VISIBLE_DEVICES`, the `RENDER` node, resource limits) and keep

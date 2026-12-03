@@ -32,7 +32,7 @@ SWE_BENCH_PRO = {
     "tutao/tutanota",
 }
 NAMES = ["swegym", "swesmith-py"]
-DATA = Path(os.environ.get("AGENTLAB_DATASETS_DIR", "/nonexistent")) / "out-final"
+DATA = Path(os.environ.get("AGENTLAB_EXPERIMENTS_DIR", "/nonexistent")) / "datasets/out-full"
 
 
 def load(name: str) -> ModuleType:
@@ -540,6 +540,30 @@ def test_build_files_state_that_nothing_needs_the_network_or_history() -> None:
     assert "curl" not in module.TEST_SH and "uv " not in module.TEST_SH and "apt" not in module.TEST_SH
 
 
+def test_the_purge_deletes_installed_copies_of_a_src_layout_file_under_its_installed_name(
+    tmp_path: Path,
+) -> None:
+    """`src/pkg/mod.py` of the repository is `site-packages/pkg/mod.py` once installed."""
+    module = prepare()
+    patch = (
+        "diff --git a/src/pkg/mod.py b/src/pkg/mod.py\n--- a/src/pkg/mod.py\n+++ b/src/pkg/mod.py\n"
+        "diff --git a/flat/mod.py b/flat/mod.py\n--- a/flat/mod.py\n+++ b/flat/mod.py\n"
+    )
+    site = tmp_path / "lib" / "python3.10" / "site-packages"
+    gone = [
+        site / "pkg" / "mod.py",
+        site / "pkg" / "__pycache__" / "mod.cpython-310.pyc",
+        site / "flat" / "mod.py",
+    ]
+    kept = [site / "pkg" / "other.py", site / "pkg" / "__pycache__" / "other.cpython-310.pyc"]
+    for path in [*gone, *kept]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x = 1\n")
+    command = module.purge(patch).replace("/opt /usr /root /home /var", str(tmp_path)).strip().rstrip("\\")
+    subprocess.run(["bash", "-c", command], check=True)
+    assert not any(path.exists() for path in gone) and all(path.exists() for path in kept)
+
+
 def test_a_one_or_two_line_fix_must_be_found_in_full_and_longer_ones_to_four_fifths() -> None:
     enough = load("leak_check").enough
     assert enough(1, 1) and not enough(0, 1) and enough(2, 2) and not enough(1, 2)
@@ -713,3 +737,357 @@ def test_a_dropped_change_to_a_source_file_that_holds_graded_tests_is_counted(
     assert clean["ignored_protected_source"] == 0
     conventional = grade(tmp_path / "c", monkeypatch, {"src.py": FIXED, "tests/x.py": "x = 1\n"})
     assert conventional["ignored_protected_source"] == 0  # a test file is not a source file
+
+
+def make_repo(root: Path) -> Path:
+    repo = root / "testbed"
+    (repo / "pkg" / "sub").mkdir(parents=True)
+    (repo / "pkg" / "__init__.py").write_text("")
+    (repo / "pkg" / "core.py").write_text("x = 1\n")
+    (repo / "pkg" / "sub" / "__init__.py").write_text("")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "__init__.py").write_text("")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "__init__.py").write_text("")
+    (repo / "single.py").write_text("y = 1\n")
+    (repo / "setup.py").write_text("")
+    return repo
+
+
+def test_top_packages_are_the_importable_directories_and_modules_not_tests_or_docs(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = make_repo(tmp_path)
+    found = vendored.top_packages(str(repo))
+    assert sorted(found) == ["pkg", "single"]
+    assert found["pkg"] == ["pkg/__init__.py", "pkg/core.py", "pkg/sub/__init__.py"]
+    (repo / "src" / "lib").mkdir(parents=True)
+    (repo / "src" / "lib" / "__init__.py").write_text("")
+    assert "lib" in vendored.top_packages(str(repo))
+    assert "other" not in vendored.top_packages(str(repo), hints=["other/x.py"])
+
+
+def test_a_copy_of_the_package_outside_the_repository_is_flagged_unless_it_is_an_installed_copy(
+    tmp_path: Path,
+) -> None:
+    vendored = load("vendored_copy")
+    repo = make_repo(tmp_path)
+    lib = tmp_path / "usr" / "lib" / "python3" / "dist-packages"
+    for where in (
+        lib / "pkg",  # installed copy of the repository itself: deleted per task by the Dockerfile
+        lib / "pip" / "_vendor" / "pkg",  # vendored by another package
+        tmp_path / "opt" / "stdlib" / "pkg",  # elsewhere
+    ):
+        where.mkdir(parents=True)
+        (where / "core.py").write_text("x = 2\n")
+        (where / "__init__.py").write_text("")
+    (lib / "pip" / "_vendor" / "pkg" / "other.py").write_text("z = 1\n")  # not a file of the package
+    (tmp_path / "opt" / "single").mkdir(parents=True)  # one shared file name is not a copy
+    for name in ("dir", "pkg"):
+        (tmp_path / "opt" / "single" / name).mkdir()
+    (tmp_path / "opt" / "single" / "pkg" / "core.py").write_text("")
+    (tmp_path / "opt" / "unrelated" / "pkg").mkdir(parents=True)  # same name, no common file
+    (tmp_path / "opt" / "unrelated" / "pkg" / "unlike.py").write_text("")
+    packages, copies = vendored.scan(str(repo), root=str(tmp_path))
+    assert "pkg" in packages
+    kinds = {c["path"].replace(str(tmp_path), ""): (c["kind"], vendored.is_copy(c)) for c in copies}
+    assert kinds == {
+        "/usr/lib/python3/dist-packages/pkg": ("installed", False),
+        "/usr/lib/python3/dist-packages/pip/_vendor/pkg": ("vendored", True),
+        "/opt/stdlib/pkg": ("other", True),
+        "/opt/single/pkg": ("other", False),  # one shared name is not a copy
+    }
+    assert not vendored.enough_files(1, 3) and vendored.enough_files(2, 3) and vendored.enough_files(1, 1)
+    assert (
+        not vendored.enough_files(3, 249) and vendored.enough_files(2, 8) and not vendored.enough_files(2, 9)
+    )
+    reasons = vendored.flagged(copies, [])
+    assert len(reasons) == 2 and not any("installed copy" in r for r in reasons)
+    assert vendored.flagged([c for c in copies if c["kind"] == "installed"], []) == []
+    assert vendored.flagged([], ["another copy of the fixed source already contains the fix: /x"])
+    # A vendored directory sharing a file other than __init__.py is a copy; sharing only __init__.py is not.
+    vendor = {"kind": "vendored", "matched": 1, "of": 40, "shared": 1, "similarity": None}
+    assert vendored.is_copy(vendor) and not vendored.is_copy({**vendor, "shared": 0})
+
+
+def test_a_module_of_the_same_name_is_a_copy_only_if_it_shares_the_code(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = tmp_path / "testbed"
+    repo.mkdir()
+    (repo / "records.py").write_text(
+        "def one():\n    return 'alpha beta'\n\ndef two():\n    return 'gamma'\n"
+    )
+    (repo / "__main__.py").write_text("print('x')\n")
+    assert sorted(vendored.top_packages(str(repo))) == ["records"]  # __main__ is not a package name
+    same = tmp_path / "pkgs" / "records.py"
+    same.parent.mkdir()
+    same.write_text((repo / "records.py").read_text() + "\nextra = 1\n")
+    unrelated = tmp_path / "other" / "records.py"
+    unrelated.parent.mkdir()
+    unrelated.write_text("class Record:\n    pass\n")
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    verdict = {c["path"].replace(str(tmp_path), ""): vendored.is_copy(c) for c in copies}
+    assert verdict == {"/pkgs/records.py": True, "/other/records.py": False}
+    import zipfile
+
+    wheel = tmp_path / "x-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("a/_vendor/records.py", (repo / "records.py").read_text())
+        archive.writestr("b/records.py", "class Record:\n    pass\n")
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    members = [c["path"].split(":")[1] for c in copies if c["kind"] in ("vendored", "archive")]
+    assert members == [
+        "a/_vendor/records.py"
+    ]  # the module of the same name that shares no code is not a copy
+
+
+def test_the_standard_library_twin_of_a_package_is_a_copy(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = tmp_path / "testbed"
+    (repo / "tomli").mkdir(parents=True)
+    (repo / "tomli" / "__init__.py").write_text("")
+    (repo / "tomli" / "_parser.py").write_text("a = 1\n")
+    (repo / "tomli" / "_re.py").write_text("")
+    twin = tmp_path / "usr" / "lib" / "python3.12" / "tomllib"
+    twin.mkdir(parents=True)
+    (twin / "_parser.py").write_text("a = 1\n")
+    (twin / "__init__.py").write_text("")
+    elsewhere = tmp_path / "opt" / "tomllib"  # not below the standard library layout is still a twin by name
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "_parser.py").write_text("a = 2\n")
+    (elsewhere / "_re.py").write_text("")  # identical to the repository's, _parser.py differs
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    by_path = {c["path"].replace(str(tmp_path), ""): c for c in copies}
+    assert by_path["/usr/lib/python3.12/tomllib"]["kind"] == "stdlib"
+    assert by_path["/usr/lib/python3.12/tomllib"]["same"] == 3 - 1 and by_path["/opt/tomllib"]["same"] == 1
+    assert vendored.copy_kind("/x/site-packages/tomllib", "tomli") == "installed"
+    assert vendored.copy_kind("/x/site-packages/pip/_vendor/tomli", "tomli") == "vendored"
+    assert vendored.copy_kind("/x/site-packages/other/tomllib", "tomli") == "other"
+
+
+def test_archive_members_are_matched_by_the_path_below_the_package() -> None:
+    vendored = load("vendored_copy")
+    rels = ["pkg/core.py", "pkg/sub/__init__.py"]
+    names = [
+        "pip/_vendor/pkg/core.py",
+        "pip/_vendor/pkg/sub/__init__.py",
+        "pip/_vendor/pkg/other.py",
+        "pkg/core.txt",
+    ]
+    assert vendored.archive_matches(names, rels) == names[:2]
+    assert vendored.archive_matches(["pkg_resources/_vendor/pyparsing.py"], ["pyparsing.py"]) == [
+        "pkg_resources/_vendor/pyparsing.py"
+    ]
+    assert vendored.archive_matches(["xpkg/core.py"], rels) == []
+
+
+def test_the_recorded_vendored_copy_exclusions_name_a_reason_for_every_repository() -> None:
+    recorded = json.loads((DIR / "vendored_copies.json").read_text())
+    assert set(recorded) == {"swegym", "swesmith-py"}
+    for repos in recorded.values():
+        for repo, entry in repos.items():
+            assert "/" in repo and entry["reasons"] and entry["task"]
+    assert "pyparsing/pyparsing" in recorded["swesmith-py"]
+
+
+def test_an_installed_copy_is_trusted_only_if_the_fixed_files_are_gone_from_it(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = tmp_path / "testbed"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    for name in ("__init__.py", "core.py", "util.py"):
+        (repo / "src" / "pkg" / name).write_text("x = 1\n")
+    site = tmp_path / "usr" / "lib" / "python3" / "site-packages" / "pkg"
+    site.mkdir(parents=True)
+    for name in ("__init__.py", "util.py"):
+        (site / name).write_text("x = 2\n")
+    fixed = ["src/pkg/core.py"]  # a src layout: installed as site-packages/pkg/core.py
+    _, copies = vendored.scan(str(repo), hints=fixed, root=str(tmp_path))
+    assert [(c["kind"], c["fixed_present"], vendored.is_copy(c)) for c in copies] == [
+        ("installed", [], False)
+    ]
+    assert vendored.flagged(copies, []) == []
+    (site / "__pycache__").mkdir()
+    (site / "__pycache__" / "core.cpython-310.pyc").write_bytes(b"\0")  # only the bytecode is left
+    _, copies = vendored.scan(str(repo), hints=fixed, root=str(tmp_path))
+    assert copies[0]["fixed_present"] == ["pkg/core.py"] and vendored.is_copy(copies[0])
+    assert "still holds pkg/core.py" in vendored.flagged(copies, [])[0]
+    (site / "core.py").write_text("x = 3\n")  # the purge did not delete the source
+    _, copies = vendored.scan(str(repo), hints=fixed, root=str(tmp_path))
+    assert copies[0]["matched"] == 3 and vendored.is_copy(copies[0])
+
+
+def test_a_directory_of_bytecode_only_and_a_tarball_are_copies(tmp_path: Path) -> None:
+    import tarfile
+
+    vendored = load("vendored_copy")
+    repo = make_repo(tmp_path)
+    ghost = tmp_path / "opt" / "ghost" / "pkg"
+    (ghost / "__pycache__").mkdir(parents=True)
+    (ghost / "__pycache__" / "core.cpython-310.pyc").write_bytes(b"\0")
+    (ghost / "__init__.pyc").write_bytes(b"\0")  # sourceless
+    source = tmp_path / "src.py"
+    source.write_text("x = 1\n")
+    sdist = tmp_path / "opt" / "pkg-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name in ("pkg-1.0/pkg/__init__.py", "pkg-1.0/pkg/core.py", "pkg-1.0/README"):
+            archive.add(source, arcname=name)
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    found = {c["path"].replace(str(tmp_path), "").split(":")[0]: c for c in copies}
+    assert vendored.is_copy(found["/opt/ghost/pkg"]) and found["/opt/ghost/pkg"]["matched"] == 2
+    tar = found["/opt/pkg-1.0.tar.gz"]
+    assert tar["kind"] == "archive" and tar["matched"] == 2 and vendored.is_copy(tar)
+
+
+def test_only_the_fixed_line_problems_count_and_a_check_that_did_not_run_excludes_the_repository(
+    tmp_path: Path,
+) -> None:
+    vendored = load("vendored_copy")
+    task = tmp_path / "task"
+    (task / "solution").mkdir(parents=True)
+    (task / "solution" / "bug_patch.diff").write_text("--- a/pkg/core.py\n+++ b/pkg/core.py\n")
+    repo = make_repo(tmp_path)
+
+    def stub(_: str) -> dict[str, list[str]]:
+        return {
+            "problems": [
+                "rev-list --all reaches 2 commits",
+                "hidden test file t.py is in the git database",
+                "another copy of the fixed source already contains the fix: /x/core.py",
+                "a compiled copy of the fixed source: /x/core.pyc",
+            ]
+        }
+
+    result = vendored.check_task(str(task), str(repo), str(tmp_path / "empty"), line_check=stub)
+    assert result["line_problems"] == [
+        "another copy of the fixed source already contains the fix: /x/core.py",
+        "a compiled copy of the fixed source: /x/core.pyc",
+    ]
+    assert result["flagged"] is True and result["packages"] == ["pkg", "single"]
+
+    runner = load("run_vendored_check")
+    rows = [
+        {"repository": "a/clean", "task": "t1", "flagged": False, "reasons": []},
+        {"repository": "a/bad", "task": "t2", "flagged": True, "reasons": ["vendored copy of bad"]},
+        {
+            "repository": "a/broke",
+            "task": "t3",
+            "flagged": True,
+            "error": True,
+            "reasons": ["build failed: x"],
+        },
+    ]
+    assert runner.exclusion_entries(rows) == {
+        "a/bad": {"task": "t2", "reasons": ["vendored copy of bad"]},
+        "a/broke": {"task": "t3", "reasons": ["check_error: build failed: x"]},
+    }
+
+
+def test_a_pure_rename_in_the_reference_patch_is_applied_by_the_leak_check(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    repo = tmp_path / "repo"
+    git_repo(repo)
+    (repo / "old").mkdir()
+    commit(repo, "old/__init__.py", "")
+    commit(repo, "old/mod.py", "a = 1\n")
+    patch = tmp_path / "solution.diff"
+    patch.write_text(
+        "diff --git a/old/__init__.py b/new/__init__.py\nsimilarity index 100%\n"
+        "rename from old/__init__.py\nrename to new/__init__.py\n"
+        "diff --git a/old/mod.py b/new/mod.py\nsimilarity index 100%\n"
+        "rename from old/mod.py\nrename to new/mod.py\n"
+    )
+    fixed = leak.patched_copies(str(patch), reverse=False, repo=str(repo))
+    assert sorted(fixed) == ["new/__init__.py", "new/mod.py"]
+
+
+def test_an_empty_fixed_or_hidden_file_is_not_a_leak(tmp_path: Path) -> None:
+    """Every empty `__init__.py` has the object id of the fixed one: that says nothing."""
+    leak = load("leak_check")
+    repo = tmp_path / "repo"
+    git_repo(repo)
+    (repo / "old").mkdir()
+    commit(repo, "old/__init__.py", "")
+    task = tmp_path / "task"
+    (task / "solution").mkdir(parents=True)
+    (task / "tests" / "restore").mkdir(parents=True)
+    (task / "tests" / "restore" / "test_empty.py").write_text("")
+    (task / "solution" / "solution.diff").write_text(
+        "diff --git a/new/__init__.py b/new/__init__.py\nnew file mode 100644\nindex 0000000..e69de29\n"
+    )
+    assert leak.check(str(task), repo=str(repo), scan=False)["problems"] == []
+    commit(repo, "old/__init__.py", "x = 1\n")
+    fix = subprocess.run(
+        ["git", "diff", "HEAD~1", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    )
+    (task / "solution" / "solution.diff").write_text(fix.stdout)
+    commit(repo, "old/__init__.py", "")  # the buggy state again; the fixed blob stays in the database
+    assert any(
+        "in the git database" in p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"]
+    )
+
+
+def leak_task(tmp_path: Path, patch: str, hidden: dict[str, str]) -> tuple[Path, Path]:
+    repo = tmp_path / "repo"
+    git_repo(repo)
+    (repo / "a").mkdir()
+    commit(repo, "a/boiler.py", "x = 1\n")
+    commit(repo, "a/two.py", "x = 2\n")
+    task = tmp_path / "task"
+    (task / "solution").mkdir(parents=True)
+    (task / "solution" / "solution.diff").write_text(patch)
+    for name, body in hidden.items():
+        (task / "tests" / "restore" / name).parent.mkdir(parents=True, exist_ok=True)
+        (task / "tests" / "restore" / name).write_text(body)
+    return repo, task
+
+
+NEW_FILE = (
+    "diff --git a/new/x.py b/new/x.py\nnew file mode 100644\n--- /dev/null\n+++ b/new/x.py\n"
+    "@@ -0,0 +1 @@\n+x = 1\n"
+)
+
+
+def test_a_fixed_blob_that_a_tracked_file_has_is_not_in_the_database_as_a_leak(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    two = "diff --git a/a/two.py b/a/two.py\n--- a/a/two.py\n+++ b/a/two.py\n@@ -1 +1 @@\n-x = 2\n+x = 1\n"
+    repo, task = leak_task(tmp_path / "t1", two, {})
+    # the fixed blob equals a tracked blob (a/boiler.py): it is in the database anyway
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "database" in p]
+    repo, task = leak_task(tmp_path / "t2", NEW_FILE.replace("x = 1", "x = 3"), {})
+    commit(repo, "a/three.py", "x = 3\n")
+    commit(repo, "a/three.py", "x = 4\n")  # the fixed blob is only in the history
+    assert any("new/x.py" in p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"])
+    # a pure rename keeps the agent's own content: not a leak
+    rename = (
+        "diff --git a/a/two.py b/a/three.py\nsimilarity index 100%\n"
+        "rename from a/two.py\nrename to a/three.py\n"
+    )
+    repo, task = leak_task(tmp_path / "t3", rename, {})
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "database" in p]
+
+
+def test_the_name_search_skips_unchanged_tracked_files_but_not_copies_of_hidden_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leak = load("leak_check")
+    repo, task = leak_task(tmp_path / "t1", NEW_FILE, {})
+    boiler = str(repo / "a" / "boiler.py")  # tracked, unchanged, with the content of the fixed new/x.py
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))
+    copy = "a copy of a fixed or hidden file"
+    assert not [p for p in leak.check(str(task), repo=str(repo))["problems"] if p.startswith(copy)]
+    # the same tracked file is also the content of a hidden test: that is a copy
+    repo, task = leak_task(tmp_path / "t2", NEW_FILE, {"hidden_test.py": "x = 1\n"})
+    boiler = str(repo / "a" / "boiler.py")
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))
+    assert any(
+        "a copy of a fixed or hidden file is at a/boiler.py" in p
+        for p in leak.check(str(task), repo=str(repo))["problems"]
+    )
+    # a copy of the fixed file outside the repository is found
+    outside = tmp_path / "elsewhere.py"
+    outside.write_text("x = 1\n")
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([str(outside)], [], []))
+    repo, task = leak_task(tmp_path / "t3", NEW_FILE, {})
+    assert any(
+        "a copy of a fixed or hidden file is at" in p
+        for p in leak.check(str(task), repo=str(repo))["problems"]
+    )

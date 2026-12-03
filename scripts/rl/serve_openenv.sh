@@ -6,6 +6,7 @@ set -eu
 VENV=${VENV:?virtualenv with openenv and harbor, see docs/RL_GUIDE.md}
 if [ -z "${AGENTLAB_API_KEY:-}" ]; then AGENTLAB_API_KEY=$(cat "${AGENTLAB_API_KEY_FILE:?set AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE}"); fi
 export AGENTLAB_API_KEY
+[ -n "$AGENTLAB_API_KEY" ] || { echo "AGENTLAB_API_KEY is empty (set it or AGENTLAB_API_KEY_FILE)" >&2; exit 2; }
 # OpenEnv reads the endpoint key from OPENENV_LLM_API_KEY (runner.py); without it its probe of vLLM gets a 401.
 export OPENENV_LLM_API_KEY=$AGENTLAB_API_KEY
 export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2"}'

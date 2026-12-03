@@ -11,6 +11,9 @@
 set -u
 STAGED=$(cd "$1" && pwd); NAME_OUT=$2; MODE=${MODE:-train}
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../src" && pwd)
+if [ -z "${AGENTLAB_API_KEY:-}" ]; then AGENTLAB_API_KEY=$(cat "${AGENTLAB_API_KEY_FILE:?set AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE}"); fi
+export AGENTLAB_API_KEY
+[ -n "$AGENTLAB_API_KEY" ] || { echo "AGENTLAB_API_KEY is empty (set it or AGENTLAB_API_KEY_FILE)" >&2; exit 2; }
 : "${EXP:?work directory for adapters and logs}" "${MODEL_DIR:?base model directory}" "${OPENENV_ENVS_DIR:?OpenEnv envs directory}"
 # Wall limit: `timeout` around `docker run` kills only the client and the container keeps running (pilot rung 5 ran 105
 # min against a 90 min limit). The limit is enforced inside the container (timeout as PID 1's child, `--init`) and by a
@@ -21,8 +24,6 @@ NAME=agentlab-grpo-swe-$MODE
 ( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
 WATCHDOG=$!
 trap 'kill $WATCHDOG 2>/dev/null' EXIT
-if [ -z "${AGENTLAB_API_KEY:-}" ]; then AGENTLAB_API_KEY=$(cat "${AGENTLAB_API_KEY_FILE:?set AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE}"); fi
-export AGENTLAB_API_KEY
 if [ "$MODE" = screen ]; then
   DEVICE=(); SCRIPT=screen_swe.py; CONC=${CONCURRENCY:-16}
   [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the GPU more than the baseline plan allows" >&2; exit 2; }

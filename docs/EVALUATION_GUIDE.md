@@ -156,10 +156,9 @@ Nothing machine-specific is committed. Paths and devices come from the environme
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `AGENTLAB_DATASETS_DIR` | `configs/datasets/*.yaml` (`source.path`) | directory that holds the generated task directories (`out-final/...`) |
-| `AGENTLAB_EXPERIMENTS_DIR` | run notes in `docs/` | where run directories, logs and weights live (not in git) |
+| `AGENTLAB_EXPERIMENTS_DIR` | `configs/datasets/*.yaml` (`source.path`, under `datasets/out-final/`), run notes in `docs/` | where run directories, logs, weights and the generated task directories live (not in git) |
 | `RENDER`, `MODEL_DIR`, `VLLM_API_KEY` | `scripts/serve_vllm_rocm.sh` | render node of an idle GPU, model directory, endpoint key |
 | `EXP`, `MODEL_DIR`, `OPENENV_ENVS_DIR`, `TRAIN_RENDER`, `AGENTLAB_API_KEY` or `AGENTLAB_API_KEY_FILE` | `scripts/rl/run_grpo_swe.sh` | work directory, base model, OpenEnv `envs` checkout, trainer GPU, endpoint key |
 | `VENV`, `AGENTLAB_API_KEY` or `AGENTLAB_API_KEY_FILE` | `scripts/rl/serve_openenv.sh` | virtualenv with openenv and harbor, endpoint key |
 
-A `${VAR}` in a local dataset's `source.path` is expanded when the dataset is loaded; an unset variable is a configuration error.
+A `${VAR}` in a local dataset's `source.path` is expanded when the dataset is loaded (the config keeps the placeholder, and `selection eval --out-dataset` writes it back unexpanded); an unset or empty variable is a configuration error.

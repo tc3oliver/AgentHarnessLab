@@ -1,5 +1,5 @@
 name: swesmith-py-train
-source: {type: local, path: "${AGENTLAB_DATASETS_DIR}/out-final/swesmith-py"}
+source: {type: local, path: "${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final/swesmith-py"}
 split: train
 license: MIT
 redistributable: false

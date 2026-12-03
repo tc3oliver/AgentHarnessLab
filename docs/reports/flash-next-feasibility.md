@@ -13,7 +13,7 @@ Read from `config.json` and a meta-device build in transformers 5.20.2. No weigh
 
 | Item | Value |
 |---|---|
-| Checkpoint | local FP8 checkpoint directory, 172.8 GiB as vLLM loads it, FP8 e4m3 with 128×128 block scales |
+| Checkpoint | Qwen3.8-Flash-Next, FP8 checkpoint (`qwen3.8-flash-next-fp8`; its source revision and conversion were not recorded in this note), 172.8 GiB as vLLM loads it, FP8 e4m3 with 128×128 block scales |
 | Architecture | `Qwen4ExpForConditionalGeneration` (`qwen4_exp`); text model `Qwen4ExpForCausalLM` |
 | Layers | 48: linear attention (gated delta rule) with full attention every 4th layer (12 layers) |
 | Parameters | Experts 120.8B (48 × 512 × (2560×1280 + 2560×640); 10 active per token; fused 3D tensors). N-gram embedding table 51.2B (20M × 2560). Total 176.9B and about 5B for everything else, both from a meta-device build that was not saved |

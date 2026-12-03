@@ -126,12 +126,14 @@ class InferenceConfig(Strict):
 class LocalSource(Strict):
     type: Literal["local"]
     path: str
-    """A directory; `${VAR}` references are expanded from the environment when the dataset is loaded."""
+    """A directory of task directories. `${VAR}` is expanded from the environment when the dataset is loaded,
+    so a committed config can say `${AGENTLAB_EXPERIMENTS_DIR}/datasets/...` without naming a machine. An
+    unset or empty variable is a `ConfigError`."""
 
     def resolved_path(self) -> str:
         def lookup(match: re.Match[str]) -> str:
             value = os.environ.get(match.group(1))
-            if value is None:
+            if not value:
                 raise ConfigError(
                     f"dataset path '{self.path}' needs the environment variable {match.group(1)}"
                 )

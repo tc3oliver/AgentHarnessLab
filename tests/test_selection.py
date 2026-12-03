@@ -359,3 +359,109 @@ def test_only_a_local_source_can_carry_the_mark(source: tuple[DatasetConfig, Spl
         update={"source": {"type": "git", "url": "https://example.org/x.git", "commit": "a" * 40}}
     )
     assert sel.unrecorded_ids(remote, split.train.task_ids) == frozenset()
+
+
+def test_repositories_with_a_vendored_copy_are_left_out_of_both_selections(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
+) -> None:
+    config, split = source
+    base = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
+    left = sorted(set(base.repositories.values()))[0]
+    pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None, exclude_repositories=[left])
+    assert left not in pool.repositories.values() and len(pool.task_ids) < len(base.task_ids)
+    assert pool.rule["excluded_repositories"] == [left] and pool.hash != base.hash
+    assert "excluded_repositories" not in base.rule  # unused: the hash of earlier selections stays
+    again = sel.sample("pool", config, split, "train", seed=3, per_repo=None, exclude_repositories=[left])
+    assert again.hash == pool.hash
+    held = sorted(set(split.validation.repositories))[0]
+    evaluation = sel.sample(
+        "eval", config, split, "validation", seed=3, per_repo=None, exclude_repositories=[held]
+    )
+    assert held not in evaluation.repositories.values()
+    with pytest.raises(ConfigError, match="selects no task"):
+        sel.sample(
+            "eval",
+            config,
+            split,
+            "validation",
+            seed=3,
+            per_repo=None,
+            exclude_repositories=sorted(VALIDATION),
+        )
+
+    listing = tmp_path / "vendored.json"
+    listing.write_text(json.dumps({"toy": {left: {"reasons": ["x"]}}}))
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    out = tmp_path / "pool.json"
+    common = ["--dataset", str(dataset), "--split-file", str(split_file), "--seed", "3", "--out", str(out)]
+    assert sel.main(["pool", *common, "--exclude-repos", str(listing)]) == 1  # the key goes with the file
+    assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "toy"]) == 0
+    assert sel.Selection.read(out).hash == pool.hash
+
+
+def test_the_exclusion_list_must_have_its_key_and_name_repositories_of_the_split(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, split = source
+    with pytest.raises(ConfigError, match="neither half of the split: acme/missing"):
+        sel.sample(
+            "pool", config, split, "train", seed=3, per_repo=None, exclude_repositories=["acme/missing"]
+        )
+    # a repository of the other half is in the split: leaving it out of this half changes nothing
+    other = sorted(VALIDATION)[0]
+    same = sel.sample("pool", config, split, "train", seed=3, per_repo=None, exclude_repositories=[other])
+    assert set(same.task_ids) == set(split.train.task_ids)
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    listing = tmp_path / "vendored.json"
+    listing.write_text(json.dumps({"toy": {}}))
+    common = [
+        "--dataset",
+        str(dataset),
+        "--split-file",
+        str(split_file),
+        "--seed",
+        "3",
+        "--out",
+        str(tmp_path / "p"),
+    ]
+    assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "other"]) == 1
+    assert "has no key 'other'" in capsys.readouterr().err
+    assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "toy"]) == 0
+
+
+def test_a_local_source_path_keeps_its_placeholder_until_it_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENTLAB_EXPERIMENTS_DIR", "/somewhere")
+    config = DatasetConfig.model_validate(
+        {
+            "name": "x",
+            "source": {"type": "local", "path": "${AGENTLAB_EXPERIMENTS_DIR}/datasets/x"},
+            "split": "train",
+        }
+    )
+    assert config.source.path == "${AGENTLAB_EXPERIMENTS_DIR}/datasets/x"  # type: ignore[union-attr]
+    assert config.source.resolved_path() == "/somewhere/datasets/x"  # type: ignore[union-attr]
+
+
+def test_out_dataset_writes_the_placeholder_not_the_expanded_path(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, split = source
+    real = config.source.path  # type: ignore[union-attr]
+    monkeypatch.setenv("AGENTLAB_TEST_TASKS", real)
+    document = config.model_dump(mode="json", exclude_none=True)
+    document["source"]["path"] = "${AGENTLAB_TEST_TASKS}"
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(document))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    out = tmp_path / "e.yaml"
+    args = ["--dataset", str(dataset), "--split-file", str(split_file), "--seed", "9"]
+    assert sel.main(["eval", *args, "--out", str(tmp_path / "e.json"), "--out-dataset", str(out)]) == 0
+    written = out.read_text()
+    assert "${AGENTLAB_TEST_TASKS}" in written and real not in written
