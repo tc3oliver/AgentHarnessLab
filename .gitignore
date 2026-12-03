@@ -39,3 +39,7 @@ credentials*.json
 .claude/
 .idea/
 .vscode/
+
+# Host-specific operations notes and the public-info denylist: local only, never committed
+/docs/local/
+*.local.md

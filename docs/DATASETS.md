@@ -272,7 +272,7 @@ and takes only the files the agent chose to hand over. What remains:
 - MONAI base images are 22 GB and a cold pull took more than the 1,800 s start timeout several times, so run `agentlab images` (prebuilt) before a run.
 
 **Disk.** Pulled base images are removed by Harbor after a trial, but the Docker build cache grew by about 510 GB and images by about 190 GB
-on the shared host during this work (all users; `docker system df`: images 530 to 719 GB, build cache 192 to 706 GB). The 40 `agentlab/task-*` and
+during this work (`docker system df` on the build machine, which other work also used: images 530 to 719 GB, build cache 192 to 706 GB). The 40 `agentlab/task-*` and
 `agentlab/base-*` images of the sample are thin layers over the base images (the `pi` harness image is 453 MB). The generated task directories are 8.6 GB (SWE-smith) and
 0.4 GB (SWE-Gym) under `${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final`.
 

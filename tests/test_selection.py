@@ -435,7 +435,7 @@ def test_the_exclusion_list_must_have_its_key_and_name_repositories_of_the_split
     assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "toy"]) == 0
 
 
-def test_a_local_source_path_expands_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_local_source_path_keeps_its_placeholder_until_it_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AGENTLAB_EXPERIMENTS_DIR", "/somewhere")
     config = DatasetConfig.model_validate(
         {
@@ -444,4 +444,24 @@ def test_a_local_source_path_expands_environment_variables(monkeypatch: pytest.M
             "split": "train",
         }
     )
-    assert config.source.path == "/somewhere/datasets/x"  # type: ignore[union-attr]
+    assert config.source.path == "${AGENTLAB_EXPERIMENTS_DIR}/datasets/x"  # type: ignore[union-attr]
+    assert config.source.resolved_path() == "/somewhere/datasets/x"  # type: ignore[union-attr]
+
+
+def test_out_dataset_writes_the_placeholder_not_the_expanded_path(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, split = source
+    real = config.source.path  # type: ignore[union-attr]
+    monkeypatch.setenv("AGENTLAB_TEST_TASKS", real)
+    document = config.model_dump(mode="json", exclude_none=True)
+    document["source"]["path"] = "${AGENTLAB_TEST_TASKS}"
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(document))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    out = tmp_path / "e.yaml"
+    args = ["--dataset", str(dataset), "--split-file", str(split_file), "--seed", "9"]
+    assert sel.main(["eval", *args, "--out", str(tmp_path / "e.json"), "--out-dataset", str(out)]) == 0
+    written = out.read_text()
+    assert "${AGENTLAB_TEST_TASKS}" in written and real not in written

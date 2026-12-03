@@ -12,7 +12,7 @@ mechanics. Pilot record (rungs 1-5): `docs/reports/RESEARCH_PROGRESS.md`.
 | Plan constants, reward, stop rules | `src/agent_harness_lab/training/grpo.py` (standard library only) | nothing; imported by the trainer container from a read-only mount |
 | OpenEnv server | `scripts/rl/serve_openenv.sh` (`serve_openenv.py`) | venv `rl/openenv-venv` with `openenv[harbor]==0.14.0` and `harbor==0.27.0`; vLLM on 127.0.0.1:8110 |
 | Screening | `MODE=screen scripts/rl/run_grpo_swe.sh` (`screen_swe.py`) | the trainer image, the OpenEnv server; no GPU device |
-| Training | `scripts/rl/run_grpo_swe.sh` (`grpo_swe.py`) | trainer image, GPU amd-smi 4, vLLM on GPU 5 |
+| Training | `scripts/rl/run_grpo_swe.sh` (`grpo_swe.py`) | trainer image, trainer on one GPU, vLLM on another |
 
 ## Task samples
 

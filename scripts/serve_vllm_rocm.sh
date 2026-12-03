@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Serve one model on ONE idle MI325X for evaluation. Publishes on localhost and Docker's bridge gateway only.
-# Checks that the GPU holds less than 1 GB; also look for other users and jobs first. Stop: docker rm -f agentlab-vllm (or $NAME)
+# Checks that the GPU holds less than 1 GB; check for other jobs on it first. Stop: docker rm -f agentlab-vllm (or $NAME)
 # Device isolation: only one render node is passed in. No privileged mode, capabilities or seccomp changes.
 # PORT (default 8100) is the host port. BRIDGE=0 publishes on localhost only, for use behind
 # `python -m agent_harness_lab.monitoring.proxy`, which then listens on the bridge gateway instead.
@@ -11,7 +11,7 @@
 # can then load or unload adapters, and evaluation trials hold that key, so use LORA_DIR only with BRIDGE=0 and
 # never on a server that evaluation sandboxes reach directly. The monitoring proxy refuses these paths.
 set -euo pipefail
-: "${VLLM_API_KEY:?}" "${MODEL_DIR:?}" "${RENDER:?render node of an IDLE GPU, e.g. renderD168; see RESEARCH_PROGRESS.md Environment status}"
+: "${VLLM_API_KEY:?}" "${MODEL_DIR:?}" "${RENDER:?render node of an IDLE GPU, e.g. renderD128}"
 IMAGE=vllm/vllm-openai-rocm@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
 bus=$(basename "$(readlink -f "/sys/class/drm/$RENDER/device")")
 busy=$(cat "/sys/bus/pci/devices/$bus/mem_info_vram_used")

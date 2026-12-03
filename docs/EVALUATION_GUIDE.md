@@ -5,10 +5,9 @@ Status: Qwen3.8-27B was run on the smoke tasks with Pi 1.5.2 and OpenCode 2.2.7
 
 ## Before you start
 
-1. **An endpoint you may use.** Never point an evaluation at a shared production server: agents issue many long requests
+1. **An endpoint you may use.** Never point an evaluation at a production server: agents issue many long requests
    and change its cache and latency. Use dedicated GPUs, and check that they are free first.
-   On mi325 no GPU is reserved for this project: pick an idle one
-   ([environment status](reports/RESEARCH_PROGRESS.md#environment-status-2026-12-02)).
+   Pick an idle GPU (`rocm-smi --showuse --showmemuse`) and pass its render node as `RENDER` to `scripts/serve_vllm_rocm.sh`.
 2. Harbor in the version the config names: `uv sync --extra harbor` for 0.25.0, or any other environment through
    `runner.command`.
 3. Docker. Without [prebuilt images](HARNESS_IMAGES.md) every trial downloads and installs the harness.
@@ -52,7 +51,7 @@ unless-stopped`), and its name is not one a host search domain would plausibly r
 
 Tested with Harbor 0.27.0 and a probe that sends data and reads the answer, in the agent phase and in the verifier phase,
 with live listeners on 172.17.0.1:18998 and the endpoint port: the endpoint port through the forwarder answers HTTP 200.
-Against 172.17.0.1 on 18998, 22, 4000, 6379, 15432 and 8813, nothing answered for a plain request, for raw TCP with
+Against 172.17.0.1 on 18998 and on other ports of the host (SSH and common service ports), nothing answered for a plain request, for raw TCP with
 `Host: ahl-inference-fwd` and `Host: ahl-inference-fwd:<port>`, nor for a TLS ClientHello with SNI `ahl-inference-fwd`
 (the sidecar closed each connection). The same for the forwarder on any other port, and for PyPI and GitHub. Other
 destinations are not enumerated: that the sidecar ignores a forged Host or SNI was observed on these, not proved.
@@ -80,7 +79,7 @@ would end up in one directory after cleaning (`a b` and `a_b`) are refused befor
 - **Endpoint and failures.** The endpoint is checked after a trial, at most every 60 s. Five jobs in a row that give no
   result, or whose sandbox cannot be started, stop the run.
 
-Harbor gives each trial a docker network, and Docker takes its address from the daemon's default pools. A shared host can
+Harbor gives each trial a docker network, and Docker takes its address from the daemon's default pools. A busy host can
 use them up ("all predefined address pools have been fully subnetted"). With Harbor 0.27.0 on docker, the trials therefore take
 one /28 each from `runner.trial_subnets` (default `10.231.0.0/16`, 4096 slots) through a compose overlay that
 the runner writes (`<run>/harbor/networks/`). It sets the address range of the trial's default network and nothing else; tasks with
@@ -104,7 +103,7 @@ after the trial and after a SIGTERM of the runner.
   subnet is not used again in that run.
 - A slot is leased with a file lock while a trial uses it. The lock is named after the subnet and lives in
   `/tmp/agentlab-subnet-locks` (fixed, mode 1777, not `$TMPDIR`), so runs on one host that use the same /28 never share it, even
-  with different pools. Runs of other users need that directory to be writable for them; otherwise the run stops with an error.
+  with different pools. Runs of other users on the same machine need that directory to be writable for them; otherwise the run stops with an error.
   Nothing outside agentlab knows about these locks: another tool that creates networks in the range is only noticed by
   the check above.
 - Harbor removes a trial's network when the trial ends. `trial_subnets: null` leaves the choice to Docker; Harbor 0.25.0 always does.
@@ -150,3 +149,16 @@ In steps 4 and 5 also check the server log: model name, temperature, and that th
 
 `report.md` shows pass@1 with error counts. Smoke results only show that the pipeline works; they are not a benchmark.
 Raw traces are in `<run>/harbor/` and are ignored by git.
+
+## Site-specific settings
+
+Nothing machine-specific is committed. Paths and devices come from the environment:
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `AGENTLAB_EXPERIMENTS_DIR` | `configs/datasets/*.yaml` (`source.path`, under `datasets/out-final/`), run notes in `docs/` | where run directories, logs, weights and the generated task directories live (not in git) |
+| `RENDER`, `MODEL_DIR`, `VLLM_API_KEY` | `scripts/serve_vllm_rocm.sh` | render node of an idle GPU, model directory, endpoint key |
+| `EXP`, `MODEL_DIR`, `OPENENV_ENVS_DIR`, `TRAIN_RENDER`, `AGENTLAB_API_KEY` or `AGENTLAB_API_KEY_FILE` | `scripts/rl/run_grpo_swe.sh` | work directory, base model, OpenEnv `envs` checkout, trainer GPU, endpoint key |
+| `VENV`, `AGENTLAB_API_KEY` or `AGENTLAB_API_KEY_FILE` | `scripts/rl/serve_openenv.sh` | virtualenv with openenv and harbor, endpoint key |
+
+A `${VAR}` in a local dataset's `source.path` is expanded when the dataset is loaded (the config keeps the placeholder, and `selection eval --out-dataset` writes it back unexpanded); an unset or empty variable is a configuration error.

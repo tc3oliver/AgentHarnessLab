@@ -62,9 +62,9 @@ gpxpy, pyparsing, python-docx and isodate 15 each, usaddress 8. Dask now appears
 - **The verifier container's own cost** is measured at about 20 s for the verifier phase plus about 16 s from the end of the agent to its start (the collect step
   and the artifacts), in a trivial rollout of about 42 s in all (two trials, Pi with a scripted endpoint, a prebuilt image, the OpenEnv path of PR #20; the two
   `result.json` files and a note are in `rl/grpo-swe/probe-46s/`; a single short probe, not a distribution). G0 measures it on real tasks.
-- **Budget, stated before any run: estimate 26 GPU-hours, hard cap 32 GPU-hours on GPUs 4 and 5** (S0 1.0, S1 8.1, S2 4.7, S3 4.0, S4 8.1 = 25.9). This replaces
-  the 18.6 decided on 2026-12-02, which rested on the unmeasured 150 per hour; whether the larger figure and the cap are acceptable is for the lead.
-  **G0's measured rate decides the cuts** (the rule is in G0 below). 730 trials at 90 per hour take about **8.1 h**.
+- **Budget, stated before any run: estimate 25 GPU-hours, hard cap 32 GPU-hours on two GPUs (a trainer GPU and a serving GPU)** (S0 1.0, S1 7.8, S2 4.7, S3 4.0, S4 7.8 = 25.3). This replaces
+  the 18.6 decided on 2026-12-02, which rested on the unmeasured 150 per hour; whether the larger figure and the cap are acceptable is for the project owner.
+  **G0's measured rate decides the cuts** (the rule is in G0 below). 700 trials at 90 per hour take about **7.8 h**.
 - **Networks:** each trial holds two /28s of `runner.trial_subnets` (its own and the verifier's, docs/EVALUATION_GUIDE.md), so 8 in flight per condition are
   16 /28s, and the 16 in flight of the stage are **32** of the 4,096 of `10.231.0.0/16`. The runner checks that many are free before it starts.
   `hard-r4` uses the same pool; the leases are locked per subnet, so the runs do not collide.
@@ -114,8 +114,8 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
   the same load (as `hard-r2`). The runner starts one Harbor job per trial (docs/EVALUATION_GUIDE.md). The first draft had 64 in
   flight; the GPU is shared (`hard-r4` runs at this level now) and the baseline must not slow other people's work down. This
   stage never runs at the same time as the screening of swe-grpo-run1.md.
-- One vLLM server on GPU amd-smi 5 (renderD184), monitoring proxy on :8100 in front of the engine on :8110 (repeat `--upstream` to spread one eval over several engines, sticky per client IP), same serve
-  options as `hard-r2` (AITER attention, `--enable-lora --max-lora-rank 32`). GPU 4 is not used. GPUs 0-3, 6, 7 never.
+- One vLLM server on one GPU (a MI325X; its render node is passed as `RENDER`), monitoring proxy on :8100 in front of the engine on :8110 (repeat `--upstream` to spread one eval over several engines, sticky per client IP), same serve
+  options as `hard-r2` (AITER attention, `--enable-lora --max-lora-rank 32`). No other GPU is used.
 - Each trial: agent timeout 1800 s (the config's `timeout_s`), the task's own verifier timeout.
 
 ## Hypotheses
@@ -154,8 +154,8 @@ hold, per condition, else stop, fix and repeat G0:
 - **The baseline is valid** if ≥ 95% of the 700 trials are graded (not infra or verifier errors) in each condition and
   no task has all trials ungraded.
 - **Stop** (stop the runs and the server, write what happened): infra errors > 10% of any 100 consecutive trials; **timeouts > 5% of any
-  100 consecutive trials**; the egress probe ever succeeds; GPU 5 claimed by another user or any production GPU affected (check
-  `~/HOST.md` and `amd-smi` before starting and every hour); more than 10 h of wall time (S1 is estimated at 8.1 h).
+  100 consecutive trials**; the egress probe ever succeeds; the serving GPU claimed by another job (check
+  the GPU is idle before starting and every hour); more than 10 h of wall time (S1 is estimated at 7.8 h).
 - H3 outcomes: base solve rate on A ≥ 90% or ≤ 5% (Wilson 95% interval entirely above 85% or below 8%): stop the
   programme here and report that SWE-Gym validation does not give RL a usable range; do not screen or train.
 
@@ -172,12 +172,12 @@ smaller one is not, and B (68 tasks, 5 repositories) is weaker still.
 
 `rl/grpo-swe/baseline/`: `swe-baseline-{base,adapter}` run directories (results, manifest, Harbor traces), the
 selection files, the monitor logs (`requests.jsonl`, `samples.jsonl`), the analysis output and this plan's copy. Results are
-summarised in a log entry of `docs/reports/RESEARCH_PROGRESS.md` by the lead; this plan does not edit it.
+summarised in a log entry of `docs/reports/RESEARCH_PROGRESS.md` by the project owner; this plan does not edit it.
 
 ## Before it can run
 
-- Budget: part of the full plan of swe-grpo-run1.md, an **estimated 26 GPU-hours with a hard cap of 32** on GPUs 4 and 5 (the 18.6 decided on 2026-12-02 was re-estimated, see the Amendment; GPUs 4 and 5 are free overnight). This stage is
-  8.1 of them (730 trials at the assumed 90 per hour, GPU 5 only).
+- Budget: part of the full plan of swe-grpo-run1.md, an **estimated 25 GPU-hours with a hard cap of 32** on two GPUs (a trainer GPU and a serving GPU) (the 18.6 decided on 2026-12-02 was re-estimated, see the Amendment). This stage is
+  7.8 of them (700 trials at the assumed 90 per hour, one GPU only).
 - RL-safe SWE tasks (no answer in the git history, prebuilt images that run under `inference_only`, graded in a fresh container): merged in
   PR #21; the validation tasks no longer leak their answer through the image.
 - `agentlab images` for the 224 tasks (Pi 1.5.2 layer). The baseline does not need the OpenEnv server.

@@ -4,8 +4,8 @@ Status, 2026-11-26: **serving with LoRA is possible on one MI325X. Training is b
 needs is fetched from the Hugging Face Hub at runtime, and we do not run Hub code. No training was attempted, and
 no Flash-Next adapter exists.
 
-All probes ran on GPU 6 (renderD176), one at a time, with no network for the trainer container and no privileged
-settings. Artifacts are under `/data3/users/oliver/experiments/agentlab/flashnext/` (not in git).
+All probes ran on one GPU, one at a time, with no network for the trainer container and no privileged
+settings. Artifacts are in `flashnext/` of the experiments directory (not in git).
 
 ## The model
 
@@ -13,13 +13,13 @@ Read from `config.json` and a meta-device build in transformers 5.20.2. No weigh
 
 | Item | Value |
 |---|---|
-| Checkpoint | `/data3/models/qwen3.8-flash-next-fp8`, 172.8 GiB as vLLM loads it, FP8 e4m3 with 128×128 block scales |
+| Checkpoint | Qwen3.8-Flash-Next, FP8 checkpoint (`qwen3.8-flash-next-fp8`; its source revision and conversion were not recorded in this note), 172.8 GiB as vLLM loads it, FP8 e4m3 with 128×128 block scales |
 | Architecture | `Qwen4ExpForConditionalGeneration` (`qwen4_exp`); text model `Qwen4ExpForCausalLM` |
 | Layers | 48: linear attention (gated delta rule) with full attention every 4th layer (12 layers) |
 | Parameters | Experts 120.8B (48 × 512 × (2560×1280 + 2560×640); 10 active per token; fused 3D tensors). N-gram embedding table 51.2B (20M × 2560). Total 176.9B and about 5B for everything else, both from a meta-device build that was not saved |
 | Licence | Qwen Community License 1.0. Fine-tuning and derivatives are allowed, and the copyright and permission notice must go with copies and derivatives. Products above 100M monthly active users or US$20M monthly revenue must display the model name. A licensee running a Model-as-a-Service or AI Work Assistant business needs a separate licence for commercial use. Internal use is exempt only if the software, its outputs and its capabilities are not made available to any third party. Our reading, not legal advice: releasing a derived adapter would need the notice, and the project owner decides before any release |
 
-## Probe 1: vLLM serving with LoRA (vLLM 0.33.0 ROCm, the production image digest)
+## Probe 1: vLLM serving with LoRA (vLLM 0.33.0 ROCm, the image digest used for evaluation)
 
 - **Hypothesis:** vLLM serves the FP8 checkpoint at TP1 with `--enable-lora` and applies a LoRA adapter on the
   full-attention `q_proj`/`o_proj`.
@@ -35,7 +35,7 @@ Read from `config.json` and a meta-device build in transformers 5.20.2. No weigh
 | Random-B adapter vs base | max \|Δ logprob\| 0.20 over the first 10 tokens (identity: 0.0), so the adapter is applied. The full 64-token greedy texts are not identical, although their first 120 characters match (`nonidentity.json`) |
 | Decode speed, Triton MoE, 92 tokens | warm runs 114 tok/s base, 73 tok/s with the adapter. First runs: 79 and 56 tok/s, the LoRA one including Triton JIT |
 
-LoRA serving therefore works only on the Triton MoE backend. Production's tuned AITER MoE path is not available
+LoRA serving therefore works only on the Triton MoE backend. The tuned AITER MoE path of the standard evaluation setup is not available
 with LoRA. The decode figures come from two 92-token requests per model, not a benchmark.
 
 ## Probe 2: one LoRA training step (trainer image `agentlab-trainer:trl1.19.0-openenv0.14.0`)
@@ -69,7 +69,7 @@ or the GPU budget.
    copy would have to be produced and stored outside git.
 
 Two further constraints apply to all of them:
-- Rollouts need vLLM with the Triton MoE backend, so throughput will be lower than the production replicas.
+- Rollouts need vLLM with the Triton MoE backend, so throughput will be lower than the standard evaluation servers.
 - TRL's tree attention and recurrent patches were written for Qwen3.5-style models. They have not been checked
   against `qwen4_exp`, whose layers also have hyper-connections and an n-gram embedding.
 

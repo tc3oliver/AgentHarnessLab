@@ -106,3 +106,19 @@ def test_devbench_configs_load_with_pinned_hashes() -> None:
     assert not seen["devbench"] & seen["devbench-hard"]
     assert all(i.startswith("ahl-dev-hard-") for i in seen["devbench-hard"])
     assert not any(i.startswith("ahl-dev-hard-") for i in seen["devbench"])
+
+
+def test_local_source_expands_environment_references(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from agent_harness_lab.core.config import LocalSource
+    from agent_harness_lab.errors import ConfigError
+
+    source = LocalSource(type="local", path="${AGENTLAB_TEST_DIR}/tasks")
+    monkeypatch.delenv("AGENTLAB_TEST_DIR", raising=False)
+    with pytest.raises(ConfigError, match="AGENTLAB_TEST_DIR"):
+        source.resolved_path()
+    monkeypatch.setenv("AGENTLAB_TEST_DIR", "")
+    with pytest.raises(ConfigError, match="AGENTLAB_TEST_DIR"):
+        source.resolved_path()
+    monkeypatch.setenv("AGENTLAB_TEST_DIR", str(tmp_path))
+    assert source.resolved_path() == f"{tmp_path}/tasks"
+    assert LocalSource(type="local", path="plain/dir").resolved_path() == "plain/dir"

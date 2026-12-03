@@ -3,8 +3,10 @@
 # 172.17.0.1:8300 (the Docker bridge) for the sandboxes. Nothing listens on 0.0.0.0. Needs the venv of docs/RL_GUIDE.md (openenv 0.14.0 + harbor 0.27.0) and vLLM serving on 127.0.0.1:8110.
 # Usage: serve_openenv.sh STAGED_TASKS_DIR   (made by `python -m agent_harness_lab.training.selection stage`)
 set -eu
-VENV=${VENV:-/data3/users/oliver/experiments/agentlab/rl/openenv-venv}
-export AGENTLAB_API_KEY=$(cat /data3/users/oliver/experiments/agentlab/devbench/key)
+VENV=${VENV:?virtualenv with openenv and harbor, see docs/RL_GUIDE.md}
+if [ -z "${AGENTLAB_API_KEY:-}" ]; then AGENTLAB_API_KEY=$(cat "${AGENTLAB_API_KEY_FILE:?set AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE}"); fi
+export AGENTLAB_API_KEY
+[ -n "$AGENTLAB_API_KEY" ] || { echo "AGENTLAB_API_KEY is empty (set it or AGENTLAB_API_KEY_FILE)" >&2; exit 2; }
 # OpenEnv reads the endpoint key from OPENENV_LLM_API_KEY (runner.py); without it its probe of vLLM gets a 401.
 export OPENENV_LLM_API_KEY=$AGENTLAB_API_KEY
 export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2"}'

@@ -1,14 +1,20 @@
 #!/bin/bash
-# GRPO on SWE tasks: trainer on GPU 4 (renderD168), OpenEnv env server on loopback (127.0.0.1:8200, serve_openenv.sh),
-# vLLM on GPU 5 directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
+# GRPO on SWE tasks: trainer on one GPU (TRAIN_RENDER), OpenEnv env server on loopback (127.0.0.1:8200, serve_openenv.sh),
+# vLLM on another GPU directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
 # Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
+# Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
+#   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
+#   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
 #   MODE=screen runs screen_swe.py (ATTEMPTS=3, CONCURRENCY=16, at most 16) and needs no GPU device.
 # vLLM must mount $EXP/out at /adapters (serve_vllm_rocm.sh with LORA_DIR=$EXP/out BRIDGE=0), so that the adapters
 # TRL writes under /adapters/OUTPUT_NAME can be loaded by path; the trainer mounts the same directory at the same path.
 set -u
 STAGED=$(cd "$1" && pwd); NAME_OUT=$2; MODE=${MODE:-train}
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../src" && pwd)
-EXP=/data3/users/oliver/experiments/agentlab/rl/grpo-swe
+if [ -z "${AGENTLAB_API_KEY:-}" ]; then AGENTLAB_API_KEY=$(cat "${AGENTLAB_API_KEY_FILE:?set AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE}"); fi
+export AGENTLAB_API_KEY
+[ -n "$AGENTLAB_API_KEY" ] || { echo "AGENTLAB_API_KEY is empty (set it or AGENTLAB_API_KEY_FILE)" >&2; exit 2; }
+: "${EXP:?work directory for adapters and logs}" "${MODEL_DIR:?base model directory}" "${OPENENV_ENVS_DIR:?OpenEnv envs directory}"
 # Wall limit: `timeout` around `docker run` kills only the client and the container keeps running (pilot rung 5 ran 105
 # min against a 90 min limit). The limit is enforced inside the container (timeout as PID 1's child, `--init`) and by a
 # host watchdog that stops the container LIMIT+300 s after launch.
@@ -18,13 +24,12 @@ NAME=agentlab-grpo-swe-$MODE
 ( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
 WATCHDOG=$!
 trap 'kill $WATCHDOG 2>/dev/null' EXIT
-export AGENTLAB_API_KEY=$(cat /data3/users/oliver/experiments/agentlab/devbench/key)
 if [ "$MODE" = screen ]; then
   DEVICE=(); SCRIPT=screen_swe.py; CONC=${CONCURRENCY:-16}
-  [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the shared GPU more than the baseline plan allows" >&2; exit 2; }
+  [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the GPU more than the baseline plan allows" >&2; exit 2; }
   ARGS=(http://127.0.0.1:8200 "$STAGED" "/adapters/$NAME_OUT.jsonl" "${ATTEMPTS:-3}" "$CONC")
 else
-  DEVICE=(--device /dev/kfd --device /dev/dri/renderD168 --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)")
+  DEVICE=(--device /dev/kfd --device "/dev/dri/${TRAIN_RENDER:?render node of the trainer GPU}" --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)")
   SCRIPT=grpo_swe.py; ARGS=(http://127.0.0.1:8200 "$STAGED" "/adapters/$NAME_OUT")
 fi
 mkdir -p "$EXP/out"
@@ -36,6 +41,6 @@ docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   -e AGENTLAB_API_KEY -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e VLLM_URL=http://127.0.0.1:8110 -e ROLLOUT_LLM_URL=http://127.0.0.1:8110/v1 -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
-  -v /data3/models/qwen3.8-27b:/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
-  -v /home/oliver/Developer/scratch/OpenEnv/envs:/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
+  -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
+  -v "$OPENENV_ENVS_DIR":/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
   --entrypoint timeout agentlab-trainer:trl1.19.0-openenv0.14.0 -s TERM -k 60 "$LIMIT" python3 -s "/work/$SCRIPT" "${ARGS[@]}"
