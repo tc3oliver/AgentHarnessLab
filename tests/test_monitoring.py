@@ -267,3 +267,316 @@ def test_proxy_refuses_paths_outside_the_allowlist(tmp_path):
     assert hits == ["/v1/models"]
     log = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text().splitlines()]
     assert [r["status"] for r in log].count(403) == 5
+
+
+def _run_proxy_with_upstreams(tmp_path, n_upstreams, scenario, **proxy_kwargs):
+    """Start `n_upstreams` fake upstreams and a Proxy, run `scenario(...)` and return its result."""
+    import asyncio
+
+    from aiohttp import web
+
+    from agent_harness_lab.monitoring.proxy import Proxy
+
+    hits: list[list[str]] = [[] for _ in range(n_upstreams)]
+    gates: list[asyncio.Event] = []
+
+    async def main():
+        runners, urls = [], []
+        for i in range(n_upstreams):
+            gate = asyncio.Event()
+            gate.set()
+            gates.append(gate)
+
+            async def handler(request: web.Request, i: int = i) -> web.StreamResponse:
+                hits[i].append(request.path)
+                if request.headers.get("X-Stream"):
+                    response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+                    await response.prepare(request)
+                    first = {"choices": [{"delta": {"content": f"u{i}"}}]}
+                    await response.write(b"data: " + json.dumps(first).encode() + b"\n\n")
+                    await gates[i].wait()
+                    await response.write(b'data: {"choices": [], "usage": {"completion_tokens": 2}}\n\n')
+                    await response.write(b"data: [DONE]\n\n")
+                    return response
+                await gates[i].wait()
+                return web.json_response({"upstream": i})
+
+            up = web.Application()
+            up.router.add_route("*", "/{tail:.*}", handler)
+            runner = web.AppRunner(up)
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            runners.append(runner)
+            urls.append(f"http://127.0.0.1:{runner.addresses[0][1]}")
+        proxy = Proxy(urls if n_upstreams > 1 else urls[0], tmp_path / "log.jsonl", **proxy_kwargs)
+        app = web.Application()
+        app.on_startup.append(proxy.start)
+        app.on_cleanup.append(proxy.stop)
+        app.router.add_route("*", "/{tail:.*}", proxy.handle)
+        front = web.AppRunner(app)
+        await front.setup()
+        await web.TCPSite(front, "127.0.0.1", 0).start()
+        try:
+            result = await scenario(f"http://127.0.0.1:{front.addresses[0][1]}", hits, gates, urls, proxy)
+        finally:
+            for gate in gates:
+                gate.set()
+            await front.cleanup()
+            for runner in runners:
+                await runner.cleanup()
+        return result
+
+    return asyncio.run(main())
+
+
+def _log(tmp_path) -> list[dict]:
+    return [json.loads(line) for line in (tmp_path / "log.jsonl").read_text().splitlines()]
+
+
+def test_proxy_single_upstream_logs_upstream_fields(tmp_path):
+    from aiohttp import ClientSession
+
+    async def scenario(base, hits, gates, urls, proxy):
+        async with ClientSession() as client:
+            for _ in range(2):
+                async with client.post(base + "/v1/chat/completions", json={"model": "m"}) as resp:
+                    assert resp.status == 200
+        return urls
+
+    urls = _run_proxy_with_upstreams(tmp_path, 1, scenario)
+    log = _log(tmp_path)
+    assert [r["upstream"] for r in log] == [urls[0]] * 2
+    assert all(r["in_flight_at_start"] == 1 and r["upstream_in_flight_at_start"] == 1 for r in log)
+
+
+def test_proxy_sticky_per_client_and_least_in_flight(tmp_path):
+    from aiohttp import ClientSession, TCPConnector
+
+    async def scenario(base, hits, gates, urls, proxy):
+        async def call(ip):
+            async with (
+                ClientSession(connector=TCPConnector(local_addr=(ip, 0))) as client,
+                client.post(base + "/v1/chat/completions", json={"model": "m"}) as resp,
+            ):
+                return (await resp.json())["upstream"]
+
+        # Client A (127.0.0.2) lands on upstream 0 (tie -> lowest index) and is held in flight.
+        gates[0].clear()
+        task_a = asyncio.ensure_future(call("127.0.0.2"))
+        while not hits[0]:
+            await asyncio.sleep(0.01)
+        # Client B (127.0.0.3) picks the idle upstream 1.
+        assert await call("127.0.0.3") == 1
+        gates[0].set()
+        assert await task_a == 0
+        # Both stay put on repeat requests, even though upstream loads are now equal.
+        assert await call("127.0.0.3") == 1
+        assert await call("127.0.0.2") == 0
+        # /v1/models from a fresh client is not remembered.
+        async with (
+            ClientSession(connector=TCPConnector(local_addr=("127.0.0.4", 0))) as client,
+            client.get(base + "/v1/models") as resp,
+        ):
+            assert resp.status == 200
+        assert set(proxy.sticky) == {"127.0.0.2", "127.0.0.3"}
+        return urls
+
+    import asyncio
+
+    urls = _run_proxy_with_upstreams(tmp_path, 2, scenario)
+    log = [r for r in _log(tmp_path) if r["path"] == "/v1/chat/completions"]
+    by_client = {}
+    for r in log:
+        by_client.setdefault(r["client"], set()).add(r["upstream"])
+    assert by_client == {"127.0.0.2": {urls[0]}, "127.0.0.3": {urls[1]}}
+    assert all(r["in_flight_at_start"] >= r["upstream_in_flight_at_start"] >= 1 for r in log)
+    assert any(r["in_flight_at_start"] == 2 and r["upstream_in_flight_at_start"] == 1 for r in log)
+
+
+def test_proxy_sticky_mapping_is_lru_bounded(tmp_path):
+    from aiohttp import ClientSession, TCPConnector
+
+    async def scenario(base, hits, gates, urls, proxy):
+        for ip in ("127.0.0.2", "127.0.0.3", "127.0.0.2", "127.0.0.4"):
+            async with (
+                ClientSession(connector=TCPConnector(local_addr=(ip, 0))) as client,
+                client.post(base + "/v1/chat/completions", json={"model": "m"}) as resp,
+            ):
+                assert resp.status == 200
+        # .2 was touched again, so .3 is the least recently used and was evicted.
+        return list(proxy.sticky)
+
+    assert _run_proxy_with_upstreams(tmp_path, 2, scenario, max_sticky=2) == ["127.0.0.2", "127.0.0.4"]
+
+
+def test_proxy_connection_error_is_502_without_retry(tmp_path):
+    import asyncio
+
+    from aiohttp import ClientSession, web
+
+    from agent_harness_lab.monitoring.proxy import Proxy
+
+    async def ok(request: web.Request) -> web.Response:
+        return web.json_response({})
+
+    async def main() -> int:
+        up = web.Application()
+        up.router.add_route("*", "/{tail:.*}", ok)
+        runner = web.AppRunner(up)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        live = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        proxy = Proxy(["http://127.0.0.1:1", live], tmp_path / "log.jsonl")
+        app = web.Application()
+        app.on_startup.append(proxy.start)
+        app.on_cleanup.append(proxy.stop)
+        app.router.add_route("*", "/{tail:.*}", proxy.handle)
+        front = web.AppRunner(app)
+        await front.setup()
+        await web.TCPSite(front, "127.0.0.1", 0).start()
+        async with (
+            ClientSession() as client,
+            client.post(f"http://127.0.0.1:{front.addresses[0][1]}/v1/chat/completions", json={}) as resp,
+        ):
+            status = resp.status
+        await front.cleanup()
+        await runner.cleanup()
+        return status
+
+    assert asyncio.run(main()) == 502
+    [record] = _log(tmp_path)
+    assert record["upstream"] == "http://127.0.0.1:1" and "error" in record
+
+
+def _client(ip):
+    from aiohttp import ClientSession, TCPConnector
+
+    return ClientSession(connector=TCPConnector(local_addr=(ip, 0)))
+
+
+async def _wait_for(predicate, timeout=3.0):
+    import asyncio
+
+    for _ in range(int(timeout / 0.01)):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not reached")
+
+
+def test_proxy_dead_upstream_is_skipped_and_failed_client_is_not_pinned(tmp_path):
+    import asyncio
+
+    from aiohttp import web
+
+    from agent_harness_lab.monitoring.proxy import Proxy
+
+    async def ok(request: web.Request) -> web.Response:
+        return web.json_response({})
+
+    async def main() -> tuple[list[int], dict]:
+        up = web.Application()
+        up.router.add_route("*", "/{tail:.*}", ok)
+        runner = web.AppRunner(up)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        live = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        proxy = Proxy(["http://127.0.0.1:1", live], tmp_path / "log.jsonl")
+        app = web.Application()
+        app.on_startup.append(proxy.start)
+        app.on_cleanup.append(proxy.stop)
+        app.router.add_route("*", "/{tail:.*}", proxy.handle)
+        front = web.AppRunner(app)
+        await front.setup()
+        await web.TCPSite(front, "127.0.0.1", 0).start()
+        url = f"http://127.0.0.1:{front.addresses[0][1]}/v1/chat/completions"
+        statuses = []
+        for ip in ("127.0.0.2", "127.0.0.2", "127.0.0.3", "127.0.0.4"):
+            async with _client(ip) as client, client.post(url, json={}) as resp:
+                statuses.append(resp.status)
+        sticky = {k: v[0] for k, v in proxy.sticky.items()}
+        # After the unhealthy window the dead upstream is a candidate again.
+        later = proxy.clock() + 31
+        proxy.clock = lambda: later
+        index = proxy.pick_upstream("127.0.0.9", remember=False)
+        await front.cleanup()
+        await runner.cleanup()
+        return statuses, {"sticky": sticky, "after_window": index}
+
+    statuses, info = asyncio.run(main())
+    # First request hits the dead upstream (502, no retry); everything after goes to the live one.
+    assert statuses == [502, 200, 200, 200]
+    assert info["sticky"] == {"127.0.0.2": 1, "127.0.0.3": 1, "127.0.0.4": 1}
+    assert info["after_window"] == 0
+    log = _log(tmp_path)
+    assert [r["status"] for r in log if "status" in r] == [200, 200, 200]
+    assert "error" in log[0] and log[0]["upstream"] == "http://127.0.0.1:1"
+
+
+def test_proxy_balances_by_active_sticky_clients_before_in_flight():
+    from agent_harness_lab.monitoring.proxy import ACTIVE_WINDOW_S, Proxy
+
+    proxy = Proxy(["http://a", "http://b"], Path("/dev/null"))
+    now = [1000.0]
+    proxy.clock = lambda: now[0]
+    # Nothing is in flight anywhere (agents sit in tool calls), yet clients still alternate.
+    picks = [proxy.pick_upstream(f"10.0.0.{i}", remember=True) for i in range(6)]
+    assert picks == [0, 1, 0, 1, 0, 1]
+    # In-flight breaks ties only.
+    proxy.upstream_in_flight[1] = 1
+    assert proxy.pick_upstream("10.0.1.1", remember=False) == 0
+    # Clients idle for more than the window stop counting: upstream 1's clients age out.
+    now[0] += ACTIVE_WINDOW_S / 2
+    for i in (0, 2, 4):
+        proxy.pick_upstream(f"10.0.0.{i}", remember=True)  # refresh upstream 0's clients
+    now[0] += ACTIVE_WINDOW_S / 2 + 1
+    proxy.upstream_in_flight[1] = 0
+    assert proxy.pick_upstream("10.0.2.1", remember=False) == 1
+
+
+def test_proxy_handles_missing_client_address():
+    from agent_harness_lab.monitoring.proxy import Proxy
+
+    proxy = Proxy(["http://a", "http://b"], Path("/dev/null"))
+    assert proxy.pick_upstream(None, remember=True) == 0
+    assert proxy.pick_upstream(None, remember=True) == 0
+    assert proxy.pick_upstream("10.0.0.1", remember=True) == 1
+
+
+def test_proxy_streams_sse_through_two_upstreams(tmp_path):
+    async def scenario(base, hits, gates, urls, proxy):
+        bodies = {}
+        for ip in ("127.0.0.2", "127.0.0.3"):
+            async with (
+                _client(ip) as client,
+                client.post(
+                    base + "/v1/chat/completions", json={"stream": True}, headers={"X-Stream": "1"}
+                ) as resp,
+            ):
+                bodies[ip] = await resp.read()
+        return bodies
+
+    bodies = _run_proxy_with_upstreams(tmp_path, 2, scenario)
+    assert b'"u0"' in bodies["127.0.0.2"] and b'"u1"' in bodies["127.0.0.3"]
+    log = _log(tmp_path)
+    assert [r["completion_tokens"] for r in log] == [2, 2]
+    assert all(r["first_token"] is not None and r["chunks"] == 2 for r in log)
+
+
+def test_proxy_releases_in_flight_when_client_leaves_mid_stream(tmp_path):
+    async def scenario(base, hits, gates, urls, proxy):
+        gates[0].clear()
+        async with _client("127.0.0.2") as client:
+            resp = await client.post(
+                base + "/v1/chat/completions", json={"stream": True}, headers={"X-Stream": "1"}
+            )
+            await resp.content.readany()
+            assert proxy.in_flight == 1 and proxy.upstream_in_flight == [1, 0]
+            resp.close()
+        gates[0].set()
+        await _wait_for(lambda: proxy.in_flight == 0)
+        return list(proxy.upstream_in_flight)
+
+    assert _run_proxy_with_upstreams(tmp_path, 2, scenario) == [0, 0]
+    [record] = _log(tmp_path)
+    assert record["upstream_in_flight_at_start"] == 1 and "error" in record
