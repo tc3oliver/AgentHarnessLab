@@ -132,6 +132,7 @@ def test_the_shell_scripts_parse_and_keep_the_pilot_safeguards(script: str) -> N
             "mem_info_vram_used",
             "TRAIN_RENDER",
             "MAX_CONCURRENT_ROLLOUTS",
+            "-e GRAD_ACCUM",
         ):
             assert needed in text, needed
 
@@ -529,6 +530,86 @@ def test_results_files_tolerate_a_cut_short_last_line(
         grpo.read_rows(path)
 
 
+def test_grad_accum_is_a_bounded_override_that_trl_args_and_plan_json_carry() -> None:
+    assert (
+        Run1().gradient_accumulation_steps == 1 and Run1().trl_args()["gradient_accumulation_steps"] == 1
+    )  # S3's value
+    plan, overrides = grpo.run1_from_env({"GRAD_ACCUM": "4"})
+    assert overrides == {"gradient_accumulation_steps": 4} and plan.gradient_accumulation_steps == 4
+    assert plan.trl_args()["gradient_accumulation_steps"] == 4
+    assert plan.as_dict()["gradient_accumulation_steps"] == 4  # what plan.json holds
+    assert grpo.run1_from_env({"GRAD_ACCUM": "1"}) == (Run1(), {})  # the plan's own value is no override
+    assert grpo.run1_from_env({"GRAD_ACCUM": "8"})[0].gradient_accumulation_steps == 8
+    for bad in ("0", "9", "-1"):
+        with pytest.raises(ValueError, match="from 1 to 8"):
+            grpo.run1_from_env({"GRAD_ACCUM": bad})
+    both, overrides = grpo.run1_from_env({"GRAD_ACCUM": "4", "MAX_CONCURRENT_ROLLOUTS": "8"})
+    assert (
+        set(overrides) == {"gradient_accumulation_steps", "max_concurrent_rollouts"}
+        and both.max_concurrent_rollouts == 8
+    )
+
+
+def test_grad_accum_6_is_accepted_and_the_check_takes_the_peak_in_flight_between_steps_1_and_3() -> None:
+    assert grpo.run1_from_env({"GRAD_ACCUM": "6"})[0].gradient_accumulation_steps == 6
+    assert grpo.RESTART_GRAD_ACCUM == 8 and grpo.MIN_PEAK_IN_FLIGHT == 12
+    # two rollouts side by side from 1000 to 1100, then one from 1100 to 1200
+    rows = [
+        {"time": 1100.0, "wall_s": 100.0},
+        {"time": 1100.0, "wall_s": 100.0},
+        {"time": 1200.0, "wall_s": 100.0},
+    ]
+    assert grpo.in_flight(rows, 1000.0, 1200.0) == (2, 1.5)  # an end sorts before a start at 1100
+    assert grpo.in_flight(rows, 1100.0, 1200.0) == (1, 1.0)  # clipped to the window
+    assert grpo.in_flight(rows, 1000.0, 1100.0) == (2, 2.0)
+    assert (
+        grpo.in_flight([{"time": 1100.0}, {"wall_s": 5.0}], 1000.0, 1200.0) is None
+    )  # no start and end times
+    assert grpo.in_flight(rows, 2000.0, 2100.0) is None
+    report = grpo.concurrency_report(4, 3.4, replace(Run1(), gradient_accumulation_steps=6))
+    assert report[1] and "GRAD_ACCUM=8" in report[0] and "peak 4" in report[0] and "mean 3.4" in report[0]
+    ok = grpo.concurrency_report(16, 9.0, Run1())
+    assert not ok[1] and "restart" not in ok[0]
+    again = grpo.concurrency_report(5, 2.0, replace(Run1(), gradient_accumulation_steps=8))
+    assert again[1] and "do not restart again" in again[0]
+
+
+def test_the_concurrency_check_script_reads_the_plan_step_times_and_rollouts(tmp_path: Path) -> None:
+    script = ROOT / "scripts/rl/concurrency_check.py"
+    env = {"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin"}
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603
+            [sys.executable, str(script), str(tmp_path)], env=env, capture_output=True, text=True, check=False
+        )
+
+    assert run().returncode == 2  # no plan.json: never falls back to GA 1
+    plan = replace(Run1(), gradient_accumulation_steps=6).as_dict()
+    (tmp_path / "plan.json").write_text(json.dumps({"plan": plan, "overrides": {}}))
+    (tmp_path / "step_times.jsonl").write_text(json.dumps({"step": 1, "end_time": 1000.0}) + "\n")
+    (tmp_path / "rollouts.jsonl").write_text("")
+    assert run().returncode == 2  # not at step 3
+    steps = [
+        {"step": 1, "end_time": 1000.0},
+        {"step": 2, "end_time": 1100.0},
+        {"step": 3, "end_time": 1200.0},
+    ]
+    (tmp_path / "step_times.jsonl").write_text("\n".join(json.dumps(r) for r in steps) + "\n")
+    few = [{"time": 1150.0, "wall_s": 100.0} for _ in range(8)]
+    (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in few) + "\n")
+    low = run()
+    assert low.returncode == 1 and "peak 8" in low.stdout and "mean 4.0" in low.stdout
+    assert (
+        "max_concurrent_rollouts 16" in low.stdout
+        and "GRAD_ACCUM 6" in low.stdout
+        and "GRAD_ACCUM=8" in low.stdout
+    )
+    many = [{"time": 1150.0, "wall_s": 100.0} for _ in range(16)]
+    (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in many) + "\n")
+    high = run()
+    assert high.returncode == 0 and "peak 16" in high.stdout
+
+
 def test_max_concurrent_rollouts_may_only_be_lowered_and_is_recorded() -> None:
     plan, overrides = grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "10"})
     assert overrides == {"max_concurrent_rollouts": 10} and plan.max_concurrent_rollouts == 10
@@ -758,6 +839,14 @@ def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_
     refused = run_script(tmp_path, {"MAX_STEPS": "3"})
     assert refused.returncode == 2 and "SMOKE=1 MAX_STEPS=3 LIMIT=10800" in refused.stderr
     assert run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "17"}).returncode == 2  # never raised
+    assert run_script(tmp_path, {"GRAD_ACCUM": "9"}).returncode == 2  # 1 to 8 only
+    # GRAD_ACCUM needs no SMOKE=1 either (S3b): it gets as far as the engine
+    ga = run_script(
+        tmp_path,
+        {"GRAD_ACCUM": "4", "MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)},
+        inspect_json=[],
+    )
+    assert ga.returncode == 2 and "cannot read the engine" in ga.stderr
     # lowering concurrency needs no SMOKE=1 (S3 repeats S0's decision): it gets as far as the engine
     no_engine = run_script(
         tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)}, inspect_json=[]
@@ -1032,12 +1121,16 @@ def test_logging_a_step_never_stops_training(tmp_path: Path, caplog: pytest.LogC
     (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     with caplog.at_level("INFO"):
         grpo.log_step(clock, str(tmp_path), 1, 140.0)
-        grpo.log_step(clock, str(tmp_path), 2, 500.0)  # more than twice the median of one: a warning
+        grpo.log_step(
+            clock, str(tmp_path), 2, 500.0, end_time=1234.56
+        )  # more than twice the median of one: a warning
     assert "step 2: step_s=500.0" in caplog.text and "more than 2 times the median 140 s" in caplog.text
     assert "{'context_limit': 1, 'done': 1}" in caplog.text
     lines = [json.loads(x) for x in (tmp_path / "step_times.jsonl").read_text().splitlines()]
     assert [(x["step"], x["slow"]) for x in lines] == [(1, False), (2, True)]
     assert lines[1]["ended_on"] == {"context_limit": 1, "done": 1}
+    assert lines[1]["end_time"] == 1234.6 and lines[0]["end_time"] > 1e9  # epoch seconds, the check's window
+    assert grpo.CONCURRENCY_DELAY_S == 460.0
     # the write fails (the directory is gone): logged with its traceback, nothing raised
     caplog.clear()
     grpo.log_step(clock, str(tmp_path / "gone"), 3, 120.0)

@@ -208,11 +208,47 @@ an adapter or the logprob gate fails with MTP, serve without the `--speculative-
 Repeated flags follow argparse: the last one wins (`serve_vllm_rocm.sh` sets `--max-model-len 131072`, the command above appends 65536), and the engine check reads the last. Before training, `run_grpo_swe.sh` reads the engine (`ENGINE_NAME`, default `agentlab-vllm`) with `docker inspect`, writes its image, entrypoint, arguments and render
 nodes (not its environment or mounts; the value of any flag with `key` or `token` in its name is hidden) to `$EXP/out/<name>/serving.json`, and refuses the run if the arguments lack the flags above or `--enable-lora`. It also refuses an engine that already serves a `trl-policy-*` adapter (restart the engine between runs: vLLM does not load a name twice) and a
 `TRAIN_RENDER` that holds 1 GB of VRAM or more, or that is the engine's GPU. `MAX_CONCURRENT_ROLLOUTS=<n>` lowers the rollouts in flight (default 16, never raised); S0 decides `n`,
-which goes to `plan.json` with the other overrides. An S3 run (no `SMOKE=1`) must set `S0_PLAN=<S0's plan.json>` and the same `n` in `MAX_CONCURRENT_ROLLOUTS` (even when S0 kept 16, so it is set on purpose); the script refuses it otherwise.
+which goes to `plan.json` with the other overrides. `GRAD_ACCUM=<1..8>` sets the micro-batches per optimiser step (see "Why S3 ran one group at a time"). An S3 run (no `SMOKE=1`) must set `S0_PLAN=<S0's plan.json>` and the same `n` in `MAX_CONCURRENT_ROLLOUTS` (even when S0 kept 16, so it is set on purpose); the script refuses it otherwise.
 
 After the S0 smoke, `scripts/rl/s0_gate.py $EXP/out/<name> --adapter <served adapter name> --url http://127.0.0.1:8110` (the adapter name is required: the name the trainer's hot-load published) checks the trainer's `log_history.json` and the engine: every logged step
 has a finite `loss`, `sampling/sampling_logp_difference/mean` at most 0.02 and `sampling/importance_sampling_ratio/max` at most 10; `/v1/models` lists the policy
 adapter and one request with it returns (hot-load with the engine's settings). It exits non-zero on any failure and prints each one. **Restart the engine before re-running S0**: adapters loaded by the first attempt stay loaded under their names and a re-run could pass on them.
+
+## Why S3 ran one group at a time (token-budget gate)
+
+TRL's async trainer does not count "steps ahead". The generator starts a new group of `num_generations` rollouts only when
+
+    produced_tokens + rollouts_in_flight * mean_tokens_per_rollout  <  consumed_tokens + lookahead
+    lookahead = max(max_staleness, 1) * gradient_accumulation_steps * num_processes * token_budget
+
+`token_budget` defaults to the engine's `--max-model-len` (65536). The check runs only at the start of a group, and a group is
+scored only when its slowest rollout ends. `max_staleness` is a separate rule: a sample whose policy is more than
+`max_staleness` optimiser steps older than the trainer's is dropped when the trainer takes it. The log line "generation is max_staleness steps
+ahead" is printed whenever fewer than `max_concurrent_rollouts` are in flight, whatever the cause.
+
+S3 (2026-12-03, `max_staleness=1`, GA 1): lookahead was 1 * 1 * 65536 = 65,536 tokens, but one group is 8 rollouts of about 25k tokens, 200k.
+So a second group never started: 8 rollouts were in flight, not 16, and the trainer waited 183 to 1256 s for each group (`qsize=0`). A
+group's 8 samples took 3 to 4 steps to consume (2 to 3 samples fit one 65536-token row), so the last ones were 2 versions old and were dropped
+(about 19 of 56 samples). A group whose rewards were all equal gave no sample and no tokens. Result: 8 steps in 56 minutes.
+
+`GRAD_ACCUM=<1..8>` sets `gradient_accumulation_steps` (default 1, the pre-registered value; allowed without `SMOKE=1`; written to
+`plan.json` under `plan` and `overrides`). The formula above is only the first lookahead. **After every optimiser step TRL resets it to
+`max(max_staleness, 1)` times the tokens that step consumed** (`async_grpo_trainer.py`, end of `training_step`), which is `GRAD_ACCUM` rows
+filled to about 0.7 to 0.8 of 65,536 (S3's `batch/row_fill_frac`). So GA 4 is about 190k to 210k, roughly one group (200k): the second group
+starts only when the queue has been drained a little, and 1 to 2 groups run. GA 6 is about 290k to 315k: group A in flight is 200k, so B starts;
+with both in flight the estimate is 400k and a third waits, which is 16 rollouts. One step is then 6 micro-batches (about one and a half groups of
+samples), each still at most 65,536 tokens, so memory per micro-batch is unchanged. If the mean tokens per rollout rises above about 36k, GA 6
+blocks the second group too: use 8.
+
+The trainer logs `rollouts in flight between the end of step 1 and the end of step 3` once, when step 4 ends or 460 s after step 3 ends, whichever
+comes first, so that the rollouts still running at the end of step 3 are counted (a warning when the peak is below 12), and `scripts/rl/concurrency_check.py $EXP/out/<name>` prints the same afterwards: the **peak** number of rollouts in flight, with the
+mean beside it. Each rollout in `rollouts.jsonl` ran from `time - wall_s` to `time`; the step end times come from `step_times.jsonl`
+(`end_time` per step, epoch seconds). Step 1 is left out because it runs on the larger initial allowance. The script exits 1 when the peak is below 12 (Amendment 8:
+restart once with `GRAD_ACCUM=8`; S3b starts at 6) and exits 2 when `plan.json`, `step_times.jsonl` or `rollouts.jsonl` cannot be read or the run has
+not reached step 3; it takes the plan, including `max_concurrent_rollouts`, from `plan.json`, never from the defaults. TRL's `rollout/concurrency`
+is not usable here: it is sampled after a group finishes, when nothing is running, so it reads 0.0 or is absent in S0 and S3. S3's first steps ran about 3 in flight on average. Also watch `sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness`
+instead also raises the lookahead, but it needs `--max-loras` of `max_staleness + 2` on the engine (the run script requires 4) and accepts samples up to that
+many versions old.
 
 ## What S3 logs besides the trainer's own log
 

@@ -5,6 +5,8 @@
 #   S0 smoke: SMOKE=1 MAX_STEPS=3 LIMIT=10800 (steps, wall limit in seconds); SMOKE=1 alone sets no step count.
 #   MAX_CONCURRENT_ROLLOUTS=<n> lowers the 16 rollouts in flight (never raises them); S0 decides n. S3 (no SMOKE=1) must set
 #   S0_PLAN=<S0's plan.json> and the same n in MAX_CONCURRENT_ROLLOUTS (even when S0 kept 16); otherwise it is refused. Other values that differ from Run1 are refused without SMOKE=1 (MODE=train);
+#   GRAD_ACCUM=<1..8> sets the micro-batches per optimiser step (default 1, the pre-registered value); it also sets how far generation
+#   may run ahead (docs/RL_GUIDE.md), so S3b uses 4. Allowed without SMOKE=1 and recorded in plan.json.
 #   the trainer writes the effective plan and the overrides to $EXP/out/OUTPUT_NAME/plan.json.
 #   MODE=train first reads the engine (ENGINE_NAME, default agentlab-vllm): `docker inspect` goes, without the environment
 #   or the host mounts, to $EXP/out/OUTPUT_NAME/serving.json, and the run is refused if its arguments lack
@@ -33,7 +35,7 @@ export AGENTLAB_API_KEY
 if [ "$MODE" != screen ]; then
   OVERRIDES=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import run1_from_env; print(*run1_from_env(os.environ)[1])") || exit 2
   for o in $OVERRIDES; do
-    [ "$o" = max_concurrent_rollouts ] || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
+    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
   done
   if [ "${SMOKE:-}" != 1 ]; then   # S3: the concurrency S0 decided, from S0's plan.json
     PYTHONPATH="$SRC" python3 -c "
@@ -94,7 +96,7 @@ fi
 # enforce (moving vLLM to an internal network is not done).
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
-  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \

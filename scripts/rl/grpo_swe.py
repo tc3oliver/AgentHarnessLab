@@ -23,6 +23,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 from functools import partial
 from urllib.parse import urlsplit
@@ -37,8 +38,12 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 from agent_harness_lab.training.grpo import (
     RewardLedger,
     StepClock,
+    CONCURRENCY_DELAY_S,
+    concurrency_report,
     ledgered,
     log_step,
+    in_flight,
+    read_rows,
     run1_from_env,
     stop_reason,
     verifier_reward,
@@ -47,7 +52,7 @@ from agent_harness_lab.training.grpo import (
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
 # S0 (the 3-step smoke, docs/plans/swe-grpo-run1.md) shortens the run with MAX_STEPS and LIMIT (wall limit in seconds) and may lower
-# MAX_CONCURRENT_ROLLOUTS; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
+# MAX_CONCURRENT_ROLLOUTS; GRAD_ACCUM (1 to 8) sets the micro-batches per step and the generator's token lead; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
 # line and written to <out>/plan.json (with the overrides).
 RUN, OVERRIDES = run1_from_env(os.environ)
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
@@ -107,6 +112,8 @@ class PlanStop(TrainerCallback):
     def __init__(self, out):
         self.out, self.started = out, time.monotonic()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
+        self.step_ends = {}  # step -> epoch end time, for the in-flight check
+        self.concurrency_reported, self._concurrency_lock = False, threading.Lock()
         self.clock = StepClock()  # step time per step, and a warning for a slow one (log only, never a stop)
 
     def on_step_begin(self, args, state, control, **kwargs):
@@ -134,11 +141,42 @@ class PlanStop(TrainerCallback):
     def on_log(self, args, state, control, logs=None, **kwargs):
         self._check(state, control)
 
+    def _report_concurrency(self):
+        """Amendment 8's check, once: the peak in flight between the end of step 1 and the end of step 3, read from
+        `rollouts.jsonl` late enough (step 4 ends, or 460 s after step 3) to count the rollouts that were still
+        running at the end of step 3. Never raises."""
+        with (
+            self._concurrency_lock
+        ):  # the timer and step 4 may both come; only a successful read counts as done
+            if self.concurrency_reported or 1 not in self.step_ends or 3 not in self.step_ends:
+                return
+            try:
+                rows = read_rows(os.path.join(self.out, "rollouts.jsonl"))
+                found = in_flight(rows, self.step_ends[1], self.step_ends[3])
+                if found is None:
+                    logging.warning(
+                        "no rollout with a start and end time between steps 1 and 3 in rollouts.jsonl"
+                    )
+                    return  # not reported: step 4 may find them
+                line, low = concurrency_report(found[0], found[1], RUN)
+            except Exception:
+                logging.exception("could not compute the rollouts in flight (training goes on)")
+                return
+            self.concurrency_reported = True
+        (logging.warning if low else logging.info)("%s", line)
+
     def on_step_end(self, args, state, control, **kwargs):
         if self._step_start is not None:
             step_s = time.monotonic() - self._step_start
             self.longest_step_s = max(self.longest_step_s, step_s)
-            log_step(self.clock, self.out, state.global_step, step_s)  # never raises
+            self.step_ends[state.global_step] = end_time = time.time()
+            log_step(self.clock, self.out, state.global_step, step_s, end_time)  # never raises
+            if state.global_step == 3:
+                timer = threading.Timer(CONCURRENCY_DELAY_S, self._report_concurrency)
+                timer.daemon = True
+                timer.start()
+            elif state.global_step == 4:
+                self._report_concurrency()
         self._check(state, control)
 
 
