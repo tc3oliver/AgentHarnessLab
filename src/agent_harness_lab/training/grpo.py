@@ -578,9 +578,9 @@ class LedgeredSession:
             self._recorded = True
         if verdict is not None:
             self._ledger.record(verdict, verifier_failed=bool(row.get("verifier_failed")))
-        # `dispatch`: when the factory was asked for this rollout's session, the nearest thing we see to TRL's own
-        # `t_dispatch` (TRL's `rollout/duration_s` counts from there). `overhead_s`: what lies between the dispatch
-        # and the result besides the server's own clock, (time - dispatch) - wall_s.
+        # `dispatch`: when the factory was asked for this rollout's session, nearest to TRL's own `t_dispatch`
+        # (TRL's `rollout/duration_s` counts from there). `overhead_s`: what lies between the dispatch and
+        # the result besides the server's own clock, (time - dispatch) - wall_s.
         timing: dict[str, Any] = {"dispatch": round(self._dispatched, 1)}
         if isinstance(row.get("wall_s"), (int, float)):
             timing["overhead_s"] = round(time.time() - self._dispatched - row["wall_s"], 1)
