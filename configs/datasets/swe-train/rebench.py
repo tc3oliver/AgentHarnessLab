@@ -6,7 +6,8 @@ Dockerfile logic, the task layout), so a SWE-rebench task is graded like a SWE-G
 from the files the agent changed.
 
     python rebench.py candidates --hf HF_ROOT --cache CACHE --out CANDIDATES.json [--pool 120]
-    python rebench.py build      --hf HF_ROOT --cache CACHE --candidates CANDIDATES.json --out OUT [--layout LAYOUT.json]
+    python rebench.py build      --hf HF_ROOT --cache CACHE --candidates CANDIDATES.json --layouts LAYOUTS.json --out OUT
+    python rebench.py inner      --layouts LAYOUTS.json --instance ID --script leak_check.py     # the SWE_TRAIN_INNER line
 
 `candidates` is metadata only (no image is pulled, no task written): it applies the exclusions below, checks every
 repository's licence against the GitHub API, and draws the pool of `--pool` tasks, one per repository, repositories in the
@@ -16,8 +17,10 @@ order of sha256("20261202:<repository>") and tasks in the order of sha256("20261
 The images of SWE-rebench are not SWE-Gym's: they are built by Nebius' own harness (conda in `/opt/conda`, the harness and
 its environment removed at the end) and hold `/swebench_instance.json`, which carries the reference patch and the test
 patch, and `/issue.md`. The Dockerfile here deletes both. Where the repository, the conda root and the environment are
-inside the image was NOT verified when this was written (no image was pulled): `rebench_probe.py` reads them from one
-image and writes the LAYOUT file that `build` takes; until then `DEFAULT_LAYOUT` is only a guess and `build` says so.
+inside each image is NOT assumed: `rebench_probe.py` reads them from **every image of the pool** (the layout is a property of
+an image, not of a repository) into a LAYOUTS file, and `build` refuses to write a task whose image has no verified layout.
+The layout is stored in the task (`tests/config.json`, key `layout`) and drives its Dockerfile, its `test.sh` and the
+`SWE_TRAIN_INNER` line of the leak and vendored-copy checks (`rebench.py inner`).
 """
 
 from __future__ import annotations
@@ -40,14 +43,6 @@ SEED = 20261202
 REVISION = "89cdfbab4ab1bd8f5a658bb212d1b63624f4f881"
 """The Hugging Face commit of nebius/SWE-rebench that every number in docs/DATASETS.md refers to."""
 DATA_DIR = "nebius__SWE-rebench"
-
-DEFAULT_LAYOUT: dict[str, Any] = {
-    "verified": False,
-    "repo_dir": "/testbed",
-    "conda_root": "/opt/conda",
-    "env": None,
-}
-"""Where things are in the image. `env` None: the interpreter of `conda_root`'s base environment."""
 
 # Licences accepted: row `license_name` after normalisation, and GitHub's SPDX id, must both be one of these.
 PERMISSIVE = {
@@ -233,25 +228,45 @@ def draw_verified(
     return ids, stats
 
 
-def github_lookup(
-    cache: Path, fetch: Callable[[str], str | None] | None = None
-) -> Callable[[str], str | None]:
-    """repository -> SPDX id as the GitHub API reports it (metadata only: `gh api repos/<repo>`), cached in `cache`."""
-    known: dict[str, str | None] = json.loads(cache.read_text()) if cache.exists() else {}
+class GitHubError(RuntimeError):
+    """`gh api` failed for a reason that says nothing about the repository (network, rate limit, authentication)."""
 
-    def default(repo: str) -> str | None:
+
+def github_spdx(repo: str, attempts: int = 3) -> str | None:
+    """SPDX id GitHub reports for a repository (`gh api repos/<repo>`), None when GitHub definitely has none.
+
+    Definite answers: a licence id; no licence (`null` or NOASSERTION); HTTP 404 (the repository is gone). Any other failure
+    is retried with a pause and then raised as GitHubError, never turned into "no licence".
+    """
+    import time
+
+    last = ""
+    for attempt in range(attempts):
         done = subprocess.run(  # noqa: S603
             ["gh", "api", f"repos/{repo}", "--jq", ".license.spdx_id"],  # noqa: S607
             capture_output=True,
             text=True,
             check=False,
         )
-        value = done.stdout.strip()
-        return value if done.returncode == 0 and value and value != "NOASSERTION" else None
+        if done.returncode == 0:
+            value = done.stdout.strip()
+            return None if value in {"", "null", "NOASSERTION"} else value
+        last = (done.stderr or done.stdout).strip()
+        if "HTTP 404" in last:
+            return None
+        time.sleep(2 * (attempt + 1))
+    raise GitHubError(f"{repo}: {last[:200]}")
+
+
+def github_lookup(
+    cache: Path, fetch: Callable[[str], str | None] | None = None
+) -> Callable[[str], str | None]:
+    """repository -> SPDX id as GitHub reports it (metadata only), cached in `cache`: only definite answers are cached."""
+    known: dict[str, str | None] = json.loads(cache.read_text()) if cache.exists() else {}
 
     def lookup(repo: str) -> str | None:
         if repo not in known:
-            known[repo] = (fetch or default)(repo)
+            known[repo] = (fetch or github_spdx)(repo)  # raises GitHubError: nothing is cached
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_text(json.dumps(known, indent=1, sort_keys=True) + "\n")
         return known[repo]
@@ -291,6 +306,26 @@ source {conda_root}/bin/activate
 """
 
 
+def require_layout(layouts: dict[str, Any], iid: str) -> dict[str, Any]:
+    """The verified layout of this task's image, or SystemExit: nothing is assumed about an image nobody has looked into."""
+    layout = layouts.get(iid)
+    if not isinstance(layout, dict) or layout.get("verified") is not True:
+        raise SystemExit(f"{iid}: no verified layout (run rebench_probe.py on this image); refusing to build")
+    for key in ("repo_dir", "conda_root"):
+        if not layout.get(key):
+            raise SystemExit(f"{iid}: the layout has no {key}")
+    return layout
+
+
+def inner(layout: dict[str, Any], script: str) -> str:
+    """The shell line that runs `script` (leak_check.py or vendored_copy.py) in an image of this layout: SWE_TRAIN_INNER."""
+    activate = f"conda activate {layout['env']}; " if layout.get("env") else ""
+    return (
+        f"source {layout['conda_root']}/bin/activate; {activate}"
+        f"SWE_TRAIN_REPO={layout['repo_dir']} python /{script}"
+    )
+
+
 def dockerfile(row: dict[str, Any], layout: dict[str, Any], prep: Any) -> str:
     link = "" if layout["repo_dir"] == "/testbed" else f"; ln -sfn {layout['repo_dir']} /testbed"
     return DOCKERFILE.format(
@@ -314,14 +349,16 @@ def build(
     out: Path,
     cache: Path,
     revision: str,
-    layout: dict[str, Any],
+    layouts: dict[str, Any],
 ) -> tuple[list[str], list[str]]:
     prep = _prepare()
+    layout_of = {iid: require_layout(layouts, iid) for iid in ids}  # before anything is written
     scratch = cache / "scratch"
     names: list[str] = []
     skipped: list[str] = []
     for iid in ids:
         row = rows[iid]
+        layout = layout_of[iid]
         try:
             restore, delete = prep.gym_restore(row, cache, scratch / iid)
         except Exception as exc:
@@ -344,6 +381,7 @@ def build(
                 "selection": prep.selection(f2p + p2p),
                 "pytest_args": prep.GYM_PYTEST,
                 "delete": delete,
+                "layout": {k: layout[k] for k in ("repo_dir", "conda_root", "env")},
             },
             restore=restore,
             solution_name="solution.diff",
@@ -428,8 +466,17 @@ def main() -> None:
     sub.choices["candidates"].add_argument("--pool", type=int, default=120)
     sub.choices["build"].add_argument("--candidates", type=Path, required=True)
     sub.choices["build"].add_argument("--out", type=Path, required=True)
-    sub.choices["build"].add_argument("--layout", type=Path, default=None)
+    sub.choices["build"].add_argument(
+        "--layouts", type=Path, required=True, help="rebench_probe.py output: instance id -> verified layout"
+    )
+    inner_cmd = sub.add_parser("inner", help="print the SWE_TRAIN_INNER line for one image's layout")
+    inner_cmd.add_argument("--layouts", type=Path, required=True)
+    inner_cmd.add_argument("--instance", required=True)
+    inner_cmd.add_argument("--script", choices=["leak_check.py", "vendored_copy.py"], required=True)
     args = parser.parse_args()
+    if args.command == "inner":
+        print(inner(require_layout(json.loads(args.layouts.read_text()), args.instance), args.script))
+        return
     if args.command == "images":
         document = json.loads(args.candidates.read_text())
         for entry in document["pool"]:
@@ -453,6 +500,7 @@ def main() -> None:
                 "instance_id": i,
                 "repo": by_id[i]["repo"],
                 "image": by_id[i]["docker_image"],
+                "base_commit": by_id[i]["base_commit"],
                 "license_row": by_id[i]["license_name"],
                 "license_github": lookup(by_id[i]["repo"]),
             }
@@ -468,17 +516,12 @@ def main() -> None:
         args.out.write_text(json.dumps(document, indent=1) + "\n")
         print(document["counts"], len(listing), "drawn")
         return
-    layout = json.loads(args.layout.read_text()) if args.layout else DEFAULT_LAYOUT
-    if not layout.get("verified"):
-        print(
-            "WARNING: the image layout is not verified (run rebench_probe.py on one image and pass --layout)",
-            file=sys.stderr,
-        )
+    layouts = json.loads(args.layouts.read_text())
     ids = [c["instance_id"] for c in json.loads(args.candidates.read_text())["pool"]]
     if args.out.exists() and any(args.out.iterdir()):
         raise SystemExit(f"{args.out} is not empty; use a new --out directory (nothing is overwritten)")
     args.out.mkdir(parents=True, exist_ok=True)
-    names, skipped = build({r["instance_id"]: r for r in rows}, ids, args.out, args.cache, revision, layout)
+    names, skipped = build({r["instance_id"]: r for r in rows}, ids, args.out, args.cache, revision, layouts)
     print(len(names), "tasks written,", len(skipped), "skipped")
     for line in skipped:
         print("  skipped:", line, file=sys.stderr)

@@ -1070,10 +1070,17 @@ def test_a_fixed_blob_that_a_tracked_file_has_is_not_in_the_database_as_a_leak(t
     assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "database" in p]
 
 
+def no_host_scan(leak: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole-file-system scans of the leak check would read the machine running the test."""
+    monkeypatch.setattr(leak, "git_dirs_outside", lambda *args, **kwargs: [])
+    monkeypatch.setattr(leak, "text_leaks", lambda *args, **kwargs: [])
+
+
 def test_the_name_search_skips_unchanged_tracked_files_but_not_copies_of_hidden_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     leak = load("leak_check")
+    no_host_scan(leak, monkeypatch)
     repo, task = leak_task(tmp_path / "t1", NEW_FILE, {})
     boiler = str(repo / "a" / "boiler.py")  # tracked, unchanged, with the content of the fixed new/x.py
     monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))

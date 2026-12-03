@@ -11,14 +11,14 @@
   "excluded:swe_bench_verified": 26,
   "excluded:terminal_bench_2_1": 0,
   "excluded:validation": 74,
-  "excluded:licence_not_permissive": 116,
+  "excluded:licence_not_permissive": 109,
   "excluded:not_pytest": 2,
   "excluded:no_fail_to_pass": 0,
   "excluded:test_ids_not_path_name": 17,
   "excluded:needs_build": 16,
   "excluded:protected_paths": 522,
   "excluded:patched_file_holds_tests": 0,
-  "kept": 5764,
+  "kept": 5771,
   "repositories_examined": 138,
   "repositories_rejected_by_github": 18
  },
@@ -27,6 +27,7 @@
    "instance_id": "ARMmbed__yotta-804",
    "repo": "ARMmbed/yotta",
    "image": "swerebench/sweb.eval.x86_64.armmbed_1776_yotta-804",
+   "base_commit": "4094b7a26c66dd64ff724d4f72da282d41ea9fca",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1277
@@ -35,6 +36,7 @@
    "instance_id": "Abjad__abjad-ext-nauert-24",
    "repo": "Abjad/abjad-ext-nauert",
    "image": "swerebench/sweb.eval.x86_64.abjad_1776_abjad-ext-nauert-24",
+   "base_commit": "520f389f06e21ee0a094016b4f1e2b0cb58263c1",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1474
@@ -43,6 +45,7 @@
    "instance_id": "Azure__msrest-for-python-55",
    "repo": "Azure/msrest-for-python",
    "image": "swerebench/sweb.eval.x86_64.azure_1776_msrest-for-python-55",
+   "base_commit": "bb876c23427448d293c793e16d415971eb1753bc",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1348
@@ -51,6 +54,7 @@
    "instance_id": "CodeWithEmad__apyrat-5",
    "repo": "CodeWithEmad/apyrat",
    "image": "swerebench/sweb.eval.x86_64.codewithemad_1776_apyrat-5",
+   "base_commit": "50409df64ee87706832adbe459f283a60d7b6638",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1325
@@ -59,6 +63,7 @@
    "instance_id": "CoffeaTeam__coffea-572",
    "repo": "CoffeaTeam/coffea",
    "image": "swerebench/sweb.eval.x86_64.coffeateam_1776_coffea-572",
+   "base_commit": "2197e71dacf329910373369dfbbb4895ef0977e1",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 2174
@@ -67,6 +72,7 @@
    "instance_id": "EmilStenstrom__conllu-35",
    "repo": "EmilStenstrom/conllu",
    "image": "swerebench/sweb.eval.x86_64.emilstenstrom_1776_conllu-35",
+   "base_commit": "6da39c07ccafc4c280f10eb51b12165472a609a9",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1346
@@ -75,6 +81,7 @@
    "instance_id": "Eyepea__aiosip-111",
    "repo": "Eyepea/aiosip",
    "image": "swerebench/sweb.eval.x86_64.eyepea_1776_aiosip-111",
+   "base_commit": "3219ca46cdfd115a72101d92cd1f717f78d9f7b9",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1274
@@ -83,6 +90,7 @@
    "instance_id": "IMMM-SFA__population_gravity-19",
    "repo": "IMMM-SFA/population_gravity",
    "image": "swerebench/sweb.eval.x86_64.immm-sfa_1776_population_gravity-19",
+   "base_commit": "b9ecb72688ad72394ef8c7e604758c10a2de7d28",
    "license_row": "BSD 2-Clause \"Simplified\" License",
    "license_github": "BSD-2-Clause",
    "image_compressed_mb": 1682
@@ -91,6 +99,7 @@
    "instance_id": "JDASoftwareGroup__rle-array-23",
    "repo": "JDASoftwareGroup/rle-array",
    "image": "swerebench/sweb.eval.x86_64.jdasoftwaregroup_1776_rle-array-23",
+   "base_commit": "d3b9a22ab96c7c5dc22e80e0773ca742c6809635",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1533
@@ -99,6 +108,7 @@
    "instance_id": "MoshiBin__ssdpy-17",
    "repo": "MoshiBin/ssdpy",
    "image": "swerebench/sweb.eval.x86_64.moshibin_1776_ssdpy-17",
+   "base_commit": "c3a5dd90e12ca38a02ef2d35318d947aaa5f3c9d",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1249
@@ -107,6 +117,7 @@
    "instance_id": "NeuralEnsemble__python-neo-1297",
    "repo": "NeuralEnsemble/python-neo",
    "image": "swerebench/sweb.eval.x86_64.neuralensemble_1776_python-neo-1297",
+   "base_commit": "f608309c5ce031ecd905349c140b07a3dafb057d",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 2021
@@ -115,6 +126,7 @@
    "instance_id": "OSOceanAcoustics__echopype-428",
    "repo": "OSOceanAcoustics/echopype",
    "image": "swerebench/sweb.eval.x86_64.osoceanacoustics_1776_echopype-428",
+   "base_commit": "dbf4eb1e7b1be92be979b0fbdf47d02831cfb2d8",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 2060
@@ -123,6 +135,7 @@
    "instance_id": "Open-EO__openeo-pg-parser-python-7",
    "repo": "Open-EO/openeo-pg-parser-python",
    "image": "swerebench/sweb.eval.x86_64.open-eo_1776_openeo-pg-parser-python-7",
+   "base_commit": "fbc4daccbc518e19099a72b9891530c57de9fc17",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1347
@@ -131,6 +144,7 @@
    "instance_id": "RobinL__fuzzymatcher-50",
    "repo": "RobinL/fuzzymatcher",
    "image": "swerebench/sweb.eval.x86_64.robinl_1776_fuzzymatcher-50",
+   "base_commit": "5f0b19d50d5dcbcd930f9634d2bf429007b5efcc",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1479
@@ -139,6 +153,7 @@
    "instance_id": "SathyaBhat__spotify-dl-311",
    "repo": "SathyaBhat/spotify-dl",
    "image": "swerebench/sweb.eval.x86_64.sathyabhat_1776_spotify-dl-311",
+   "base_commit": "403547b8f73cfafba6f39d421aae419b29259d1d",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1374
@@ -147,6 +162,7 @@
    "instance_id": "SciLifeLab__genologics-190",
    "repo": "SciLifeLab/genologics",
    "image": "swerebench/sweb.eval.x86_64.scilifelab_1776_genologics-190",
+   "base_commit": "dc79dc55dc1218582f30a5e76e9a0fff428cbf30",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1238
@@ -155,6 +171,7 @@
    "instance_id": "SirAnthony__slpp-32",
    "repo": "SirAnthony/slpp",
    "image": "swerebench/sweb.eval.x86_64.siranthony_1776_slpp-32",
+   "base_commit": "b9474965a8fd5759847c8cbdfa873069a43a0bb8",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1342
@@ -163,6 +180,7 @@
    "instance_id": "XKNX__xknx-406",
    "repo": "XKNX/xknx",
    "image": "swerebench/sweb.eval.x86_64.xknx_1776_xknx-406",
+   "base_commit": "5a3bbc5c493fd18761b3d0b3b383d3a35b3efa54",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1332
@@ -171,6 +189,7 @@
    "instance_id": "aio-libs__aiomcache-240",
    "repo": "aio-libs/aiomcache",
    "image": "swerebench/sweb.eval.x86_64.aio-libs_1776_aiomcache-240",
+   "base_commit": "6001c72bfdd18c5901bce80d5f254cfaccd3fedb",
    "license_row": "BSD 2-Clause \"Simplified\" License",
    "license_github": "BSD-2-Clause",
    "image_compressed_mb": 1321
@@ -179,6 +198,7 @@
    "instance_id": "akolar__ogn-lib-18",
    "repo": "akolar/ogn-lib",
    "image": "swerebench/sweb.eval.x86_64.akolar_1776_ogn-lib-18",
+   "base_commit": "fb920126739e2ac5dba17b6dd14b718b1952090f",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1342
@@ -187,6 +207,7 @@
    "instance_id": "alexander-akhmetov__python-telegram-208",
    "repo": "alexander-akhmetov/python-telegram",
    "image": "swerebench/sweb.eval.x86_64.alexander-akhmetov_1776_python-telegram-208",
+   "base_commit": "534ff81b5fb48eb256ea7e8fbcd6c2ef240b142e",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1599
@@ -195,6 +216,7 @@
    "instance_id": "amjith__fuzzyfinder-19",
    "repo": "amjith/fuzzyfinder",
    "image": "swerebench/sweb.eval.x86_64.amjith_1776_fuzzyfinder-19",
+   "base_commit": "43fe7676cad68e269bbace7bb2fd9b77f2e07da9",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1236
@@ -203,6 +225,7 @@
    "instance_id": "anchore__anchore-cli-144",
    "repo": "anchore/anchore-cli",
    "image": "swerebench/sweb.eval.x86_64.anchore_1776_anchore-cli-144",
+   "base_commit": "032b658d71d2ce52040d1a3b48b9e371f75fe0c2",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1308
@@ -211,6 +234,7 @@
    "instance_id": "asottile__dead-21",
    "repo": "asottile/dead",
    "image": "swerebench/sweb.eval.x86_64.asottile_1776_dead-21",
+   "base_commit": "85f5edbb84b5e118beab4be3346a630e41418a02",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1316
@@ -219,6 +243,7 @@
    "instance_id": "asottile__yesqa-4",
    "repo": "asottile/yesqa",
    "image": "swerebench/sweb.eval.x86_64.asottile_1776_yesqa-4",
+   "base_commit": "52da14636029e7e8cc70c6a61912c14fa27ca50e",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1346
@@ -227,6 +252,7 @@
    "instance_id": "astropenguin__xarray-dataclasses-203",
    "repo": "astropenguin/xarray-dataclasses",
    "image": "swerebench/sweb.eval.x86_64.astropenguin_1776_xarray-dataclasses-203",
+   "base_commit": "102c962a7dfb1651d66b3156348dff1edcd3f21e",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1476
@@ -235,6 +261,7 @@
    "instance_id": "aws__aws-sam-cli-7533",
    "repo": "aws/aws-sam-cli",
    "image": "swerebench/sweb.eval.x86_64.aws_1776_aws-sam-cli-7533",
+   "base_commit": "f5b729cf3382d959e34d09d7b55501e82627c16c",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1711
@@ -243,6 +270,7 @@
    "instance_id": "bluesky__bluesky-darkframes-24",
    "repo": "bluesky/bluesky-darkframes",
    "image": "swerebench/sweb.eval.x86_64.bluesky_1776_bluesky-darkframes-24",
+   "base_commit": "53808f1f4450c3e1ec65aa4c6f8e9a91949d602a",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1779
@@ -251,6 +279,7 @@
    "instance_id": "boolangery__py-lua-parser-32",
    "repo": "boolangery/py-lua-parser",
    "image": "swerebench/sweb.eval.x86_64.boolangery_1776_py-lua-parser-32",
+   "base_commit": "5f6747fdff1e464cacdc785e0a24e029247d2172",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1234
@@ -259,6 +288,7 @@
    "instance_id": "briancurtin__deprecation-37",
    "repo": "briancurtin/deprecation",
    "image": "swerebench/sweb.eval.x86_64.briancurtin_1776_deprecation-37",
+   "base_commit": "c9f228e5900f1875ba304f7da57fedf39ecd2dab",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1288
@@ -267,6 +297,7 @@
    "instance_id": "btubbs__sseclient-39",
    "repo": "btubbs/sseclient",
    "image": "swerebench/sweb.eval.x86_64.btubbs_1776_sseclient-39",
+   "base_commit": "7b81911f3a70a1b4cd65d2694f805aa4f5cc3b34",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1235
@@ -275,6 +306,7 @@
    "instance_id": "bugsnag__bugsnag-python-333",
    "repo": "bugsnag/bugsnag-python",
    "image": "swerebench/sweb.eval.x86_64.bugsnag_1776_bugsnag-python-333",
+   "base_commit": "cc6aa2027b3c152b35b984638f9c749f25e7d39f",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1318
@@ -283,6 +315,7 @@
    "instance_id": "c4urself__bump2version-119",
    "repo": "c4urself/bump2version",
    "image": "swerebench/sweb.eval.x86_64.c4urself_1776_bump2version-119",
+   "base_commit": "fd54193c06fd1d6da3437151b277f7b38384debc",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1252
@@ -291,6 +324,7 @@
    "instance_id": "camptocamp__python-geoservercloud-51",
    "repo": "camptocamp/python-geoservercloud",
    "image": "swerebench/sweb.eval.x86_64.camptocamp_1776_python-geoservercloud-51",
+   "base_commit": "77747913c8a6342d35b1471a3b987c12b1e171f0",
    "license_row": "BSD 2-Clause \"Simplified\" License",
    "license_github": "BSD-2-Clause",
    "image_compressed_mb": 1414
@@ -299,6 +333,7 @@
    "instance_id": "climlab__climlab-188",
    "repo": "climlab/climlab",
    "image": "swerebench/sweb.eval.x86_64.climlab_1776_climlab-188",
+   "base_commit": "f58430559bb6948be714ab1ec42d49a3b6e44002",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1639
@@ -307,6 +342,7 @@
    "instance_id": "cloudant__python-cloudant-365",
    "repo": "cloudant/python-cloudant",
    "image": "swerebench/sweb.eval.x86_64.cloudant_1776_python-cloudant-365",
+   "base_commit": "981731500a3a11a2e49c5894d6946e65cd04b113",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1324
@@ -315,6 +351,7 @@
    "instance_id": "conda-incubator__conda-recipe-manager-49",
    "repo": "conda-incubator/conda-recipe-manager",
    "image": "swerebench/sweb.eval.x86_64.conda-incubator_1776_conda-recipe-manager-49",
+   "base_commit": "06e7793ff584a6d21a3ce19d384a070c5a311a5c",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1593
@@ -323,6 +360,7 @@
    "instance_id": "coverahealth__dataspec-63",
    "repo": "coverahealth/dataspec",
    "image": "swerebench/sweb.eval.x86_64.coverahealth_1776_dataspec-63",
+   "base_commit": "b9d24ea23f7d4ce7d7f52785abad4b90c50449e1",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1374
@@ -331,6 +369,7 @@
    "instance_id": "craffel__mir_eval-249",
    "repo": "craffel/mir_eval",
    "image": "swerebench/sweb.eval.x86_64.craffel_1776_mir_eval-249",
+   "base_commit": "6f8ee58f437dd9b8f54b3c9700e7b4dc3879853f",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1538
@@ -339,6 +378,7 @@
    "instance_id": "d0c-s4vage__lookatme-62",
    "repo": "d0c-s4vage/lookatme",
    "image": "swerebench/sweb.eval.x86_64.d0c-s4vage_1776_lookatme-62",
+   "base_commit": "a1634d80ea5e5abcc84b9d6cdbb1209b4db1b717",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1342
@@ -347,6 +387,7 @@
    "instance_id": "dapr__python-sdk-402",
    "repo": "dapr/python-sdk",
    "image": "swerebench/sweb.eval.x86_64.dapr_1776_python-sdk-402",
+   "base_commit": "c57b872bcd263c5a856b8b0caf3e0075cde4fd92",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1383
@@ -355,6 +396,7 @@
    "instance_id": "dask__distributed-5822",
    "repo": "dask/distributed",
    "image": "swerebench/sweb.eval.x86_64.dask_1776_distributed-5822",
+   "base_commit": "9a266a049905004241701be0fde54a7866912267",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1991
@@ -363,6 +405,7 @@
    "instance_id": "datafolklabs__cement-559",
    "repo": "datafolklabs/cement",
    "image": "swerebench/sweb.eval.x86_64.datafolklabs_1776_cement-559",
+   "base_commit": "775fc4d933a4674f131418671c87f79944778e13",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1359
@@ -371,6 +414,7 @@
    "instance_id": "datosgobar__pydatajson-153",
    "repo": "datosgobar/pydatajson",
    "image": "swerebench/sweb.eval.x86_64.datosgobar_1776_pydatajson-153",
+   "base_commit": "dae546a739eb2aab1c34b3d8bbb5896fe804e0aa",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1389
@@ -379,6 +423,7 @@
    "instance_id": "dcs4cop__xcube-947",
    "repo": "dcs4cop/xcube",
    "image": "swerebench/sweb.eval.x86_64.dcs4cop_1776_xcube-947",
+   "base_commit": "36cb8d49bceffa0547f21de04ac1c5e745b91d26",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 3761
@@ -387,6 +432,7 @@
    "instance_id": "dcs4cop__xcube-sh-91",
    "repo": "dcs4cop/xcube-sh",
    "image": "swerebench/sweb.eval.x86_64.dcs4cop_1776_xcube-sh-91",
+   "base_commit": "0340708b1ccc3fea18eefbf9e279535cc10e1e19",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 2598
@@ -395,6 +441,7 @@
    "instance_id": "deepset-ai__haystack-6841",
    "repo": "deepset-ai/haystack",
    "image": "swerebench/sweb.eval.x86_64.deepset-ai_1776_haystack-6841",
+   "base_commit": "0fbb0655f0ddcb5ae07f90872c7bf7b2d5df72b9",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1617
@@ -403,6 +450,7 @@
    "instance_id": "drhagen__parsita-87",
    "repo": "drhagen/parsita",
    "image": "swerebench/sweb.eval.x86_64.drhagen_1776_parsita-87",
+   "base_commit": "2821c901a0e181bcb88992b83eaf2431aec22d24",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1257
@@ -411,6 +459,7 @@
    "instance_id": "ejulio__spider-feeder-20",
    "repo": "ejulio/spider-feeder",
    "image": "swerebench/sweb.eval.x86_64.ejulio_1776_spider-feeder-20",
+   "base_commit": "b00dbb19cb120d8583ce6213389b9a49e81de4db",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1409
@@ -419,6 +468,7 @@
    "instance_id": "faucetsdn__chewie-24",
    "repo": "faucetsdn/chewie",
    "image": "swerebench/sweb.eval.x86_64.faucetsdn_1776_chewie-24",
+   "base_commit": "1dfd612e1d03f11f7d3e5d091342bdc879eac4db",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1323
@@ -427,6 +477,7 @@
    "instance_id": "firebase__firebase-admin-python-96",
    "repo": "firebase/firebase-admin-python",
    "image": "swerebench/sweb.eval.x86_64.firebase_1776_firebase-admin-python-96",
+   "base_commit": "d8a93457a5dfba8ddb12d229a6f717565f0975e2",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1291
@@ -435,6 +486,7 @@
    "instance_id": "florimondmanca__fountain-lang-7",
    "repo": "florimondmanca/fountain-lang",
    "image": "swerebench/sweb.eval.x86_64.florimondmanca_1776_fountain-lang-7",
+   "base_commit": "4ca44d301117e2bd738aa98411d6eab7bb381b26",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1345
@@ -443,6 +495,7 @@
    "instance_id": "frappe__frappe-22266",
    "repo": "frappe/frappe",
    "image": "swerebench/sweb.eval.x86_64.frappe_1776_frappe-22266",
+   "base_commit": "9436c14265b32172dbde3b1db20eafdf26043dff",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 2727
@@ -451,6 +504,7 @@
    "instance_id": "ftao__python-ifcfg-27",
    "repo": "ftao/python-ifcfg",
    "image": "swerebench/sweb.eval.x86_64.ftao_1776_python-ifcfg-27",
+   "base_commit": "3ae952775f66dc476ddb8f02953714e7676c9cff",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1235
@@ -459,6 +513,7 @@
    "instance_id": "fzakaria__nix-auto-follow-8",
    "repo": "fzakaria/nix-auto-follow",
    "image": "swerebench/sweb.eval.x86_64.fzakaria_1776_nix-auto-follow-8",
+   "base_commit": "5fd76160dd8d0e2b9bf231868e6430ddb5177f5a",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1310
@@ -467,6 +522,7 @@
    "instance_id": "geopandas__geopandas-1173",
    "repo": "geopandas/geopandas",
    "image": "swerebench/sweb.eval.x86_64.geopandas_1776_geopandas-1173",
+   "base_commit": "bbf06a753c0b8f96fc4c4e0286ec9d55062345c5",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1674
@@ -475,6 +531,7 @@
    "instance_id": "godatadriven__evol-164",
    "repo": "godatadriven/evol",
    "image": "swerebench/sweb.eval.x86_64.godatadriven_1776_evol-164",
+   "base_commit": "b092a309f5fd4091b76b7bfd773ff9daa8ae9b2f",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1349
@@ -483,6 +540,7 @@
    "instance_id": "googleapis__python-api-core-178",
    "repo": "googleapis/python-api-core",
    "image": "swerebench/sweb.eval.x86_64.googleapis_1776_python-api-core-178",
+   "base_commit": "f87bccbfda11d2c2d1a2ddb6611c1209e29289d9",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1247
@@ -491,6 +549,7 @@
    "instance_id": "googleapis__python-storage-189",
    "repo": "googleapis/python-storage",
    "image": "swerebench/sweb.eval.x86_64.googleapis_1776_python-storage-189",
+   "base_commit": "4d76e3882210ed2818a43256265f6df31348d410",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1296
@@ -499,6 +558,7 @@
    "instance_id": "googleapis__synthtool-1294",
    "repo": "googleapis/synthtool",
    "image": "swerebench/sweb.eval.x86_64.googleapis_1776_synthtool-1294",
+   "base_commit": "f087181b36faf99905ebe1a28063bc2a9761bcd5",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1331
@@ -507,6 +567,7 @@
    "instance_id": "googlemaps__google-maps-services-python-302",
    "repo": "googlemaps/google-maps-services-python",
    "image": "swerebench/sweb.eval.x86_64.googlemaps_1776_google-maps-services-python-302",
+   "base_commit": "3afe6586698523ff96272d01c4845e150abe0e53",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1317
@@ -515,6 +576,7 @@
    "instance_id": "graphistry__pygraphistry-562",
    "repo": "graphistry/pygraphistry",
    "image": "swerebench/sweb.eval.x86_64.graphistry_1776_pygraphistry-562",
+   "base_commit": "4cc316b570e10edadce391ce490228dff7361689",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 2047
@@ -523,6 +585,7 @@
    "instance_id": "great-expectations__great_expectations-107",
    "repo": "great-expectations/great_expectations",
    "image": "swerebench/sweb.eval.x86_64.great-expectations_1776_great_expectations-107",
+   "base_commit": "e4f42b80d95cff33339681464a72d833c692dd65",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1914
@@ -531,6 +594,7 @@
    "instance_id": "hidrokit__hidrokit-122",
    "repo": "hidrokit/hidrokit",
    "image": "swerebench/sweb.eval.x86_64.hidrokit_1776_hidrokit-122",
+   "base_commit": "504e283604ce2c726cbb9bce0af5c41fe233f4e5",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1512
@@ -539,6 +603,7 @@
    "instance_id": "ilevkivskyi__com2ann-21",
    "repo": "ilevkivskyi/com2ann",
    "image": "swerebench/sweb.eval.x86_64.ilevkivskyi_1776_com2ann-21",
+   "base_commit": "bb8a37fa473060623ff4589b3cf3f4ebf4f1eb09",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1345
@@ -547,6 +612,7 @@
    "instance_id": "jamesoff__simplemonitor-487",
    "repo": "jamesoff/simplemonitor",
    "image": "swerebench/sweb.eval.x86_64.jamesoff_1776_simplemonitor-487",
+   "base_commit": "af57a6bebe388fa362417a0f4f28f084c9e0b99a",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1397
@@ -555,6 +621,7 @@
    "instance_id": "jbradberry__universe-24",
    "repo": "jbradberry/universe",
    "image": "swerebench/sweb.eval.x86_64.jbradberry_1776_universe-24",
+   "base_commit": "0227050ab01c868be9c31aedeaa3a52988619206",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1345
@@ -563,6 +630,7 @@
    "instance_id": "joblib__joblib-985",
    "repo": "joblib/joblib",
    "image": "swerebench/sweb.eval.x86_64.joblib_1776_joblib-985",
+   "base_commit": "12c2b2bae071a2203edf181bad3e6059cde53463",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1261
@@ -571,6 +639,7 @@
    "instance_id": "jpadilla__pyjwt-644",
    "repo": "jpadilla/pyjwt",
    "image": "swerebench/sweb.eval.x86_64.jpadilla_1776_pyjwt-644",
+   "base_commit": "8de44287752f9d2c0112bb3062389462d56ead86",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1267
@@ -579,6 +648,7 @@
    "instance_id": "jupyterhub__chartpress-96",
    "repo": "jupyterhub/chartpress",
    "image": "swerebench/sweb.eval.x86_64.jupyterhub_1776_chartpress-96",
+   "base_commit": "38c0e99444b2172bd14f57dfe7c6fa704bf0cb02",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1258
@@ -587,6 +657,7 @@
    "instance_id": "kaiko-ai__eva-416",
    "repo": "kaiko-ai/eva",
    "image": "swerebench/sweb.eval.x86_64.kaiko-ai_1776_eva-416",
+   "base_commit": "dda22c324b630f55b6b1f01a4c8d65bc7d503c11",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 11579
@@ -595,6 +666,7 @@
    "instance_id": "kangasta__fdbk-77",
    "repo": "kangasta/fdbk",
    "image": "swerebench/sweb.eval.x86_64.kangasta_1776_fdbk-77",
+   "base_commit": "6f5506f24efbf04c5cc0c1740152d8bab2921f5e",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1347
@@ -603,6 +675,7 @@
    "instance_id": "learningequality__le-utils-123",
    "repo": "learningequality/le-utils",
    "image": "swerebench/sweb.eval.x86_64.learningequality_1776_le-utils-123",
+   "base_commit": "ce8adcff88cb671b20e29f6ffa49a0eda9ca6b74",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1276
@@ -611,6 +684,7 @@
    "instance_id": "lilydjwg__nvchecker-246",
    "repo": "lilydjwg/nvchecker",
    "image": "swerebench/sweb.eval.x86_64.lilydjwg_1776_nvchecker-246",
+   "base_commit": "d35fb3b5bcb21704081a9e1777e91486e52bdd8a",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1329
@@ -619,6 +693,7 @@
    "instance_id": "lzakharov__csv2md-22",
    "repo": "lzakharov/csv2md",
    "image": "swerebench/sweb.eval.x86_64.lzakharov_1776_csv2md-22",
+   "base_commit": "2dd166be84bcbd86da199cb4186ab908ad9ab9c1",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1238
@@ -627,6 +702,7 @@
    "instance_id": "marcosschroh__dataclasses-avroschema-243",
    "repo": "marcosschroh/dataclasses-avroschema",
    "image": "swerebench/sweb.eval.x86_64.marcosschroh_1776_dataclasses-avroschema-243",
+   "base_commit": "2a100666c93afb3f4916ea84b2ed9904b71a3632",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1492
@@ -635,6 +711,7 @@
    "instance_id": "materialsvirtuallab__monty-703",
    "repo": "materialsvirtuallab/monty",
    "image": "swerebench/sweb.eval.x86_64.materialsvirtuallab_1776_monty-703",
+   "base_commit": "069ee2c997c2c0f11a8b18df3758e8e9ebb60cc9",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1262
@@ -643,6 +720,7 @@
    "instance_id": "mathandy__svgpathtools-170",
    "repo": "mathandy/svgpathtools",
    "image": "swerebench/sweb.eval.x86_64.mathandy_1776_svgpathtools-170",
+   "base_commit": "c84c897bf2121ed86ceed45b4e027785351c2fd5",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1598
@@ -651,6 +729,7 @@
    "instance_id": "matthewwardrop__formulaic-43",
    "repo": "matthewwardrop/formulaic",
    "image": "swerebench/sweb.eval.x86_64.matthewwardrop_1776_formulaic-43",
+   "base_commit": "5e75e05e323cfca9a442b92a9e344f30145fe46c",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1607
@@ -659,6 +738,7 @@
    "instance_id": "meejah__txtorcon-213",
    "repo": "meejah/txtorcon",
    "image": "swerebench/sweb.eval.x86_64.meejah_1776_txtorcon-213",
+   "base_commit": "8139ebb8f48544121274aaa2892117f02862dc5f",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1385
@@ -667,6 +747,7 @@
    "instance_id": "microsoft__graspologic-737",
    "repo": "microsoft/graspologic",
    "image": "swerebench/sweb.eval.x86_64.microsoft_1776_graspologic-737",
+   "base_commit": "e465fa39ceb65156e3dea1d256fb566eb14aa215",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 3374
@@ -675,6 +756,7 @@
    "instance_id": "mir-dataset-loaders__mirdata-249",
    "repo": "mir-dataset-loaders/mirdata",
    "image": "swerebench/sweb.eval.x86_64.mir-dataset-loaders_1776_mirdata-249",
+   "base_commit": "65a71956100481e5ac0a5e0d7d515c85987e766e",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 2182
@@ -683,6 +765,7 @@
    "instance_id": "mopidy__mopidy-local-32",
    "repo": "mopidy/mopidy-local",
    "image": "swerebench/sweb.eval.x86_64.mopidy_1776_mopidy-local-32",
+   "base_commit": "6865fac7254674170d1d2a92e3302dcd10b337da",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1376
@@ -691,6 +774,7 @@
    "instance_id": "mpdavis__python-jose-76",
    "repo": "mpdavis/python-jose",
    "image": "swerebench/sweb.eval.x86_64.mpdavis_1776_python-jose-76",
+   "base_commit": "28cc6719eceb89129eed59c25f7bdac015665bdd",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1266
@@ -699,6 +783,7 @@
    "instance_id": "munichpavel__clovek-ne-jezi-se-33",
    "repo": "munichpavel/clovek-ne-jezi-se",
    "image": "swerebench/sweb.eval.x86_64.munichpavel_1776_clovek-ne-jezi-se-33",
+   "base_commit": "7e115382bc6b9b56d0173bc5a1645c4158ee84f3",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1711
@@ -707,6 +792,7 @@
    "instance_id": "niftycode__imessage_reader-12",
    "repo": "niftycode/imessage_reader",
    "image": "swerebench/sweb.eval.x86_64.niftycode_1776_imessage_reader-12",
+   "base_commit": "3a972bebf1c16e02e12322d3e81a7ea60400d5a2",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1317
@@ -715,6 +801,7 @@
    "instance_id": "nosarthur__gita-256",
    "repo": "nosarthur/gita",
    "image": "swerebench/sweb.eval.x86_64.nosarthur_1776_gita-256",
+   "base_commit": "28ffaf6095c97c31594513d9ae467e879f00a0a7",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1273
@@ -723,6 +810,7 @@
    "instance_id": "open-dicom__dicom_parser-93",
    "repo": "open-dicom/dicom_parser",
    "image": "swerebench/sweb.eval.x86_64.open-dicom_1776_dicom_parser-93",
+   "base_commit": "ec61d42824b8da34bc3b0feb212df6d65575e46c",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1412
@@ -731,6 +819,7 @@
    "instance_id": "openlawlibrary__pygls-252",
    "repo": "openlawlibrary/pygls",
    "image": "swerebench/sweb.eval.x86_64.openlawlibrary_1776_pygls-252",
+   "base_commit": "e99a07e741e8aed9c146209daf2271adaf826c7a",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1454
@@ -739,6 +828,7 @@
    "instance_id": "pappasam__toml-sort-36",
    "repo": "pappasam/toml-sort",
    "image": "swerebench/sweb.eval.x86_64.pappasam_1776_toml-sort-36",
+   "base_commit": "48da498f0d8ea5f31729f28a83f4ee2ae72e0d64",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1343
@@ -747,6 +837,7 @@
    "instance_id": "paris-saclay-cds__specio-28",
    "repo": "paris-saclay-cds/specio",
    "image": "swerebench/sweb.eval.x86_64.paris-saclay-cds_1776_specio-28",
+   "base_commit": "bf3c46fb34575bb6df7860fb354d0fc173c30f18",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1620
@@ -755,6 +846,7 @@
    "instance_id": "passaH2O__dorado-25",
    "repo": "passaH2O/dorado",
    "image": "swerebench/sweb.eval.x86_64.passah2o_1776_dorado-25",
+   "base_commit": "4ab8cc77496d52940d14c84a25a5f1acfd06d556",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1799
@@ -763,6 +855,7 @@
    "instance_id": "pcubillos__bibmanager-111",
    "repo": "pcubillos/bibmanager",
    "image": "swerebench/sweb.eval.x86_64.pcubillos_1776_bibmanager-111",
+   "base_commit": "d301dfbad690af4f4744fd5afee16904729e7216",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1332
@@ -771,6 +864,7 @@
    "instance_id": "pdm-project__pdm-1257",
    "repo": "pdm-project/pdm",
    "image": "swerebench/sweb.eval.x86_64.pdm-project_1776_pdm-1257",
+   "base_commit": "bfc827927cb78843dd7fa1bfa4a396351bc6c85a",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1406
@@ -779,6 +873,7 @@
    "instance_id": "peterbe__premailer-185",
    "repo": "peterbe/premailer",
    "image": "swerebench/sweb.eval.x86_64.peterbe_1776_premailer-185",
+   "base_commit": "597b57740c661df8b3f4f5bdec7c495afe955275",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1286
@@ -787,6 +882,7 @@
    "instance_id": "petl-developers__petl-580",
    "repo": "petl-developers/petl",
    "image": "swerebench/sweb.eval.x86_64.petl-developers_1776_petl-580",
+   "base_commit": "012cc7faf79d2fa8147a2cfe3a8b39b110f77051",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1266
@@ -795,6 +891,7 @@
    "instance_id": "pybel__pybel-384",
    "repo": "pybel/pybel",
    "image": "swerebench/sweb.eval.x86_64.pybel_1776_pybel-384",
+   "base_commit": "11dd8c4d9008e3c0ea6c8b5fcb20e272215483b7",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1400
@@ -803,6 +900,7 @@
    "instance_id": "pypa__wheel-514",
    "repo": "pypa/wheel",
    "image": "swerebench/sweb.eval.x86_64.pypa_1776_wheel-514",
+   "base_commit": "26d2e0d18830b31f42c67715b68504b50e13021c",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1346
@@ -811,6 +909,7 @@
    "instance_id": "qiboteam__qibo-951",
    "repo": "qiboteam/qibo",
    "image": "swerebench/sweb.eval.x86_64.qiboteam_1776_qibo-951",
+   "base_commit": "05e2d3c0e26293c0cdac789cfae5a06b78dde24d",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 2401
@@ -819,6 +918,7 @@
    "instance_id": "resync__resync-50",
    "repo": "resync/resync",
    "image": "swerebench/sweb.eval.x86_64.resync_1776_resync-50",
+   "base_commit": "e7767bb3f5159e9fbd1dfd93f5d36f11cec201e9",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1317
@@ -827,6 +927,7 @@
    "instance_id": "rollbar__pyrollbar-461",
    "repo": "rollbar/pyrollbar",
    "image": "swerebench/sweb.eval.x86_64.rollbar_1776_pyrollbar-461",
+   "base_commit": "3a2330f0cdb8a50acb571c00d6e2373e8b6cdfa1",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1258
@@ -835,6 +936,7 @@
    "instance_id": "scalableminds__cluster_tools-93",
    "repo": "scalableminds/cluster_tools",
    "image": "swerebench/sweb.eval.x86_64.scalableminds_1776_cluster_tools-93",
+   "base_commit": "fc6855fc512f922f771532affde79e5a4b4f9807",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1342
@@ -843,6 +945,7 @@
    "instance_id": "scrapinghub__price-parser-31",
    "repo": "scrapinghub/price-parser",
    "image": "swerebench/sweb.eval.x86_64.scrapinghub_1776_price-parser-31",
+   "base_commit": "63d033b5e09027f04ad7c3c5d66766e09d6457d1",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1342
@@ -851,6 +954,7 @@
    "instance_id": "scrapinghub__scrapy-autounit-38",
    "repo": "scrapinghub/scrapy-autounit",
    "image": "swerebench/sweb.eval.x86_64.scrapinghub_1776_scrapy-autounit-38",
+   "base_commit": "99d20cf37b1157b7efecfa60510ef3c42dc35603",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1288
@@ -859,6 +963,7 @@
    "instance_id": "sdispater__pendulum-593",
    "repo": "sdispater/pendulum",
    "image": "swerebench/sweb.eval.x86_64.sdispater_1776_pendulum-593",
+   "base_commit": "8012a7e8600c2348f1978eebb22fdd2535a8cca9",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1353
@@ -867,6 +972,7 @@
    "instance_id": "sernst__cauldron-60",
    "repo": "sernst/cauldron",
    "image": "swerebench/sweb.eval.x86_64.sernst_1776_cauldron-60",
+   "base_commit": "8b847dfc49a20186db0d3a506eda55370deb92e3",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1629
@@ -875,6 +981,7 @@
    "instance_id": "simonsobs__ocs-269",
    "repo": "simonsobs/ocs",
    "image": "swerebench/sweb.eval.x86_64.simonsobs_1776_ocs-269",
+   "base_commit": "bc67d6132e9806c7b482f39466feecce8deae965",
    "license_row": "BSD 2-Clause \"Simplified\" License",
    "license_github": "BSD-2-Clause",
    "image_compressed_mb": 1453
@@ -883,6 +990,7 @@
    "instance_id": "skypilot-org__skypilot-3792",
    "repo": "skypilot-org/skypilot",
    "image": "swerebench/sweb.eval.x86_64.skypilot-org_1776_skypilot-3792",
+   "base_commit": "e794971548584cdc9c8d6c1bde4b734c151ef3c4",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1702
@@ -891,6 +999,7 @@
    "instance_id": "smarie__python-makefun-78",
    "repo": "smarie/python-makefun",
    "image": "swerebench/sweb.eval.x86_64.smarie_1776_python-makefun-78",
+   "base_commit": "d9757b0dfbf1cf91f827582ee70bb8aa4dc44792",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1263
@@ -899,6 +1008,7 @@
    "instance_id": "spacetelescope__jdaviz-2244",
    "repo": "spacetelescope/jdaviz",
    "image": "swerebench/sweb.eval.x86_64.spacetelescope_1776_jdaviz-2244",
+   "base_commit": "62948baae440d41adb9e08fd52d3747160511230",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 2586
@@ -907,6 +1017,7 @@
    "instance_id": "stefankoegl__python-json-patch-130",
    "repo": "stefankoegl/python-json-patch",
    "image": "swerebench/sweb.eval.x86_64.stefankoegl_1776_python-json-patch-130",
+   "base_commit": "7a6d76ada4b990b1951831a42a08924de5775c2d",
    "license_row": "BSD 3-Clause \"New\" or \"Revised\" License",
    "license_github": "BSD-3-Clause",
    "image_compressed_mb": 1346
@@ -915,6 +1026,7 @@
    "instance_id": "stephenhillier__starlette_exporter-92",
    "repo": "stephenhillier/starlette_exporter",
    "image": "swerebench/sweb.eval.x86_64.stephenhillier_1776_starlette_exporter-92",
+   "base_commit": "7d9a78fccd7c6ec023a7535163fe68c10dc37fe9",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1238
@@ -923,6 +1035,7 @@
    "instance_id": "streamlink__streamlink-3019",
    "repo": "streamlink/streamlink",
    "image": "swerebench/sweb.eval.x86_64.streamlink_1776_streamlink-3019",
+   "base_commit": "5059d64be20b3cd6adc6374e921382ef2c261978",
    "license_row": "BSD 2-Clause \"Simplified\" License",
    "license_github": "BSD-2-Clause",
    "image_compressed_mb": 1438
@@ -931,6 +1044,7 @@
    "instance_id": "timvink__mkdocs-git-revision-date-localized-plugin-165",
    "repo": "timvink/mkdocs-git-revision-date-localized-plugin",
    "image": "swerebench/sweb.eval.x86_64.timvink_1776_mkdocs-git-revision-date-localized-plugin-165",
+   "base_commit": "843a33a18e33fb7d2a6ff8caac58550497d4c1a9",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1322
@@ -939,6 +1053,7 @@
    "instance_id": "titilambert__pyhydroquebec-60",
    "repo": "titilambert/pyhydroquebec",
    "image": "swerebench/sweb.eval.x86_64.titilambert_1776_pyhydroquebec-60",
+   "base_commit": "d50681b33b4be59551f4a4bdd6b415fc9ff83fb2",
    "license_row": "Apache License 2.0",
    "license_github": "Apache-2.0",
    "image_compressed_mb": 1263
@@ -947,6 +1062,7 @@
    "instance_id": "tox-dev__tox-travis-83",
    "repo": "tox-dev/tox-travis",
    "image": "swerebench/sweb.eval.x86_64.tox-dev_1776_tox-travis-83",
+   "base_commit": "ffe844135832585a8bad0b5bd56edecbb47ba654",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1263
@@ -955,6 +1071,7 @@
    "instance_id": "vemonet__rdflib-endpoint-19",
    "repo": "vemonet/rdflib-endpoint",
    "image": "swerebench/sweb.eval.x86_64.vemonet_1776_rdflib-endpoint-19",
+   "base_commit": "bf19efe40d215c72c63d60831f7b47e8b1d53d56",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1373
@@ -963,6 +1080,7 @@
    "instance_id": "wireservice__agate-excel-25",
    "repo": "wireservice/agate-excel",
    "image": "swerebench/sweb.eval.x86_64.wireservice_1776_agate-excel-25",
+   "base_commit": "bb7474e2762099af5d6053e548341c460a47a758",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1378
@@ -971,6 +1089,7 @@
    "instance_id": "zmoog__refurbished-98",
    "repo": "zmoog/refurbished",
    "image": "swerebench/sweb.eval.x86_64.zmoog_1776_refurbished-98",
+   "base_commit": "ef4f517653c45c24a567dfa747196622bf2c2895",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1359
@@ -979,6 +1098,7 @@
    "instance_id": "zpieslak__mobilus-client-18",
    "repo": "zpieslak/mobilus-client",
    "image": "swerebench/sweb.eval.x86_64.zpieslak_1776_mobilus-client-18",
+   "base_commit": "702c41f2e88732f7331e7f68e32e667a7415b3c5",
    "license_row": "MIT License",
    "license_github": "MIT",
    "image_compressed_mb": 1338

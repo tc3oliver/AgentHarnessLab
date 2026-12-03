@@ -34,6 +34,9 @@ DJANGO_STYLE = {"log_parser": "parse_log_django", "test_cmd": "./runtests.py"}
 CONFIG = {"log_parser": "parse_log_pytest", "test_cmd": "pytest --no-header -rA"}
 
 
+LAYOUT = {"verified": True, "repo_dir": "/testbed", "conda_root": "/opt/conda", "env": None}
+
+
 def row(iid: str, repo: str, **over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "instance_id": iid,
@@ -145,16 +148,16 @@ def test_github_must_agree_with_the_row_and_only_the_repositories_walked_are_loo
 
 def test_the_dockerfile_removes_the_leaks_of_the_images_own_harness() -> None:
     prep = rb._prepare()
-    text = rb.dockerfile(row("acme__good-1", "acme/good"), rb.DEFAULT_LAYOUT, prep)
+    text = rb.dockerfile(row("acme__good-1", "acme/good"), LAYOUT, prep)
     assert "FROM swerebench/sweb.eval.x86_64.acme_1776_good-1" in text
     assert "rm -f /swebench_instance.json /issue.md" in text  # the file holds the reference patch
     assert "/opt/conda/pkgs" in text and "rm -rf .pytest_cache .git" in text and "ln -sfn" not in text
     elsewhere = rb.dockerfile(
-        row("acme__good-1", "acme/good"), {**rb.DEFAULT_LAYOUT, "repo_dir": "/workspace/repo"}, prep
+        row("acme__good-1", "acme/good"), {**LAYOUT, "repo_dir": "/workspace/repo"}, prep
     )
     assert "WORKDIR /workspace/repo" in elsewhere and "ln -sfn /workspace/repo /testbed" in elsewhere
-    assert "conda activate" not in rb.test_sh(rb.DEFAULT_LAYOUT)
-    assert "conda activate py39" in rb.test_sh({**rb.DEFAULT_LAYOUT, "env": "py39"})
+    assert "conda activate" not in rb.test_sh(LAYOUT)
+    assert "conda activate py39" in rb.test_sh({**LAYOUT, "env": "py39"})
 
 
 def test_a_task_is_written_like_a_swe_gym_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -165,7 +168,7 @@ def test_a_task_is_written_like_a_swe_gym_task(tmp_path: Path, monkeypatch: pyte
     )
     rows = {"acme__good-1": row("acme__good-1", "acme/good")}
     names, skipped = rb.build(
-        rows, ["acme__good-1"], tmp_path, tmp_path / "cache", rb.REVISION, rb.DEFAULT_LAYOUT
+        rows, ["acme__good-1"], tmp_path, tmp_path / "cache", rb.REVISION, {"acme__good-1": LAYOUT}
     )
     assert names == ["acme__good-1"] and skipped == []
     task = tmp_path / "acme__good-1"
@@ -186,25 +189,173 @@ def test_a_task_is_written_like_a_swe_gym_task(tmp_path: Path, monkeypatch: pyte
         prep, "gym_restore", lambda rec, cache, scratch: (_ for _ in ()).throw(RuntimeError("no network"))
     )
     names, skipped = rb.build(
-        rows, ["acme__good-1"], tmp_path / "two", tmp_path / "cache", rb.REVISION, rb.DEFAULT_LAYOUT
+        rows, ["acme__good-1"], tmp_path / "two", tmp_path / "cache", rb.REVISION, {"acme__good-1": LAYOUT}
     )
     assert names == [] and "no network" in skipped[0]
 
 
-def test_the_probe_reads_the_layout_from_the_directory_at_the_base_commit() -> None:
+def test_build_refuses_a_task_whose_image_has_no_verified_layout(tmp_path: Path) -> None:
+    rows = {"acme__good-1": row("acme__good-1", "acme/good")}
+    for layouts in (
+        {},
+        {"acme__good-1": {**LAYOUT, "verified": False}},
+        {"acme__good-1": {"verified": True}},
+    ):
+        with pytest.raises(SystemExit, match="acme__good-1"):
+            rb.build(rows, ["acme__good-1"], tmp_path / "out", tmp_path / "cache", rb.REVISION, layouts)
+    assert not (tmp_path / "out").exists()  # nothing was written before the refusal
+
+
+def test_the_stored_layout_and_the_inner_line_follow_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("tomli_w")
+    prep = rb._prepare()
+    monkeypatch.setattr(prep, "gym_restore", lambda rec, cache, scratch: ({"tests/test_mod.py": b"x\n"}, []))
+    other = {**LAYOUT, "repo_dir": "/workspace/repo", "env": "py39"}
+    rows = {"a__x-1": row("a__x-1", "a/x"), "b__y-1": row("b__y-1", "b/y")}
+    layouts = {"a__x-1": LAYOUT, "b__y-1": other}  # a layout belongs to an image, not to the dataset
+    rb.build(rows, list(rows), tmp_path, tmp_path / "cache", rb.REVISION, layouts)
+    stored = json.loads((tmp_path / "b__y-1/tests/config.json").read_text())["layout"]
+    assert stored == {"repo_dir": "/workspace/repo", "conda_root": "/opt/conda", "env": "py39"}
+    assert "WORKDIR /workspace/repo" in (tmp_path / "b__y-1/environment/Dockerfile").read_text()
+    assert "WORKDIR /testbed" in (tmp_path / "a__x-1/environment/Dockerfile").read_text()
+    assert rb.inner(other, "leak_check.py") == (
+        "source /opt/conda/bin/activate; conda activate py39; "
+        "SWE_TRAIN_REPO=/workspace/repo python /leak_check.py"
+    )
+    assert rb.inner(LAYOUT, "vendored_copy.py") == (
+        "source /opt/conda/bin/activate; SWE_TRAIN_REPO=/testbed python /vendored_copy.py"
+    )
+
+
+def test_github_errors_are_retried_then_raised_and_never_cached_as_no_licence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    calls: list[list[str]] = []
+    answers = iter(
+        [
+            subprocess.CompletedProcess([], 1, "", "gh: HTTP 502 bad gateway"),  # a failure: retried
+            subprocess.CompletedProcess([], 0, "MIT\n", ""),
+            subprocess.CompletedProcess([], 0, "null\n", ""),  # a definite "no licence"
+            subprocess.CompletedProcess(
+                [], 1, "", "gh: Not Found (HTTP 404)"
+            ),  # the repository is gone: definite
+            subprocess.CompletedProcess([], 1, "", "gh: API rate limit exceeded (HTTP 403)"),
+            subprocess.CompletedProcess([], 1, "", "gh: API rate limit exceeded (HTTP 403)"),
+        ]
+    )
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return next(answers)
+
+    monkeypatch.setattr(rb.subprocess, "run", fake_run)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert rb.github_spdx("a/b") == "MIT" and len(calls) == 2
+    assert rb.github_spdx("a/c") is None and rb.github_spdx("a/d") is None
+    with pytest.raises(rb.GitHubError, match="rate limit"):
+        rb.github_spdx("a/e", attempts=2)
+    cache = tmp_path / "gh.json"
+    lookup = rb.github_lookup(cache, fetch=lambda repo: (_ for _ in ()).throw(rb.GitHubError("down")))
+    with pytest.raises(rb.GitHubError):
+        lookup("a/f")
+    assert not cache.exists()  # a failure is not remembered as "no licence"
+    definite = rb.github_lookup(cache, fetch=lambda repo: None)
+    assert definite("a/g") is None and json.loads(cache.read_text()) == {"a/g": None}
+
+
+OUT = "\n".join(
+    [
+        "GITDIR /testbed {base}",
+        "CONDA /opt/conda",
+        "ENV /opt/conda py39 pytest",
+        "LS / bin etc opt testbed tmp usr var swebench_instance.json issue.md .dockerenv",
+        "LS /root .bashrc .cache",
+        "LS /tmp",
+    ]
+)
+
+
+def test_the_probe_reads_the_layout_of_one_image() -> None:
     probe = load("rebench_probe")
     base = "b" * 40
-    out = (
-        f"GITDIR /testbed {base}\nGITDIR /opt/other {'c' * 40}\nCONDA /opt/conda\n"
-        "ENV /opt/conda py39 pytest\n"
-        "ENV /opt/conda other nopytest\nLEAK /swebench_instance.json\n"
+    layout = probe.parse(OUT.format(base=base), base)
+    assert (
+        layout["repo_dir"] == "/testbed" and layout["env"] == "py39" and layout["conda_root"] == "/opt/conda"
     )
-    layout = probe.parse(out, base)
-    assert layout == {"verified": True, "repo_dir": "/testbed", "conda_root": "/opt/conda", "env": "py39",
-                      "leaks_in_image": ["/swebench_instance.json"]}  # fmt: skip
+    assert layout["verified"] is True
+    assert layout["leaks_in_image"] == ["/swebench_instance.json", "/issue.md"]  # the Dockerfile deletes both
+    elsewhere = probe.parse(
+        OUT.replace("/testbed {base}", "/workspace/repo {base}")
+        .replace("testbed", "workspace")
+        .format(base=base),
+        base,
+    )
+    assert elsewhere["repo_dir"] == "/workspace/repo"
+    base_env = probe.parse(f"GITDIR /w {base}\nCONDA /opt/conda\nBASEPYTEST /opt/conda\nLS /tmp\n", base)
+    assert base_env["env"] is None
+
+
+def test_the_probe_refuses_what_could_hide_the_fix() -> None:
+    probe = load("rebench_probe")
+    base = "b" * 40
+    ok = OUT.format(base=base)
     with pytest.raises(ValueError, match="no git repository"):
-        probe.parse("GITDIR /testbed " + "d" * 40, base)
+        probe.parse(ok.replace(base, "d" * 40), base)
+    with pytest.raises(ValueError, match=r"a \.git outside the repository"):
+        probe.parse(ok + "\nGITDIR /opt/clone " + "c" * 40, base)  # even one that is not at the base commit
+    with pytest.raises(ValueError, match=r"a \.git outside the repository"):
+        probe.parse(ok + "\nGITDIR /root/.cache/x none", base)
     with pytest.raises(ValueError, match="no environment with pytest"):
-        probe.parse(f"GITDIR /testbed {base}\nCONDA /opt/conda\nENV /opt/conda e nopytest\n", base)
-    base_env = probe.parse(f"GITDIR /w {base}\nCONDA /opt/conda\nBASEPYTEST /opt/conda\n", base)
-    assert base_env["env"] is None and base_env["repo_dir"] == "/w"
+        probe.parse(ok.replace("ENV /opt/conda py39 pytest", "ENV /opt/conda py39 nopytest"), base)
+    with pytest.raises(ValueError, match=r"unexpected entries.*/gold\.patch"):
+        probe.parse(ok.replace("LS / bin", "LS / gold.patch bin"), base)
+    with pytest.raises(ValueError, match=r"unexpected entries.*/tmp/solution\.diff"):
+        probe.parse(ok.replace("LS /tmp", "LS /tmp solution.diff"), base)
+    allowed = probe.parse(ok.replace("LS /tmp", "LS /tmp hsperfdata_root"), base, allow={"hsperfdata_root"})
+    assert allowed["verified"]
+
+
+def test_the_leak_check_finds_a_git_directory_and_a_text_file_with_the_patch_outside_the_repository(
+    tmp_path: Path,
+) -> None:
+    leak = load("leak_check")
+    root = tmp_path / "fs"
+    repo = root / "workspace" / "repo"
+    (repo / ".git").mkdir(parents=True)  # the repository's own .git is not a finding
+    (root / "testbed").symlink_to(repo)  # /testbed is a link to the real directory
+    (root / "opt/harness/.git").mkdir(parents=True)
+    (root / "tmp").mkdir()
+    (root / "tmp/instance.json").write_text(json.dumps({"patch": PATCH, "problem": "x"}))
+    (root / "tmp/notes.txt").write_text("nothing here\n")
+    (root / "tmp/blob.bin").write_bytes(b"\0diff --git a/pkg/mod.py b/pkg/mod.py")
+    big = root / "tmp/big.txt"
+    big.write_text("diff --git a/pkg/mod.py b/pkg/mod.py\n" + "x" * 5000)
+    skip = (str(repo),)
+    gits = leak.git_dirs_outside(repo=str(repo), skip=skip, root=str(root))
+    assert gits == [str(root / "opt/harness/.git")]
+    found = leak.text_leaks(["pkg/mod.py"], {"y = 1"}, repo=str(repo), skip=skip, cap=1000, root=str(root))
+    assert found == [
+        f"{root / 'tmp' / 'instance.json'} holds a diff of a fixed file"
+    ]  # binary and oversized files are not read
+    assert leak.text_leaks(["pkg/other.py"], set(), repo=str(repo), skip=skip, cap=1000, root=str(root)) == []
+    # the distinctive lines alone count only from three of them; one or two are too common to mean anything
+    (root / "tmp/lines.txt").write_text("alpha = compute(1)\nbeta = compute(2)\ngamma = compute(3)\n")
+    lines = {"alpha = compute(1)", "beta = compute(2)", "gamma = compute(3)"}
+    three = leak.text_leaks(["z.py"], lines, repo=str(repo), skip=skip, cap=1000, root=str(root))
+    assert [f for f in three if "lines.txt" in f] == [
+        f"{root / 'tmp' / 'lines.txt'} holds the distinctive lines of the fix"
+    ]
+    assert [
+        f
+        for f in leak.text_leaks(
+            ["z.py"], set(list(lines)[:2]), repo=str(repo), skip=skip, cap=1000, root=str(root)
+        )
+        if "lines" in f
+    ] == []
+    assert (
+        str(Path(leak.REPO).resolve()) == leak.REPO
+    )  # the repository path is resolved once, symlinks included
