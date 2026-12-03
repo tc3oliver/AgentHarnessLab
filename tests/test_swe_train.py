@@ -539,6 +539,30 @@ def test_build_files_state_that_nothing_needs_the_network_or_history() -> None:
     assert "curl" not in module.TEST_SH and "uv " not in module.TEST_SH and "apt" not in module.TEST_SH
 
 
+def test_the_purge_deletes_installed_copies_of_a_src_layout_file_under_its_installed_name(
+    tmp_path: Path,
+) -> None:
+    """`src/pkg/mod.py` of the repository is `site-packages/pkg/mod.py` once installed."""
+    module = prepare()
+    patch = (
+        "diff --git a/src/pkg/mod.py b/src/pkg/mod.py\n--- a/src/pkg/mod.py\n+++ b/src/pkg/mod.py\n"
+        "diff --git a/flat/mod.py b/flat/mod.py\n--- a/flat/mod.py\n+++ b/flat/mod.py\n"
+    )
+    site = tmp_path / "lib" / "python3.10" / "site-packages"
+    gone = [
+        site / "pkg" / "mod.py",
+        site / "pkg" / "__pycache__" / "mod.cpython-310.pyc",
+        site / "flat" / "mod.py",
+    ]
+    kept = [site / "pkg" / "other.py", site / "pkg" / "__pycache__" / "other.cpython-310.pyc"]
+    for path in [*gone, *kept]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x = 1\n")
+    command = module.purge(patch).replace("/opt /usr /root /home /var", str(tmp_path)).strip().rstrip("\\")
+    subprocess.run(["bash", "-c", command], check=True)
+    assert not any(path.exists() for path in gone) and all(path.exists() for path in kept)
+
+
 def test_a_one_or_two_line_fix_must_be_found_in_full_and_longer_ones_to_four_fifths() -> None:
     enough = load("leak_check").enough
     assert enough(1, 1) and not enough(0, 1) and enough(2, 2) and not enough(1, 2)
@@ -862,3 +886,139 @@ def test_the_recorded_vendored_copy_exclusions_name_a_reason_for_every_repositor
         for repo, entry in repos.items():
             assert "/" in repo and entry["reasons"] and entry["task"]
     assert "pyparsing/pyparsing" in recorded["swesmith-py"]
+
+
+def test_an_installed_copy_is_trusted_only_if_the_fixed_files_are_gone_from_it(tmp_path: Path) -> None:
+    vendored = load("vendored_copy")
+    repo = tmp_path / "testbed"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    for name in ("__init__.py", "core.py", "util.py"):
+        (repo / "src" / "pkg" / name).write_text("x = 1\n")
+    site = tmp_path / "usr" / "lib" / "python3" / "site-packages" / "pkg"
+    site.mkdir(parents=True)
+    for name in ("__init__.py", "util.py"):
+        (site / name).write_text("x = 2\n")
+    fixed = ["src/pkg/core.py"]  # a src layout: installed as site-packages/pkg/core.py
+    _, copies = vendored.scan(str(repo), hints=fixed, root=str(tmp_path))
+    assert [(c["kind"], c["fixed_present"], vendored.is_copy(c)) for c in copies] == [
+        ("installed", [], False)
+    ]
+    assert vendored.flagged(copies, []) == []
+    (site / "__pycache__").mkdir()
+    (site / "__pycache__" / "core.cpython-310.pyc").write_bytes(b"\0")  # only the bytecode is left
+    _, copies = vendored.scan(str(repo), hints=fixed, root=str(tmp_path))
+    assert copies[0]["fixed_present"] == ["pkg/core.py"] and vendored.is_copy(copies[0])
+    assert "still holds pkg/core.py" in vendored.flagged(copies, [])[0]
+    (site / "core.py").write_text("x = 3\n")  # the purge did not delete the source
+    _, copies = vendored.scan(str(repo), hints=fixed, root=str(tmp_path))
+    assert copies[0]["matched"] == 3 and vendored.is_copy(copies[0])
+
+
+def test_a_directory_of_bytecode_only_and_a_tarball_are_copies(tmp_path: Path) -> None:
+    import tarfile
+
+    vendored = load("vendored_copy")
+    repo = make_repo(tmp_path)
+    ghost = tmp_path / "opt" / "ghost" / "pkg"
+    (ghost / "__pycache__").mkdir(parents=True)
+    (ghost / "__pycache__" / "core.cpython-310.pyc").write_bytes(b"\0")
+    (ghost / "__init__.pyc").write_bytes(b"\0")  # sourceless
+    source = tmp_path / "src.py"
+    source.write_text("x = 1\n")
+    sdist = tmp_path / "opt" / "pkg-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        for name in ("pkg-1.0/pkg/__init__.py", "pkg-1.0/pkg/core.py", "pkg-1.0/README"):
+            archive.add(source, arcname=name)
+    _, copies = vendored.scan(str(repo), root=str(tmp_path))
+    found = {c["path"].replace(str(tmp_path), "").split(":")[0]: c for c in copies}
+    assert vendored.is_copy(found["/opt/ghost/pkg"]) and found["/opt/ghost/pkg"]["matched"] == 2
+    tar = found["/opt/pkg-1.0.tar.gz"]
+    assert tar["kind"] == "archive" and tar["matched"] == 2 and vendored.is_copy(tar)
+
+
+def test_only_the_fixed_line_problems_count_and_a_check_that_did_not_run_excludes_the_repository(
+    tmp_path: Path,
+) -> None:
+    vendored = load("vendored_copy")
+    task = tmp_path / "task"
+    (task / "solution").mkdir(parents=True)
+    (task / "solution" / "bug_patch.diff").write_text("--- a/pkg/core.py\n+++ b/pkg/core.py\n")
+    repo = make_repo(tmp_path)
+
+    def stub(_: str) -> dict[str, list[str]]:
+        return {
+            "problems": [
+                "rev-list --all reaches 2 commits",
+                "hidden test file t.py is in the git database",
+                "another copy of the fixed source already contains the fix: /x/core.py",
+                "a compiled copy of the fixed source: /x/core.pyc",
+            ]
+        }
+
+    result = vendored.check_task(str(task), str(repo), str(tmp_path / "empty"), line_check=stub)
+    assert result["line_problems"] == [
+        "another copy of the fixed source already contains the fix: /x/core.py",
+        "a compiled copy of the fixed source: /x/core.pyc",
+    ]
+    assert result["flagged"] is True and result["packages"] == ["pkg", "single"]
+
+    runner = load("run_vendored_check")
+    rows = [
+        {"repository": "a/clean", "task": "t1", "flagged": False, "reasons": []},
+        {"repository": "a/bad", "task": "t2", "flagged": True, "reasons": ["vendored copy of bad"]},
+        {
+            "repository": "a/broke",
+            "task": "t3",
+            "flagged": True,
+            "error": True,
+            "reasons": ["build failed: x"],
+        },
+    ]
+    assert runner.exclusion_entries(rows) == {
+        "a/bad": {"task": "t2", "reasons": ["vendored copy of bad"]},
+        "a/broke": {"task": "t3", "reasons": ["check_error: build failed: x"]},
+    }
+
+
+def test_a_pure_rename_in_the_reference_patch_is_applied_by_the_leak_check(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    repo = tmp_path / "repo"
+    git_repo(repo)
+    (repo / "old").mkdir()
+    commit(repo, "old/__init__.py", "")
+    commit(repo, "old/mod.py", "a = 1\n")
+    patch = tmp_path / "solution.diff"
+    patch.write_text(
+        "diff --git a/old/__init__.py b/new/__init__.py\nsimilarity index 100%\n"
+        "rename from old/__init__.py\nrename to new/__init__.py\n"
+        "diff --git a/old/mod.py b/new/mod.py\nsimilarity index 100%\n"
+        "rename from old/mod.py\nrename to new/mod.py\n"
+    )
+    fixed = leak.patched_copies(str(patch), reverse=False, repo=str(repo))
+    assert sorted(fixed) == ["new/__init__.py", "new/mod.py"]
+
+
+def test_an_empty_fixed_or_hidden_file_is_not_a_leak(tmp_path: Path) -> None:
+    """Every empty `__init__.py` has the object id of the fixed one: that says nothing."""
+    leak = load("leak_check")
+    repo = tmp_path / "repo"
+    git_repo(repo)
+    (repo / "old").mkdir()
+    commit(repo, "old/__init__.py", "")
+    task = tmp_path / "task"
+    (task / "solution").mkdir(parents=True)
+    (task / "tests" / "restore").mkdir(parents=True)
+    (task / "tests" / "restore" / "test_empty.py").write_text("")
+    (task / "solution" / "solution.diff").write_text(
+        "diff --git a/new/__init__.py b/new/__init__.py\nnew file mode 100644\nindex 0000000..e69de29\n"
+    )
+    assert leak.check(str(task), repo=str(repo), scan=False)["problems"] == []
+    commit(repo, "old/__init__.py", "x = 1\n")
+    fix = subprocess.run(
+        ["git", "diff", "HEAD~1", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    )
+    (task / "solution" / "solution.diff").write_text(fix.stdout)
+    commit(repo, "old/__init__.py", "")  # the buggy state again; the fixed blob stays in the database
+    assert any(
+        "in the git database" in p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"]
+    )

@@ -400,3 +400,36 @@ def test_repositories_with_a_vendored_copy_are_left_out_of_both_selections(
     assert sel.main(["pool", *common, "--exclude-repos", str(listing)]) == 1  # the key goes with the file
     assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "toy"]) == 0
     assert sel.Selection.read(out).hash == pool.hash
+
+
+def test_the_exclusion_list_must_have_its_key_and_name_repositories_of_the_split(
+    tmp_path: Path, source: tuple[DatasetConfig, SplitFile], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, split = source
+    with pytest.raises(ConfigError, match="neither half of the split: acme/missing"):
+        sel.sample(
+            "pool", config, split, "train", seed=3, per_repo=None, exclude_repositories=["acme/missing"]
+        )
+    # a repository of the other half is in the split: leaving it out of this half changes nothing
+    other = sorted(VALIDATION)[0]
+    same = sel.sample("pool", config, split, "train", seed=3, per_repo=None, exclude_repositories=[other])
+    assert set(same.task_ids) == set(split.train.task_ids)
+    dataset = tmp_path / "toy.yaml"
+    dataset.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    split_file = tmp_path / "split.json"
+    split.write(split_file)
+    listing = tmp_path / "vendored.json"
+    listing.write_text(json.dumps({"toy": {}}))
+    common = [
+        "--dataset",
+        str(dataset),
+        "--split-file",
+        str(split_file),
+        "--seed",
+        "3",
+        "--out",
+        str(tmp_path / "p"),
+    ]
+    assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "other"]) == 1
+    assert "has no key 'other'" in capsys.readouterr().err
+    assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "toy"]) == 0

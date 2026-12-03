@@ -11,8 +11,8 @@ appear outside /testbed (the check of leak_check.py).
         -v leak_check.py:/leak_check.py:ro IMAGE bash -c 'source /opt/miniconda3/bin/activate; conda activate testbed; python /vendored_copy.py'
 
 One copy is not a leak: an installed copy of the repository itself, directly in a `site-packages` or
-`dist-packages` directory. Dockerfiles built by prepare.py delete the installed copies of the files a task's fix
-changes, and every task of the repository does that for its own files. Everything else is a copy to remove or a
+`dist-packages` directory, that no longer holds a fixed file. Dockerfiles built by prepare.py delete the installed
+copies of the files a task's fix changes; this check does not trust that and looks for the fixed files in the copy. Everything else is a copy to remove or a
 repository to leave out. Prints one JSON object; exit 1 if the repository is flagged. The pure functions are tested
 in tests/test_swe_train.py.
 """
@@ -131,8 +131,8 @@ def is_copy(copy):
     """Whether a candidate found by scan() is a copy of the package. Not an installed copy of the repository itself;
     a module of the same name must share half its lines; a directory named like the package inside a `_vendor`
     directory is a copy if it shares one file other than __init__.py; elsewhere the rule of enough_files."""
-    if copy["kind"] == "installed":
-        return False
+    if copy["kind"] == "installed":  # trusted only if the fixed files are really gone from it
+        return bool(copy.get("fixed_present"))
     if copy.get("similarity") is not None:
         return copy["similarity"] >= 0.5
     if copy["kind"] == "vendored" and copy["shared"] >= 1:
@@ -175,24 +175,57 @@ def file_digest(path):
         return None
 
 
+def present(path):
+    """The Python file, or only its bytecode (`__pycache__/x.*.pyc`, `x.pyc`), is there."""
+    if os.path.isfile(path):
+        return True
+    folder, name = os.path.split(path)
+    stem = name[:-3] if name.endswith(".py") else name
+    if os.path.isfile(os.path.join(folder, stem + ".pyc")):
+        return True
+    try:
+        return any(
+            f.startswith(stem + ".") and f.endswith(".pyc")
+            for f in os.listdir(os.path.join(folder, "__pycache__"))
+        )
+    except OSError:
+        return False
+
+
 def compare_dir(copy, name, rels, repo=REPO):
-    """(matched, same, shared): files of the package that the copy directory also has, the identical ones among
-    them, and those that are not __init__.py."""
+    """(matched, same, shared): files of the package that the copy directory also has (as source or as bytecode
+    only), the identical sources among them, and those that are not __init__.py."""
     matched = same = shared = 0
     for rel in rels:
         inside = rel[len(name) + 1 :] if rel != name else ""
         path = os.path.join(copy, inside) if inside else copy
         if inside == "" and not path.endswith(".py"):
             continue
-        if os.path.isfile(path):
+        if present(path):
             matched += 1
             shared += os.path.basename(path) != "__init__.py"
             same += file_digest(path) == file_digest(os.path.join(repo, rel))
     return matched, same, shared
 
 
+def fixed_present(copy, package, fixed):
+    """The fixed files (paths in the repository) that an installed copy still holds, as source or bytecode."""
+    found = []
+    for rel in fixed:
+        rel = rel[4:] if rel.startswith("src/") else rel
+        if (
+            os.path.isdir(copy)
+            and rel.startswith(package + "/")
+            and present(os.path.join(copy, rel[len(package) + 1 :]))
+        ):
+            found.append(rel)
+        elif os.path.isfile(copy) and rel == package + ".py":
+            found.append(rel)
+    return found
+
+
 def scan(repo=REPO, hints=(), root="/"):
-    """Every copy of a top-level package of `repo` outside it, found below `root`."""
+    """Every copy of a top-level package of `repo` outside it, found below `root`. `hints`: the fixed files."""
     packages = top_packages(repo, hints)
     names = {}
     for package in packages:
@@ -237,7 +270,7 @@ def scan(repo=REPO, hints=(), root="/"):
                     copies.append(
                         {"package": package, "path": path, "kind": copy_kind(path, package),
                          "matched": matched, "same": same, "shared": shared, "similarity": similarity,
-                         "of": len(packages[package])}
+                         "of": len(packages[package]), "fixed_present": fixed_present(path, package, hints)}
                     )  # fmt: skip
     for path in archives + tarballs:
         try:
@@ -264,15 +297,27 @@ def scan(repo=REPO, hints=(), root="/"):
                 copies.append(
                     {"package": package, "path": path + ":" + hit[0], "kind": "vendored" if vendored else "archive",
                      "matched": len(set(hit)), "same": None, "shared": len({h for h in hit if not h.endswith("__init__.py")}),
-                     "similarity": None, "of": len(rels)}
+                     "similarity": None, "of": len(rels), "fixed_present": []}
                 )  # fmt: skip
     return packages, copies
 
 
 def flagged(copies, line_problems):
-    """Reasons the repository is flagged: a copy that is not an installed copy of itself, or the fix's lines elsewhere."""
-    reasons = ["%s copy of %s at %s (%d of %d files)" % (c["kind"], c["package"], c["path"], c["matched"], c["of"])
-               for c in copies if is_copy(c)]  # fmt: skip
+    """Reasons the repository is flagged: a copy of the package (an installed copy of the repository itself only if
+    it still holds a fixed file), or the fix's lines elsewhere."""
+    reasons = []
+    for c in copies:
+        if is_copy(c):
+            reason = "%s copy of %s at %s (%d of %d files)" % (
+                c["kind"],
+                c["package"],
+                c["path"],
+                c["matched"],
+                c["of"],
+            )
+            if c["kind"] == "installed":
+                reason += " still holds " + ", ".join(c["fixed_present"])
+            reasons.append(reason)
     return reasons + list(line_problems)
 
 
@@ -284,11 +329,11 @@ LINE_PROBLEMS = (
 )
 
 
-def main():
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import leak_check
+def check_task(task, repo=REPO, root="/", line_check=None):
+    """The check of one mounted task: copies of the packages of `repo` below `root`, and the fixed lines elsewhere.
 
-    task = "/task"
+    `line_check(task)` is leak_check.check by default; only the problems of LINE_PROBLEMS count here (its history
+    and hidden-file problems belong to the leak check of the task, not to this one)."""
     hints, line_problems = [], []
     solution = os.path.join(task, "solution")
     patch = os.path.join(
@@ -297,13 +342,22 @@ def main():
     )
     if os.path.exists(patch):
         hints = [line[6:].strip() for line in open(patch, errors="replace") if line.startswith("+++ b/")]
-        result = leak_check.check(task)
-        line_problems = [p for p in result["problems"] if p.startswith(LINE_PROBLEMS)]
-    packages, copies = scan(REPO, hints)
+        if line_check is None:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import leak_check
+
+            line_check = leak_check.check
+        line_problems = [p for p in line_check(task)["problems"] if p.startswith(LINE_PROBLEMS)]
+    packages, copies = scan(repo, hints, root)
     reasons = flagged(copies, line_problems)
-    print(json.dumps({"packages": sorted(packages), "copies": copies, "line_problems": line_problems,
-                      "flagged": bool(reasons), "reasons": reasons}))  # fmt: skip
-    return 1 if reasons else 0
+    return {"packages": sorted(packages), "copies": copies, "line_problems": line_problems,
+            "flagged": bool(reasons), "reasons": reasons}  # fmt: skip
+
+
+def main():
+    result = check_task("/task")
+    print(json.dumps(result))
+    return 1 if result["flagged"] else 0
 
 
 if __name__ == "__main__":

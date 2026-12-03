@@ -199,6 +199,11 @@ def sample(
     check_split(config, split)
     half = split.train if part == "train" else split.validation
     left_out = sorted(exclude_repositories)
+    unknown = [r for r in left_out if r not in {*split.train.repositories, *split.validation.repositories}]
+    if unknown:
+        raise ConfigError(
+            f"excluded repositories that are in neither half of the split: {', '.join(unknown)}"
+        )
     if left_out:
         exclude = exclude | {t for t in half.task_ids if repository_of(t, half.repositories) in left_out}
     skipped = frozenset() if kind == "eval" or include_unrecorded else unrecorded_ids(config, half.task_ids)
@@ -436,11 +441,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if bool(args.exclude_repos) != bool(args.exclude_repos_key):
                 raise ConfigError("--exclude-repos and --exclude-repos-key go together")
-            repos_out = (
-                json.loads(args.exclude_repos.read_text(encoding="utf-8"))[args.exclude_repos_key]
-                if args.exclude_repos
-                else ()
-            )
+            repos_out: Iterable[str] = ()
+            if args.exclude_repos:
+                listing = json.loads(args.exclude_repos.read_text(encoding="utf-8"))
+                if args.exclude_repos_key not in listing:
+                    raise ConfigError(f"{args.exclude_repos} has no key '{args.exclude_repos_key}'")
+                repos_out = listing[args.exclude_repos_key]
             selection = sample(
                 args.command,
                 config,

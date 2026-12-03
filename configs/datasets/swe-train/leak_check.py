@@ -26,6 +26,9 @@ import sys
 import tempfile
 
 REPO = "/testbed"
+EMPTY_BLOB = (
+    "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"  # an empty file reveals nothing: every `__init__.py` is one
+)
 SKIP_DIRS = ("/proc", "/sys", "/dev", "/task", "/tests", "/solution", "/logs", "/leak")
 
 
@@ -82,6 +85,9 @@ def patched_copies(patch_path, reverse, repo=REPO):
     try:
         names = [line[6:] for line in open(patch_path, errors="replace") if line.startswith("+++ b/")]
         names += [line[6:] for line in open(patch_path, errors="replace") if line.startswith("--- a/")]
+        # a pure rename has neither a "--- a/" nor a "+++ b/" line
+        names += [line[12:] for line in open(patch_path, errors="replace") if line.startswith("rename from ")]
+        names += [line[10:] for line in open(patch_path, errors="replace") if line.startswith("rename to ")]
         for rel in set(n.strip() for n in names):
             source = os.path.join(repo, rel)
             if os.path.isfile(source):
@@ -224,20 +230,26 @@ def check(task, repo=REPO, scan=True):
     patch = os.path.join(solution, "bug_patch.diff" if smith else "solution.diff")
     fixed = patched_copies(patch, reverse=smith, repo=repo)
     hidden = hidden_files(task)
+    # A fixed file that is byte for byte a file the agent already has (an empty `__init__.py`, a pure rename) says nothing.
+    present = {
+        line.split()[2] for line in git("ls-tree", "-r", "HEAD", cwd=repo, check=False).splitlines() if line
+    }
+    present.add(EMPTY_BLOB)
     for rel, oid in fixed.items():
-        if oid in objects:
+        if oid in objects and oid not in present:
             problems.append("fixed source %s is in the git database" % rel)
     head_files = {}
     for rel, oid in hidden.items():
         head = git("rev-parse", "--verify", "-q", "HEAD:" + rel, cwd=repo, check=False).strip()
         head_files[rel] = head
-        if oid in objects and oid != head:
+        if oid in objects and oid != head and oid != EMPTY_BLOB:
             problems.append("hidden test file %s is in the git database" % rel)
     if scan:
         wanted = {os.path.basename(p): oid for p, oid in list(fixed.items()) + list(hidden.items())}
         hits, archives, compiled = find_by_name(set(wanted))
         lines = fix_lines(patch, reverse=smith, repo=repo)
         forbidden = set(fixed.values()) | {o for r, o in hidden.items() if head_files.get(r) != o}
+        forbidden -= present
         for path in hits:
             if path.startswith(repo + "/.git/"):
                 continue
