@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-INNER = "source /opt/miniconda3/bin/activate; conda activate testbed; python /leak_check.py"
+INNER = os.environ.get(
+    "SWE_TRAIN_INNER", "source /opt/miniconda3/bin/activate; conda activate testbed; python /leak_check.py"
+)  # the shell line that runs the check in the image; SWE-rebench images need another (docs/DATASETS.md)
 
 
 def run(args: list[str]) -> subprocess.CompletedProcess[str]:

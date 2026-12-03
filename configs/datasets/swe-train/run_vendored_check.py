@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -35,7 +36,9 @@ from agent_harness_lab.dataset.splits import SplitFile
 from agent_harness_lab.training.selection import repository_of
 
 HERE = Path(__file__).resolve().parent
-INNER = "source /opt/miniconda3/bin/activate; conda activate testbed; python /vendored_copy.py"
+INNER = os.environ.get(
+    "SWE_TRAIN_INNER", "source /opt/miniconda3/bin/activate; conda activate testbed; python /vendored_copy.py"
+)  # as run_leak_check.py: set it for images with another conda layout
 
 
 def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:

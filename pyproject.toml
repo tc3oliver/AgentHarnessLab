@@ -64,6 +64,8 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "PTH", "S", "C4"]
 "benchmarks/devbench/hidden/*" = ["S101", "S102", "SIM102", "RUF015"]
 # Trainer-image scripts: run inside the container, patch libraries at import time, closer to the pilot than to the package.
 "scripts/rl/*.py" = ["E501", "E402", "PTH", "I001", "SIM115"]
+# SWE-rebench hedge converter: long prose lines about the image layout.
+"configs/datasets/swe-train/rebench*.py" = ["E501"]
 
 [tool.mypy]
 strict = true
