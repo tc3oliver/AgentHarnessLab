@@ -244,3 +244,18 @@ def test_the_scan_is_made_once_per_interval() -> None:
     assert get() == [1] and get() == [1] and len(calls) == 1
     now[0] = 15.0
     assert get() == [2] and len(calls) == 2
+
+
+def test_check_passes_needs_the_expected_reward_and_a_healthy_trial() -> None:
+    from agent_harness_lab.training.openenv_net import check_passes
+
+    assert check_passes("oracle", {"reward": 1, "forbidden": 0, "suspicious": 0})
+    assert check_passes("nop", {"reward": 0, "forbidden": 0, "verifier_failed": 0})
+    assert not check_passes("oracle", {"reward": 0})
+    assert not check_passes("nop", {"reward": 1})
+    # A broken verifier is scored 0: that must not make a nop run pass.
+    assert not check_passes("nop", {"reward": 0.0, "verifier_failed": 1.0})
+    assert not check_passes("nop", {})  # no verdict at all
+    assert not check_passes("nop", {"reward": None})
+    assert not check_passes("oracle", {"reward": 1, "forbidden": 1})
+    assert not check_passes("nop", {"reward": 0}, exception_type="AgentTimeoutError")

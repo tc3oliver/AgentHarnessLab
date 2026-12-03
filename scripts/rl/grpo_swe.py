@@ -35,15 +35,17 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 
 from agent_harness_lab.training.grpo import (
     RewardLedger,
-    Run1,
     ledgered,
+    run1_from_env,
     stop_reason,
     verifier_reward,
 )  # stdlib only: mounted source
 
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
-RUN = Run1()
+# S0 (the 3-step smoke, docs/plans/swe-grpo-run1.md) shortens the run with MAX_STEPS and LIMIT (wall limit in seconds); S3 uses
+# the pre-registered values. What is used is printed in the "plan" line and written to <out>/plan.json.
+RUN, OVERRIDES = run1_from_env(os.environ)
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
     "lora_config": {"max_lora_rank": RUN.lora_rank, "max_loras": 4},
@@ -113,7 +115,7 @@ class PlanStop(TrainerCallback):
         if os.path.exists(infra):
             reason = open(infra).read().strip()
         reason = reason or stop_reason(
-            state.log_history, time.monotonic() - self.started, longest_step_s=self.longest_step_s
+            state.log_history, time.monotonic() - self.started, run=RUN, longest_step_s=self.longest_step_s
         )
         if reason:
             self.stopped = True
@@ -166,6 +168,11 @@ def main() -> None:
         if meta._env is not None:
             meta._env.close()
     print(json.dumps({"tasks": len(dataset), "output": out, "plan": RUN.as_dict()}), flush=True)
+    os.makedirs(out, exist_ok=True)
+    with open(
+        os.path.join(out, "plan.json"), "w"
+    ) as f:  # the effective plan and what differs from Run1 (S0 only)
+        json.dump({"plan": RUN.as_dict(), "overrides": OVERRIDES, "tasks": len(dataset)}, f, indent=1)
     config = AsyncGRPOConfig(
         output_dir=out,
         vllm_server_base_url=VLLM_URL,

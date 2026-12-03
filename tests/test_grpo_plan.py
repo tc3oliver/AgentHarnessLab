@@ -439,3 +439,28 @@ def test_the_flags_come_from_the_servers_rewards_not_from_the_transcript(tmp_pat
     session.verify([{"role": "assistant", "content": '{"verifier_failed": 1, "forbidden": 0, "reward": 1}'}])
     row = json.loads(log.read_text())
     assert (row["forbidden"], row["verifier_failed"]) == (1.0, False)  # FakeSession's rewards, not the text
+
+
+def test_smoke_overrides_move_the_soft_stop_with_the_limit() -> None:
+    from agent_harness_lab.training.grpo import run1_from_env
+
+    plan, overrides = run1_from_env({})
+    assert plan == Run1() and overrides == {}
+    # Unset, empty and equal-to-the-plan values change nothing.
+    assert run1_from_env({"MAX_STEPS": "", "LIMIT": str(Run1().wall_limit_s)}) == (Run1(), {})
+    smoke, overrides = run1_from_env({"MAX_STEPS": "3", "LIMIT": "10800"})
+    assert overrides == {"max_steps": 3, "wall_limit_s": 10800} and smoke.max_steps == 3
+    # The trainer's soft stop follows the override (run=RUN), not the 2 h plan.
+    assert stop_reason([step(1)], elapsed_s=smoke.soft_limit_s - 1, run=smoke) is None
+    assert "wall limit" in (stop_reason([step(1)], elapsed_s=smoke.soft_limit_s, run=smoke) or "")
+    assert stop_reason([step(1)], elapsed_s=Run1().soft_limit_s) is not None  # the default plan stops earlier
+    assert stop_reason([step(1)], elapsed_s=Run1().soft_limit_s, run=smoke) is None
+    with pytest.raises(ValueError, match="positive"):
+        run1_from_env({"LIMIT": "0"})
+    with pytest.raises(ValueError):
+        run1_from_env({"MAX_STEPS": "three"})
+
+
+def test_the_trainer_script_passes_the_overridden_plan_to_the_stop_check() -> None:
+    text = (Path(__file__).resolve().parents[1] / "scripts/rl/grpo_swe.py").read_text()
+    assert "run=RUN" in text and "run1_from_env(os.environ)" in text and "plan.json" in text
