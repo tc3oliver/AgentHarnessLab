@@ -595,7 +595,8 @@ class LedgeredSession:
         there). `close_s`: how long closing the session took (the sandbox teardown). `overhead_s`: what lies
         between the dispatch and this row besides the server's own clock, (time - dispatch) - wall_s, teardown
         included. A negative `overhead_s` means the dispatch time is wrong (taken after the rollout began)."""
-        row, self._row = self._row, None
+        with self._lock:  # two closes (a stop closes sessions that are closing) must not write one row twice
+            row, self._row = self._row, None
         if row is None:
             return
         timing: dict[str, Any] = {"dispatch": round(self._dispatched, 1), "close_s": round(close_s, 1)}

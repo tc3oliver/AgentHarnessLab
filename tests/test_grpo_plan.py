@@ -1241,3 +1241,19 @@ def test_a_row_without_a_wall_clock_has_a_dispatch_time_and_no_overhead(
     # a session made without the factory (a test, a retry) dispatches when the wrapper is created
     session = grpo.LedgeredSession(FakeSession("ok"), ledger)
     assert session._dispatched == 500.0
+
+
+def test_two_closes_write_the_row_once(tmp_path: Path) -> None:
+    import threading
+
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    session = grpo.ledgered(lambda: FakeFactory(["ok"]), ledger).create("p")
+    session.wait_for_completion()
+    session.verify([])
+    threads = [threading.Thread(target=session.close) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(log.read_text().splitlines()) == 1
