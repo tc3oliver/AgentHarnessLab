@@ -1,0 +1,118 @@
+"""OpenCode v2 in the OpenEnv path: seam, training tool policy, multi-root capture check."""
+
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_harness_lab.training import opencode_v2 as oc
+
+
+@dataclass(frozen=True)
+class FakeSeam:
+    """The fields of OpenEnv's `Seam` that `make_seam` sets."""
+
+    name: str
+    dialect: str
+    model_fmt: str = "{model}"
+    env: dict[str, str] = field(default_factory=dict)
+    kwargs: Any = None
+    training_kwargs: dict[str, Any] = field(default_factory=dict)
+    status: str = "untested"
+    notes: str = ""
+
+
+def conversation(role: str, n_turns: int, root: str = "r") -> SimpleNamespace:
+    return SimpleNamespace(root_id=root, role=role, n_turns=n_turns)
+
+
+def result(*conversations: SimpleNamespace, rollout_type: str = "train", ok: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(
+        rollout_type=rollout_type, ok=ok, error=None, findings=[], conversations=list(conversations)
+    )
+
+
+def test_the_training_policy_denies_delegation_questions_and_web() -> None:
+    assert oc.deny_policies() == [
+        {"action": "tool.use", "resource": f"{tool}:*", "effect": "deny"}
+        for tool in ("task", "question", "webfetch", "websearch")
+    ]
+
+
+def test_the_seam_points_the_agent_at_the_capture_proxy_under_a_provider_that_is_not_openai() -> None:
+    seam = oc.make_seam(FakeSeam, "intercepted")
+    assert seam.name == "opencode-v2" and seam.dialect == "openai_chat" and seam.env == {}
+    assert seam.model_fmt.format(model="Qwen/Qwen3.8-27B") == "intercepted/Qwen/Qwen3.8-27B"
+    block = seam.kwargs("http://172.17.0.1:8300", "session-1", "Qwen/Qwen3.8-27B")["opencode_config"][
+        "provider"
+    ]
+    assert list(block) == ["intercepted"]  # never `openai`: Harbor would forward the grader's key
+    assert block["intercepted"]["options"] == {
+        "baseURL": "http://172.17.0.1:8300/v1",
+        "apiKey": "session-1",
+        "timeout": 600_000,
+    }
+    assert "Qwen/Qwen3.8-27B" in block["intercepted"]["models"]
+    assert seam.training_kwargs == {"opencode_config": {"policies": oc.deny_policies()}}
+    assert seam.status == "untested"  # not claimed to work until a real rollout has run
+
+
+def test_a_title_call_is_fine_but_a_second_agent_root_is_rejected() -> None:
+    title = result(conversation("agent", 12, "a"), conversation("auxiliary", 1, "t"))
+    assert oc.reject_multi_root(title, "opencode-v2") is None
+    assert title.ok and title.findings == [] and title.error is None
+
+    compacted = result(
+        conversation("agent", 8, "a"), conversation("agent", 5, "b"), conversation("auxiliary", 1, "t")
+    )
+    reason = oc.reject_multi_root(compacted, "opencode-v2")
+    assert (
+        reason
+        and "2 agent conversation roots" in reason
+        and "8, 5 turns" in reason
+        and "1 auxiliary" in reason
+    )
+    assert not compacted.ok and compacted.error == reason
+    # The marker OpenEnv's own training contract refuses: `to_training_trace` raises on any "[FATAL"
+    # finding, and the trainer then drops a rollout whose exit code was non-zero as unscorable.
+    assert compacted.findings == [f"{oc.MULTI_ROOT_FINDING} {reason}"] and "[FATAL" in compacted.findings[0]
+
+
+def test_only_opencode_train_rollouts_that_are_still_ok_are_checked() -> None:
+    two = lambda **kw: result(conversation("agent", 3, "a"), conversation("agent", 3, "b"), **kw)  # noqa: E731
+    for harness in ("pi", "terminus-2", ""):  # the Pi path is unchanged
+        unchanged = two()
+        assert oc.reject_multi_root(unchanged, harness) is None and unchanged.ok and unchanged.findings == []
+    assert (
+        oc.reject_multi_root(two(rollout_type="eval"), "opencode-v2") is None
+    )  # nothing is trained from an eval rollout
+    failed = two(ok=False)
+    assert (
+        oc.reject_multi_root(failed, "opencode-v2") is None and failed.findings == []
+    )  # already failed: no second reason
+    assert oc.reject_multi_root(two(), "opencode") is not None  # v1 too
+    one = result(conversation("agent", 3), conversation("discarded", 2, "x"))
+    assert oc.reject_multi_root(one, "opencode-v2") is None  # a discarded retry is not a second thread
+
+
+def test_with_openenv_installed_the_real_models_refuse_to_train_a_rejected_rollout() -> None:
+    models = pytest.importorskip("openenv.harbor.models")
+    contract = pytest.importorskip("openenv.harbor.contract")
+    seams = pytest.importorskip("openenv.harbor.seams")
+    real = models.HarborRolloutResult(
+        harness="opencode-v2",
+        conversations=[models.HarborConversation(root_id=r, role="agent", n_turns=3) for r in ("a", "b")],
+    )
+    assert oc.reject_multi_root(real, "opencode-v2") and not real.ok
+    with pytest.raises(ValueError, match="fatal validation findings"):
+        contract.to_training_trace(real)
+    # Against OpenEnv's own v1 seam: the same model name and provider block, plus the v2 deny policies.
+    v2 = oc.make_seam(seams.Seam, seams.OPENCODE_PROVIDER)
+    ask = {"base_url": "http://x:1", "session": "s", "model": "Qwen/Qwen3.8-27B", "training": True}
+    name, kwargs, env, proc = v2.resolve(**ask)
+    name1, kwargs1, env1, proc1 = seams.SEAMS["opencode"].resolve(**ask)
+    assert (name, env, proc) == (name1, env1, proc1) and name.startswith("intercepted/")
+    assert kwargs["opencode_config"]["provider"] == kwargs1["opencode_config"]["provider"]
+    assert kwargs["opencode_config"]["policies"] == oc.deny_policies()
+    assert "policies" not in kwargs1["opencode_config"]  # v1 uses `tools` instead

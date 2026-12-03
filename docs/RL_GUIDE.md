@@ -105,6 +105,19 @@ real ones, and runs each staged task with Harbor's `oracle` (solve.sh) or `nop` 
 nop reward 0, with `verifier_failed` and `forbidden` 0 and no exception (a broken verifier scores 0 and must not pass as a nop). It needs no GPU and no model
 endpoint. The staged directory is copied to `OUT/staged` first and never modified; the script adds `solution/` to the copy.
 
+### OpenCode v2 rollouts (code only, not yet run on a model)
+
+OpenEnv 0.14.0 has a seam for OpenCode v1 only. `serve_openenv.py` registers `opencode-v2` (`training/opencode_v2.py`): the same provider block as v1 under a provider that is not
+named `openai`, and, when training, hard-deny policies for `task`, `question`, `webfetch` and `websearch` (v1's `tools` switch does not exist in v2; the tool ids were read from the
+2.2.7 binary and the policy form from Harbor's `disable_web_search`). `OPENENV_HARBOR_AGENT_VERSIONS` pins `opencode-v2` to 2.2.7. Its status is `untested`: no OpenCode rollout has gone through the
+server yet, and one staged task has one harness image, so stage OpenCode tasks with `--harness configs/harnesses/opencode-v2-noweb.yaml` in a directory of their own.
+
+**Capture check.** OpenEnv keeps auxiliary calls (session titles) out of the training turns. A train rollout of an OpenCode harness whose *agent* turns come from more than one conversation
+root (a compaction replaces the history by a summary, or a subagent runs) is marked unusable by `reject_multi_root`: a `[FATAL multi_root_agent_capture]` finding and `ok=False`. The existing path
+then drops it: `wait_for_completion` returns 1, `to_training_trace` refuses a capture with fatal findings, and the trainer scores the rollout as unscorable, never as 0. The Pi path is not
+touched. A rejected rollout is a lost sample (the group baseline excludes it); the server log says why. Compaction cannot be switched off from here (its option was not found), so the rate of
+rejections is the thing to read in the first real rollouts.
+
 ### Screening on two engines (S2)
 
 The screening (`MODE=screen run_grpo_swe.sh`) is the base policy only, so it needs no LoRA admin path and can go straight to an engine
