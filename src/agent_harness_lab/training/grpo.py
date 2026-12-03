@@ -416,8 +416,8 @@ def in_flight(rows: Iterable[Mapping[str, Any]], start: float, end: float) -> tu
     A `rollouts.jsonl` row has `time` (when the rollout finished) and `wall_s` (how long it ran), so it ran
     from `time - wall_s` to `time`, clipped to the window. The mean is the summed run time over the window's
     length. TRL's `rollout/concurrency` is not used: it is sampled after a group finishes, when nothing
-    runs, so it reads 0.0 or is absent in S0 and S3. A rollout still running at `end` is not in the file yet when the
-    trainer asks, so its numbers are a slight under-estimate there.
+    runs, so it reads 0.0 or is absent in S0 and S3. A rollout still running at `end` is not in the file yet
+    when the trainer asks, so its numbers are a slight under-estimate there.
     """
     spans = []
     for row in rows:
