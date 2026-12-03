@@ -42,7 +42,7 @@ never committed.
 | #7 | RL pilot rung 5 record | `11dfdbe` |
 | #8 | devbench hard tier (10 tasks) | `bf71b2d` |
 | #9 | Flash-Next feasibility note | `cc92fa4` |
-| #10 | Environment status after the lab outage | `8259fcb` |
+| #10 | Environment status and run notes | `8259fcb` |
 | #11 | Paired analysis of the first hard-tier evaluation | `63fa7a2` |
 | #12 | Record `hard-r2` | `054de3a` |
 | #13 | `sandbox_network: inference_only` (default): evaluation sandboxes cut off from the internet | `6f0bc81` |
