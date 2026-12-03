@@ -255,9 +255,12 @@ many versions old.
 - `out/<name>/rollouts.jsonl` has one row per rollout. Besides the reward and the verifier's flags it says **why the agent stopped** (`ended_on`): `agent_timeout`, `context_limit` (vLLM answered 400 because the prompt plus the output exceeded the
   served context; OpenEnv's capture proxy ends the rollout with a budget stop and records `context_budget_exhausted`, and Harbor grades what the agent had done), `call_limit` (the model-call budget: a budget stop, or as many turns as the limit), `agent_error` or `done`, with `n_turns`,
   `budget_stops` and `wall_s` from the same result. It is read from OpenEnv's rollout result by the exception type and the fixed beginnings of OpenEnv's own findings, never from text the agent could have written; logging a step cannot stop a run (an error there is logged and ignored).
-- Each row also has `dispatch` (seconds since the epoch, taken when the factory is asked for the rollout's session, before the sandbox is started) and, when the
-  result carries a `wall_s`, `overhead_s` = (`time` - `dispatch`) - `wall_s`: what lies between the dispatch and the result besides OpenEnv's own clock inside the
-  rollout. It lets one split TRL's `rollout/duration_s` from the agent's `wall_s`; it changes no rule.
+- Each row also has `dispatch` (seconds since the epoch, taken when the factory is asked for the rollout's session, before the sandbox is started), `close_s` (how long closing
+  the session took: the sandbox teardown) and, when the result carries a `wall_s`, `overhead_s` = (`time` - `dispatch`) - `wall_s`. The row is **written when the session has been closed**, so `time`
+  is after the teardown; the ledger still counts the verdict at `verify`, so no stop rule waits for it. A rollout whose session is never closed has a verdict but no row.
+  `overhead_s` therefore covers: the sandbox start-up (counted from before the session exists), whatever the server's own clock inside the rollout body did not (admission, the verifier's
+  start-up, collecting the result) and the teardown (`close_s`). It does **not** cover the short gap between TRL creating the rollout's task and our factory being called, or TRL's own
+  work after our `close` returns, so it is a little below TRL's `rollout/duration_s` minus `wall_s`. A negative `overhead_s` means the dispatch time is wrong. It changes no rule.
 - The duration stop reads TRL's `rollout/duration_s`, which is **per rollout**, measured from the moment the trainer dispatched it to the moment it got the result, but **logged as a gauge: the mean of the rollouts that finished in that logging window**, not a median and not a group value. The stop takes the median of the
   last three logged values. In S3b that was 238, 614 and 771 s for steps 2, 4 and 5 against a `wall_s` median of 256 s, so the stop reads a larger and noisier number than `wall_s`.
 - After every optimiser step the trainer logs `step N: step_s=... median_so_far=...` (the step time includes the wait for rollouts), a warning when a step takes more than twice the median of the steps before it (log only, never a stop), and

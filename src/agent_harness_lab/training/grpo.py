@@ -568,33 +568,40 @@ class LedgeredSession:
         self._lock = threading.Lock()
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
+        self._row: dict[str, Any] | None = None
 
     def _finish(self, status: str, verdict: bool | None, **row: Any) -> bool:
-        """The one outcome of this rollout, counted by the ledger (`verdict` None: not counted, the trainer is
-        stopping) and logged with a `status`. Later calls do nothing."""
+        """The one outcome of this rollout: counted by the ledger now (`verdict` None: not counted, the
+        trainer is stopping) and kept as the row to log, which `close` writes once the session is torn
+        down. Later calls do nothing."""
         with self._lock:
             if self._recorded:
                 return False
             self._recorded = True
         if verdict is not None:
             self._ledger.record(verdict, verifier_failed=bool(row.get("verifier_failed")))
-        # `dispatch`: when the factory was asked for this rollout's session, nearest to TRL's own `t_dispatch`
-        # (TRL's `rollout/duration_s` counts from there). `overhead_s`: what lies between the dispatch and
-        # the result besides the server's own clock, (time - dispatch) - wall_s.
-        timing: dict[str, Any] = {"dispatch": round(self._dispatched, 1)}
+        self._row = {
+            "status": status,
+            "task_index": getattr(self._session, "_task_index", None),
+            "harness": getattr(self._session, "_harness", None),
+            "exit_code": self._exit_code,
+            **row,
+        }
+        return True
+
+    def _flush(self, close_s: float) -> None:
+        """Write the row, after the inner session has been closed. `dispatch`: when the factory was asked for
+        this rollout's session, nearest to TRL's own `t_dispatch` (TRL's `rollout/duration_s` counts from
+        there). `close_s`: how long closing the session took (the sandbox teardown). `overhead_s`: what lies
+        between the dispatch and this row besides the server's own clock, (time - dispatch) - wall_s, teardown
+        included. A negative `overhead_s` means the dispatch time is wrong (taken after the rollout began)."""
+        row, self._row = self._row, None
+        if row is None:
+            return
+        timing: dict[str, Any] = {"dispatch": round(self._dispatched, 1), "close_s": round(close_s, 1)}
         if isinstance(row.get("wall_s"), (int, float)):
             timing["overhead_s"] = round(time.time() - self._dispatched - row["wall_s"], 1)
-        self._ledger.log(
-            {
-                "status": status,
-                "task_index": getattr(self._session, "_task_index", None),
-                "harness": getattr(self._session, "_harness", None),
-                "exit_code": self._exit_code,
-                **timing,
-                **row,
-            }
-        )
-        return True
+        self._ledger.log({**row, **timing})
 
     def wait_for_completion(self, *args: Any, **kwargs: Any) -> int:
         try:
@@ -662,7 +669,11 @@ class LedgeredSession:
             )
         else:
             self._finish("closed", None)  # closed before the rollout ended: the trainer is stopping
-        self._session.close()
+        started = time.time()
+        try:
+            self._session.close()
+        finally:  # the row is written even if the teardown raises
+            self._flush(time.time() - started)
 
     def fetch_training_trace(self, *args: Any, **kwargs: Any) -> Any:
         return self._session.fetch_training_trace(*args, **kwargs)
