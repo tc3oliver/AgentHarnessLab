@@ -550,6 +550,24 @@ def test_grad_accum_is_a_bounded_override_that_trl_args_and_plan_json_carry() ->
     )
 
 
+def test_grad_accum_6_is_accepted_and_the_concurrency_check_reads_the_first_two_steps() -> None:
+    assert grpo.run1_from_env({"GRAD_ACCUM": "6"})[0].gradient_accumulation_steps == 6
+    rows = [
+        {"loss": 0.1},
+        {"rollout/concurrency": "8"},
+        {"rollout/concurrency": 10.0},
+        {"rollout/concurrency": 16},
+    ]
+    assert grpo.first_steps_concurrency(rows) == 9.0  # the first two rows that carry it, strings allowed
+    assert grpo.first_steps_concurrency(rows[:2]) is None  # only one so far
+    report = grpo.concurrency_report(rows, replace(Run1(), gradient_accumulation_steps=4))
+    assert report is not None and report[1] and "GRAD_ACCUM=6" in report[0]
+    high = grpo.concurrency_report([{"rollout/concurrency": 16}, {"rollout/concurrency": 14}], Run1())
+    assert high is not None and not high[1] and "restart" not in high[0]
+    again = grpo.concurrency_report(rows, replace(Run1(), gradient_accumulation_steps=6))
+    assert again is not None and again[1] and "do not restart again" in again[0]
+
+
 def test_max_concurrent_rollouts_may_only_be_lowered_and_is_recorded() -> None:
     plan, overrides = grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "10"})
     assert overrides == {"max_concurrent_rollouts": 10} and plan.max_concurrent_rollouts == 10

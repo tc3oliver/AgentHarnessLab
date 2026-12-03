@@ -37,6 +37,7 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 from agent_harness_lab.training.grpo import (
     RewardLedger,
     StepClock,
+    concurrency_report,
     ledgered,
     log_step,
     run1_from_env,
@@ -107,6 +108,7 @@ class PlanStop(TrainerCallback):
     def __init__(self, out):
         self.out, self.started = out, time.monotonic()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
+        self.concurrency_reported = False
         self.clock = StepClock()  # step time per step, and a warning for a slow one (log only, never a stop)
 
     def on_step_begin(self, args, state, control, **kwargs):
@@ -132,6 +134,11 @@ class PlanStop(TrainerCallback):
             control.should_save = True
 
     def on_log(self, args, state, control, logs=None, **kwargs):
+        if not self.concurrency_reported:
+            report = concurrency_report(state.log_history, RUN)
+            if report:  # once, after the first two steps that carry rollout/concurrency
+                self.concurrency_reported = True
+                (logging.warning if report[1] else logging.info)("%s", report[0])
         self._check(state, control)
 
     def on_step_end(self, args, state, control, **kwargs):

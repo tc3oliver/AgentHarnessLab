@@ -232,12 +232,19 @@ group's 8 samples took 3 to 4 steps to consume (2 to 3 samples fit one 65536-tok
 (about 19 of 56 samples). A group whose rewards were all equal gave no sample and no tokens. Result: 8 steps in 56 minutes.
 
 `GRAD_ACCUM=<1..8>` sets `gradient_accumulation_steps` (default 1, the pre-registered value; allowed without `SMOKE=1`; written to
-`plan.json` under `plan` and `overrides`). With 4 the lookahead is 262,144 tokens: group A in flight is 200k, so group B may start; with both in flight the
-estimate is 400k and a third waits. That is 16 rollouts in flight. One step then takes 4 micro-batches (about one group of samples), each still one
-row of at most 65536 tokens, so memory per micro-batch is unchanged; staleness stays at most 1 and the drop rate falls. If the mean tokens
-per rollout rises above about 32k (8 * 32k = 262k) the second group is blocked again: use 5 (327k). Watch `rollout/concurrency` (16 expected),
-`sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness` instead also raises the lookahead, but it needs
-`--max-loras` of `max_staleness + 2` on the engine (the run script requires 4) and accepts samples up to that many versions old.
+`plan.json` under `plan` and `overrides`). The formula above is only the first lookahead. **After every optimiser step TRL resets it to
+`max(max_staleness, 1)` times the tokens that step consumed** (`async_grpo_trainer.py`, end of `training_step`), which is `GRAD_ACCUM` rows
+filled to about 0.7 to 0.8 of 65,536 (S3's `batch/row_fill_frac`). So GA 4 is about 190k to 210k, roughly one group (200k): the second group
+starts only when the queue has been drained a little, and 1 to 2 groups run. GA 6 is about 290k to 315k: group A in flight is 200k, so B starts;
+with both in flight the estimate is 400k and a third waits, which is 16 rollouts. One step is then 6 micro-batches (about one and a half groups of
+samples), each still at most 65,536 tokens, so memory per micro-batch is unchanged. If the mean tokens per rollout rises above about 36k, GA 6
+blocks the second group too: use 8.
+
+The trainer logs `mean rollout/concurrency over the first 2 steps` once after step 2 (a warning when it is below 12), and
+`scripts/rl/concurrency_check.py $EXP/out/<name>` prints the same from `log_history.json` and exits 1 below 12. Amendment 8's rule: below 12
+with GA under 6, restart once with `GRAD_ACCUM=6`. Also watch `sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness`
+instead also raises the lookahead, but it needs `--max-loras` of `max_staleness + 2` on the engine (the run script requires 4) and accepts samples up to that
+many versions old.
 
 ## What S3 logs besides the trainer's own log
 

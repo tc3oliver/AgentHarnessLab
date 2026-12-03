@@ -403,6 +403,44 @@ class StepClock:
         return line, warning
 
 
+CONCURRENCY_KEY = "rollout/concurrency"
+MIN_MEAN_CONCURRENCY = 12.0
+"""Amendment 8: a mean `rollout/concurrency` below this over the first two logged steps means the generator
+is not keeping two groups in flight (TRL sets the allowance after each step from that step's consumed tokens)."""
+RESTART_GRAD_ACCUM = 6
+
+
+def first_steps_concurrency(history: Sequence[Mapping[str, Any]], steps: int = 2) -> float | None:
+    """Mean `rollout/concurrency` of the first `steps` logged rows that carry it; None until there are so many."""
+    values: list[float] = []
+    for row in history:
+        try:
+            values.append(float(row[CONCURRENCY_KEY]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if len(values) == steps:
+            return sum(values) / steps
+    return None
+
+
+def concurrency_report(history: Sequence[Mapping[str, Any]], run: Run1) -> tuple[str, bool] | None:
+    """The line to log once two steps carry `rollout/concurrency` and whether it is below the threshold, else None."""
+    mean = first_steps_concurrency(history)
+    if mean is None:
+        return None
+    low = mean < MIN_MEAN_CONCURRENCY
+    line = (
+        f"mean rollout/concurrency over the first 2 steps: {mean:.1f} (threshold {MIN_MEAN_CONCURRENCY:g}, "
+        f"max_concurrent_rollouts {run.max_concurrent_rollouts}, "
+        f"GRAD_ACCUM {run.gradient_accumulation_steps})"
+    )
+    if low and run.gradient_accumulation_steps < RESTART_GRAD_ACCUM:
+        line += f": below it, restart once with GRAD_ACCUM={RESTART_GRAD_ACCUM} (Amendment 8)"
+    elif low:
+        line += ": below it, and GRAD_ACCUM is already the restart value; do not restart again"
+    return line, low
+
+
 def log_step(clock: StepClock, out: str, step: int, step_s: float) -> None:
     """Log step N's time, the median so far, a warning for a slow step and how the rollouts so far ended
     (from `rollouts.jsonl`), and append a line to `step_times.jsonl`. Whatever goes wrong here (a full disk,
