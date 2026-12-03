@@ -1,9 +1,31 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and twice on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 3, 2026-12-03 (before any training)
+
+These follow from the baseline plan's Amendment 3, which changes the serving set-up. Hypothesis, hyperparameters, reward, band
+rule and the S3 stop conditions are **unchanged**.
+
+- **Serving.** All serving uses the new engines: `ROCM_AITER_FA` plus MTP speculative decoding with 3 tokens. S1, S2 and S4 use two
+  engines behind the proxy. S0 and S3 use one serving engine (the other GPU trains). Its `--max-model-len 65536`, LoRA hot-loading
+  and the safeguards are as before.
+  - **Hot-loading.** S0 checks that hot-loading an adapter works with speculative decoding on.
+  - **Fallback.** If hot-loading fails with MTP, serving for S0 and S3 falls back to FA without MTP, and the fallback is recorded.
+    The rollouts are still sampled from the policy, because speculative decoding keeps the sampling distribution.
+  - **Logprobs.** S3's importance ratio uses the logprobs vLLM returns (`logprobs_mode: processed_logprobs`). With speculative
+    decoding these must still be the target model's, and this is not verified for this vLLM version. **New S0 gate:**
+    `sampling/sampling_logp_difference/mean` ≤ 0.02 (pilot about 0.007) and `importance_sampling_ratio/max` ≤ 10 (pilot at
+    most 4.47) on every S0 step. Otherwise serving falls back to FA without MTP and S0 is repeated.
+  - **Concurrency on one engine.** S3 puts 16 rollouts on one engine, a load that was never measured with MTP (FA alone gave
+    13 tok/s per stream at 16 in flight). S0 is expected to lower `max_concurrent_rollouts`, and it may only lower it.
+- **Costs.** r is trials or rollouts per hour **per serving GPU**. The cost formula, cap and cut order are unchanged.
+- **S0 limits.** `SMOKE=1` (3 training steps, then stop). Container wall limit `LIMIT=10800` s.
+  - The 3 h limit is a ceiling for a hang, not the estimate. S0 stays estimated at 1.0 GPU-hours.
+  - If S0 takes longer than 1 h, its actual GPU-hours go into the cap prediction before S3. S3 is not shortened to pay for it.
 
 ## Amendment 2, 2026-12-03 (before any training)
 
