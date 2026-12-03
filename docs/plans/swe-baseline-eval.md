@@ -14,7 +14,7 @@ SWE-smith-py repositories, 0 of the 9 SWE-Gym ones). Hypotheses, criteria, sampl
 - **Stratum B: 83 -> 68 tasks of 5 repositories** (pyparsing removed, nothing replaces it: the validation split has only 6 repositories);
   selection `e693ae89…`, `tasks_hash` `sha256:7593482fc71472ea7e45343de70c955d85443c3c01ca4f204dfd90efa3e3fbeb`.
 - **Trials:** per condition 141 x 2 + 68 x 1 = 350, **700 in all** (was 730). Where this document says 730 for S1, read 700; the cost
-  formula of G0 becomes (700 + 420 + 700) / r + 5.0 GPU-hours, still against the 32 GPU-hour cap (r >= 67 per hour).
+  formula of G0 becomes (700 + 420 + 700) / r + 5.0 GPU-hours, still against the 32 GPU-hour cap (r >= 68 per hour).
 - **Leak gate (new):** all 349 tasks the plans use (A 141, B 68, pools 80 + 60) were checked one by one in their own image (copies of the
   package and the fixed lines anywhere outside the repository) and are clean. **Any other task must pass the same check before it is used**
   (pool extension, re-draws). The 13,219 tasks whose patch touches `src/` keep the older purge in their Dockerfiles until the next dataset
