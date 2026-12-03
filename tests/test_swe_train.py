@@ -1107,7 +1107,7 @@ def test_a_hidden_test_whose_content_is_a_tracked_file_is_flagged_under_any_name
     leak = load("leak_check")
     other = NEW_FILE.replace("x = 1", "y = 9")
     assert len(MEANINGFUL) >= leak.MIN_TEST_BYTES and leak.informative(MEANINGFUL.encode())
-    assert not leak.informative(b"# @package hydra\n") and not leak.informative(b"x = 1\n" * 100)
+    assert not leak.informative(b"# @package hydra\n") and leak.informative(b"x = 1\n" * 100)
     repo, task = leak_task(tmp_path / "t1", other, {"test_new.py": MEANINGFUL}, {"a/old_name.py": MEANINGFUL})
     problems = leak.check(str(task), repo=str(repo), scan=False)["problems"]
     assert "hidden test content test_new.py is the tracked file at a/old_name.py" in problems

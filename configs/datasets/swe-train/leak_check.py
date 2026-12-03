@@ -122,9 +122,9 @@ MIN_TEST_BYTES = 256
 
 
 def informative(data):
-    """Whether hidden test content says something: a few hundred bytes of Python with a test in it. A one-line
-    YAML header or an empty-ish `__init__.py` is shared by many files and says nothing."""
-    return len(data) >= MIN_TEST_BYTES and (b"def test" in data or b"class Test" in data)
+    """Whether hidden content says something: a few hundred bytes or more (a test, a golden file, an expected
+    output). A one-line YAML header or an empty-ish `__init__.py` is shared by many files and says nothing."""
+    return len(data) >= MIN_TEST_BYTES
 
 
 def hidden_files(task):
