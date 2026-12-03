@@ -2,7 +2,7 @@
 
 Date: 2026-11-26. devbench is a **development benchmark** for decisions inside this project (decision
 [0007](../DECISIONS/0007-development-benchmark.md)). It is not SWE-bench and not a held-out test set, and its
-numbers must not be reported as either. Run directories are under `/data3/users/oliver/experiments/agentlab/devbench/`,
+numbers must not be reported as either. Run directories are under `devbench/` of the experiments directory,
 outside git. Trial-level results (`results.jsonl`), manifests, Harbor logs and the request log are there; analysis
 tables are in `analysis/` (script `analysis/analyze.py`).
 
@@ -49,13 +49,13 @@ Checks before model runs:
 | Item | Value |
 |---|---|
 | Model | `Qwen/Qwen3.8-27B@37561816e66b`; adapter `harness-hub/Qwen3.8-27B-pi-adapted@41396a9f14d9` (LoRA module `pi-adapted`) |
-| Serving | vLLM 0.33.0 ROCm (`vllm/vllm-openai-rocm@sha256:4fcd39b7…`), one MI325X (GPU 5), bf16, max length 131072, prefix caching, LoRA enabled in every run |
+| Serving | vLLM 0.33.0 ROCm (`vllm/vllm-openai-rocm@sha256:4fcd39b7…`), one MI325X, bf16, max length 131072, prefix caching, LoRA enabled in every run |
 | Sampling | temperature 0.8, top_p 1.0, top_k 20, thinking off |
 | Harnesses | Pi 1.5.2 (100 turns), OpenCode 2.2.7 (`opencode-v2`), prebuilt harness images |
 | Runner | Harbor 0.27.0, 4 trials at a time, 1800 s per trial, seed 0, 3 attempts per task |
 | Verifier | v4 (commit `6045cb6`): pristine tests restored, isolated interpreter, shadow-module check, `min_passed` |
 | Monitoring | pass-through proxy logging every request's timing and tokens, joined to trials by container IP; engine and GPU sampler |
-| Isolation | no other Docker or GPU work on the host's test GPUs during runs; production GPUs 0-3 untouched |
+| Isolation | no other Docker or GPU work on the test GPU during runs |
 
 | Run | Condition | Config hash | Code | Wall time |
 |---|---|---|---|---|
@@ -193,7 +193,7 @@ backend, not by the harness, LoRA or tool latency ([COMPATIBILITY.md](../COMPATI
   a module shadowing `unittest`).
 - **Compatibility:** Pi has no command timeout. OpenCode 2.2.7 offers a Web Search tool that ends non-interactive runs.
   Harbor 0.27.0 misclassified one such end as `ApiRateLimitError` and passes the endpoint API key on the
-  `docker compose` command line (visible to `ps` on a shared host). Details in
+  `docker compose` command line (visible to `ps` on a multi-user host). Details in
   [COMPATIBILITY.md](../COMPATIBILITY.md#harness-behaviour-seen-on-devbench-pi-152-opencode-227-harbor-0270).
 
 ## Is RL training ready?

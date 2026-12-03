@@ -1,7 +1,7 @@
 # Stratum B (SWE-smith validation, one attempt) of the SWE validation sample, Pi, adapter (LoRA pi-adapted). Pre-registered in docs/plans/swe-baseline-eval.md.
 # Run base and adapter at the same time against one server, n_concurrent 8 each (16 in flight; the GPU is shared, see the plan). Needs: prebuilt images
 # for the sample's tasks (agentlab images), Harbor 0.27.0 (set runner.command to its executable), the monitoring proxy
-# on :8100 in front of vLLM on :8110, GPU amd-smi 5 only.
+# on :8100 in front of vLLM on :8110, one GPU only.
 kind: eval
 name: swe-baseline-b-adapter
 seed: 0

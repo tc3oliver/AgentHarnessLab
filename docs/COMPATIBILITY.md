@@ -94,7 +94,7 @@ network: the high values were measured during a 55.6 GB download on the same hos
 ## Serving: attention backend and long-context decode (vLLM 0.33.0 ROCm, Qwen3.8-27B)
 
 Measured 2026-11-26 on one MI325X, streamed, 400 output tokens, one request at a time; raw numbers and the script
-are in `/data3/users/oliver/experiments/agentlab/devbench/perf-attn/` (not in git), summarised in the
+are in `devbench/perf-attn/` of the experiments directory (not in git), summarised in the
 [devbench report](reports/devbench-benchmark.md#performance).
 
 | Prompt tokens | Default `ROCM_ATTN` (decode tok/s) | `--attention-backend ROCM_AITER_UNIFIED_ATTN` |
@@ -130,5 +130,5 @@ are in `/data3/users/oliver/experiments/agentlab/devbench/perf-attn/` (not in gi
   agent failures. Use
   `configs/harnesses/opencode-v2-noweb.yaml` (Harbor's `disable_web_search`), decision 0010.
 - **Harbor 0.27.0 passes the endpoint API key as `docker compose exec -e OPENAI_API_KEY=...` on the command
-  line**, so other users of a shared host can read it with `ps`. Use a key that only works on the local endpoint,
+  line**, so other users of the host can read it with `ps`. Use a key that only works on the local endpoint,
   and rotate it after shared-host runs.

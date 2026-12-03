@@ -143,7 +143,7 @@ Open:
 - The throughput drop in long generations and the Triton fallback (section 5); no link between them is shown.
 
 Cleanup: vLLM container removed and GPU memory back to idle, no `ahl-*` container or network left. Model, adapter, logs and images (`agentlab/*`) are kept.
-The production stack stayed up throughout. Its LiteLLM gateway is off by design (its README) and was not touched.
+No other service on the machine was touched.
 
 ## 9. Next task
 

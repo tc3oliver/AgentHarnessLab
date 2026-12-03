@@ -1,7 +1,7 @@
 # Research progress log
 
 A running log, newest first. Every result names its run directory (under
-`/data3/users/oliver/experiments/agentlab/`, not in git), config and commit. Large logs, checkpoints and weights are
+`$AGENTLAB_EXPERIMENTS_DIR`, not in git), config and commit. Large logs, checkpoints and weights are
 never committed.
 
 ## Current state (2026-11-26)
@@ -15,19 +15,14 @@ never committed.
 
 ## Environment status (2026-12-02)
 
-- **No GPU is reserved for this project any more.** The lab host (MI300X) died on 2026-11-26 and the team services moved
-  to mi325, so its GPUs are shared. Before serving, pick an idle GPU (`rocm-smi --showuse --showmemuse`) and pass its
-  render node as `RENDER`; `scripts/serve_vllm_rocm.sh` still refuses a GPU holding more than 1 GB. Current owners and
-  the index to render node table: `~/HOST.md` on the host. GPU numbers here are
-  amd-smi indices (amd-smi 4 and 5 are HIP 5 and 7, renderD168 and renderD184). GPUs 0-3 are production: never use
-  them. GPUs 6 and 7 run mct-ai-stack and another team's services: ask the host owner first. As of 2026-12-02 GPUs 4
-  and 5 are not used by anyone else (the diarization worker moved to GPU 7 that day); `hard-r2` finished and GPU 5
-  was released the same day. Check before every run.
-- **`docker0` (172.17.0.1) was missing on mi325 after the move and was recreated on 2026-12-02**; plain `docker run`
-  and `BRIDGE=1` work again. If Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
-- **Left over from 2026-11-26, cleaned up on 2026-12-02:** the old monitoring proxy and sampler were stopped, the
-  `-wt-devbench` worktree is back on `origin/main`, and `agentlab-vllm` was started again on GPU 5 (renderD184, checked
-  idle) for `hard-r2`, then stopped with its proxy and sampler when the runs ended.
+- **No GPU is reserved for this project.** Before serving, pick an idle GPU (`rocm-smi --showuse --showmemuse`) and pass
+  its render node as `RENDER`; `scripts/serve_vllm_rocm.sh` refuses a GPU holding more than 1 GB. Use GPUs that no
+  other workload uses, check again before every run, and never use servers that others depend on. Host-specific notes
+  (GPU index to render node tables, who uses what) are not kept in this repository.
+- **Docker bridge:** Harbor sandboxes and `BRIDGE=1` need the default bridge (`docker0`, normally 172.17.0.1). If
+  Harbor sandboxes fail with `bridge docker0 failed`, check `ip link show docker0` first.
+- **Cleanup after runs:** stop the monitoring proxy and sampler and the vLLM container when a run ends, and keep
+  worktrees on `origin/main` between experiments.
 - **Open decisions for the project owner:**
   - a training set with a licence cleared for training. The licence questions on the scale800 and termgrade
     dataset pages (opened 2026-11-25) have no answer as of 2026-12-02;
@@ -92,8 +87,8 @@ never committed.
   at most twice that of `hard-r2` (216 s). "Timeouts" means trials that hit the 1800 s limit whatever their outcome, the stricter count (clarification written 14:26 UTC,
   before any relaunch result was read; the threshold is unchanged).
   - **First attempt, stopped:** started 09:51:08 UTC (`runs/hard-r4-aborted-sigterm`, `runs/hard-r4-adapter-aborted-sigterm`). Both processes got SIGTERM
-    (rc 143, `logs/hard-r4*-aborted-sigterm.time`) at 10:30:08 UTC. Another agent ran `pkill -TERM -f "agentlab eval -c"` to stop its own oracle run and the
-    pattern matched these processes (the "Restart" section of `hard-r4.PLAN.md`); the project's code did not send it.
+    (rc 143, `logs/hard-r4*-aborted-sigterm.time`) at 10:30:08 UTC. An external SIGTERM, sent to stop an unrelated process whose
+    command line matched, hit these processes (the "Restart" section of `hard-r4.PLAN.md`); the project's code did not send it.
     31 base and 36 adapter trials had finished (30 and 33 solved; median 317 s and 232 s). That is a part of the run, not analysed, and not pooled.
   - **Relaunched** 2026-12-02 14:18 UTC (`runs/hard-r4`, `runs/hard-r4-adapter`, the same configs and code).
   - **Result (relaunch finished 16:31 UTC base, 15:56 UTC adapter): INVALID by the gate** (`hard-r4.PLAN.md`, "Result"). Base: 100 trials, 0 infra errors, 4 reached
@@ -154,7 +149,7 @@ never committed.
 - **Not safe for RL at first** (docs/DATASETS.md): the answer was readable from git history in the images, and the Dockerfiles and verifiers used the network. PR #21 rebuilt the sets (no
   answer in the image, graded in a separate no-network container); the split was drawn again with the same seed: SWE-Gym 1,790 tasks / 9 repositories (validation 141 of dask/dask), SWE-smith-py
   36,590 / 106 (validation 2,758 of 6 repositories, no dask). Hashes and counts of the first build in this entry's earlier numbers (2,438, 46,778, 145, 3,346) are void.
-- **Plans (PR #17, amended by #22):** `docs/plans/swe-baseline-eval.md` and `swe-grpo-run1.md`, not run yet; GPUs 4 and 5 only; the full plan is estimated at 26 GPU-hours (25.9) with a hard cap of 32.
+- **Plans (PR #17, amended by #22):** `docs/plans/swe-baseline-eval.md` and `swe-grpo-run1.md`, not run yet; two GPUs only; the full plan is estimated at 26 GPU-hours (25.9) with a hard cap of 32.
 
 ### 2026-12-02: devbench hard tier, Pi base vs adapter with 10 attempts (`hard-r2`)
 
@@ -162,7 +157,7 @@ never committed.
   per-task solve rate on the hard tier. Success: lower bound of the paired 95% CI above 0.
 - **Runs:** `devbench/runs/hard-r2` (base) and `devbench/runs/hard-r2-adapter` (LoRA `pi-adapted`), configs
   `cfg/hard-r2.yaml` and `cfg/hard-r2-adapter.yaml` (as `hard-r1*` with 10 attempts and Pi only). Code `cc92fa4`,
-  dataset `devbench-hard` (`sha256:14d0ac9f…`). Both ran on one vLLM server on GPU 5 (AITER), 4 concurrent trials
+  dataset `devbench-hard` (`sha256:14d0ac9f…`). Both ran on one vLLM server on the serving GPU (AITER), 4 concurrent trials
   each: base 02:27-04:21 UTC, adapter 02:28-04:56 UTC (its last 35 minutes alone). 200/200 trials, 0 infra or verifier errors.
 
 | Pi 1.5.2 with | Solved / 100 | Rate (Wilson 95%) | Input/output tokens per trial (median) | Tool calls, solved (median) | Agent s (median) | Tokens per solved (all trials' tokens / solved) | Timeouts |
@@ -206,7 +201,7 @@ never committed.
   `devbench/runs/hard-r1-adapter` (Pi with LoRA `pi-adapted`, `cfg/hard-r1-adapter.yaml`). Dataset `devbench-hard`
   (`sha256:14d0ac9f…`), 10 tasks × 3 attempts per condition, 90 trials, 0 infra or verifier errors. Code `bf71b2d` and
   `92aa996`; nothing under `benchmarks/`, `configs/`, `src/` or `examples/` differs between the two. One vLLM server
-  on GPU 5 (AITER, the adapter loaded in both runs). Analysis: `devbench/analysis/analyze.py`, plus a per-task paired
+  on the serving GPU (AITER, the adapter loaded in both runs). Analysis: `devbench/analysis/analyze.py`, plus a per-task paired
   bootstrap (10,000 resamples over tasks) and a sign test.
 
 | Condition | Solved of 30 attempts | Solve rate (Wilson 95%) | Input/output tokens per trial (median) | Tool calls, solved (median) | Timeouts |
@@ -231,7 +226,7 @@ never committed.
 
 ### 2026-11-26: Flash-Next feasibility probes (Phase D)
 
-Full note: [flash-next-feasibility.md](flash-next-feasibility.md). GPU 6, artifacts in `flashnext/`.
+Full note: [flash-next-feasibility.md](flash-next-feasibility.md). One GPU, artifacts in `flashnext/`.
 - **Serving with LoRA:** works on one GPU, but only with the Triton FP8 MoE backend. With LoRA on, vLLM refuses the
   AITER MoE backend at startup.
   - An identity adapter matches the base model exactly (Δ logprob 0.0).
@@ -258,8 +253,8 @@ patches in 3 files each. They cover 5 repositories, 2 tasks each.
 
 ### 2026-11-26: RL pilot rung 5, three async GRPO steps through OpenEnv
 
-TRL 1.19.0 `HarnessAsyncGRPOTrainer` (image `agentlab-trainer:trl1.19.0-openenv0.14.0`) on GPU 4 with Qwen3.8-27B
-plus a fresh LoRA. Rollouts come from vLLM on GPU 5 through OpenEnv 0.14.0 (Pi harness, Docker sandbox, capture proxy
+TRL 1.19.0 `HarnessAsyncGRPOTrainer` (image `agentlab-trainer:trl1.19.0-openenv0.14.0`) on the trainer GPU with Qwen3.8-27B
+plus a fresh LoRA. Rollouts come from vLLM on the serving GPU through OpenEnv 0.14.0 (Pi harness, Docker sandbox, capture proxy
 on the Docker bridge as in rung 4). Script and log: `rl/grpo-pilot/` (`grpo_pilot.py`, `run.sh`, `pilot.log`).
 Adapters and `log_history.json`: `rl/adapters/grpo-pilot/`. OpenEnv server log: `rl/openenv/serve.log`.
 
@@ -309,7 +304,7 @@ Adapters and `log_history.json`: `rl/adapters/grpo-pilot/`. OpenEnv server log: 
 
 ### 2026-11-26: RL pilot rung 4, one OpenEnv Pi rollout with token capture
 
-OpenEnv 0.14.0 (resolves Harbor 0.25.0) in its own venv, Docker sandbox, vLLM on GPU 5 with
+OpenEnv 0.14.0 (resolves Harbor 0.25.0) in its own venv, Docker sandbox, vLLM on the serving GPU with
 `--return-tokens-as-token-ids --logprobs-mode processed_logprobs` (AITER backend). Data: this repository's smoke
 task `ahl-csv-aggregate` (Apache-2.0). Training sources (scale800, termgrade) stay blocked on their licence
 questions (DATASETS.md), and devbench is never trained on. Output `rl/openenv/rollout-pi-0.json`.
@@ -319,7 +314,7 @@ questions (DATASETS.md), and devbench is never trained on. Output `rl/openenv/ro
   - reward 1.0, 4 turns, 72 s, capture level `tokens`;
   - 897 trainable tokens, each turn with prompt and completion token ids, per-token log-probs and a loss mask;
   - the ATIF trajectory check matches.
-- **Security fix needed for a shared host:** OpenEnv's capture proxy binds `0.0.0.0` (hard-coded in
+- **Security fix needed on a multi-user host:** OpenEnv's capture proxy binds `0.0.0.0` (hard-coded in
   `CaptureServer.start`), and `--expose direct` advertises `127.0.0.1`, which a Docker sandbox cannot reach.
   `rl/openenv/rollout_bridge.py` wraps the CLI. It binds the proxy and advertises it on the Docker bridge gateway
   (172.17.0.1), reachable from local containers but not from other machines, and refuses any expose mode other
@@ -328,7 +323,7 @@ questions (DATASETS.md), and devbench is never trained on. Output `rl/openenv/ro
 
 ### 2026-11-26: RL pilot rung 3, LoRA hot-load round trip, trainer to vLLM
 
-Trainer on GPU 4 (`rl/parity/lora_roundtrip.py`), vLLM on GPU 5 (AITER backend, `scripts/serve_vllm_rocm.sh` with
+Trainer on the trainer GPU (`rl/parity/lora_roundtrip.py`), vLLM on the serving GPU (AITER backend, `scripts/serve_vllm_rocm.sh` with
 the new `LORA_DIR`, which enables `/v1/load_lora_adapter`), sampling script `rl/parity/rt_vllm.py`. Adapters are in
 `rl/adapters/rt-step{1,2}`, not in git.
 
@@ -355,7 +350,7 @@ the new `LORA_DIR`, which enables `/v1/load_lora_adapter`), sampling script `rl/
 
 ### 2026-11-26: RL pilot rung 2, local FlashAttention and 27B LoRA steps up to 64k tokens
 
-GPU 4, image `agentlab-trainer:trl1.19.0`, no network. Scripts and outputs are in `rl/parity/`.
+the trainer GPU, image `agentlab-trainer:trl1.19.0`, no network. Scripts and outputs are in `rl/parity/`.
 
 - **Attention kernel:** TRL 1.19.0's tree attention fetches `kernels-community/aiter-flash-attn` from the Hub at
   run time, but the image has no `kernels` package. We use the image's own ROCm `flash_attn` 2.8.3 instead, with no
@@ -384,7 +379,7 @@ GPU 4, image `agentlab-trainer:trl1.19.0`, no network. Scripts and outputs are i
 ### 2026-11-26: RL pilot rung 1, kernel parity on gfx942
 
 Image `agentlab-trainer:trl1.19.0` (`rl/trainer-image/Dockerfile`: the vLLM 0.33.0 ROCm image plus
-`trl[peft]==1.19.0`, `peft==0.22.0`), GPU 4, no network. Script `rl/parity/kernel_parity.py`, output
+`trl[peft]==1.19.0`, `peft==0.22.0`), the trainer GPU, no network. Script `rl/parity/kernel_parity.py`, output
 `rl/parity/parity-gpu4.jsonl`.
 
 - **Hypothesis:** TRL's tree kernels give correct forward and backward results on MI325X at the model's shapes.
@@ -521,7 +516,7 @@ base vs adapter on smoke (no difference shown).
    ~~`hard-r2`, 10 attempts per task, Pi base vs adapter~~ (no difference in
    solve rate; the adapter uses about a third of the input tokens).
 2. Harness configs for rollouts (decision 0010): OpenCode web tools denied (`opencode-v2-noweb.yaml`); Pi unmodified.
-3. RL pilot (ran on GPUs 4 and 5; next time use any two idle GPUs, see Environment status):
+3. RL pilot (ran on two GPUs; next time use any two idle GPUs, see Environment status):
    - ~~kernel parity~~ (passed);
    - ~~27B LoRA steps at 16k, 32k and 64k tokens~~ (passed, 132 GB at 64k);
    - ~~LoRA hot-load round trip~~ (passed);

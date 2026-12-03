@@ -2,7 +2,7 @@
 
 Pre-registered 2026-12-02, before any run; amended the same day, still before any run (see the Amendment below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
-`/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`. The baseline this is compared with:
+`rl/grpo-swe/` of the experiments directory. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
 ## Amendment 2026-12-02 (before any run)
@@ -49,7 +49,7 @@ pool instead of 30%, and the one extension by the next tasks in hash order is st
 `devbench/logs/hard-r2*.time`, `hard-r4*.time`), SWE contexts are longer and every trial now also starts a verifier container (about 20 s of verifier phase and 16 s of
 collect before it, in a trivial rollout of about 42 s measured twice in `rl/grpo-swe/probe-46s/`, a short probe). The plans therefore assume **at most 90 per hour**.
 S1 and S4 are 730 trials, 8.1 h each; S2 is 420 rollouts, 4.7 h; with S0 and S3 the total is an **estimate of 26 GPU-hours (25.9) with a hard cap of 32 GPU-hours on
-GPUs 4 and 5**, replacing the 18.6 decided on 2026-12-02 (whether this is acceptable is for the lead). The measured rate of the baseline's G0 decides the cuts: the
+two GPUs**, replacing the 18.6 decided on 2026-12-02 (whether this is acceptable is for the project owner). The measured rate of the baseline's G0 decides the cuts: the
 prediction is (730 + 420 + 730) / r + 5.0 and must stay under the cap, i.e. r ≥ 70 per hour (rule and cut order in the baseline plan).
 
 ## Hypothesis
@@ -62,8 +62,7 @@ showed no learning, by design.
 
 ## Hardware and budget
 
-GPU amd-smi 4 (renderD168, HIP 5) for the trainer, GPU amd-smi 5 (renderD184, HIP 7) for vLLM. Nothing else; GPUs 0-3, 6
-and 7 are never used. Check both are idle before every stage (`~/HOST.md`, `amd-smi`).
+One GPU for the trainer and one for vLLM (`HIP_VISIBLE_DEVICES` and the render node of each are set in the environment). Nothing else is used. Check both are idle before every stage (`amd-smi`).
 
 Stage sizes are in trials; the times assume **at most 90 trials or rollouts per hour with 16 in flight** (150 in the first draft; measured devbench rates were 80.7 and 90.2 per hour, see the
 Amendment), to be replaced by the measurement of the baseline's gate G0. The GPU is shared with other people's work and with `hard-r4`, so no stage runs at the 64 in flight of the first draft,
@@ -78,7 +77,7 @@ and the stages run one after another: S1 and S2 never overlap.
 | S4 final checkpoint **and a fresh base** on A twice, B once, same server, same time | 730 trials | 5 | 8.1 h | 8.1 |
 | **Total (estimate; hard cap 32)** | | | | **25.9** |
 
-**Decision (lead, 2026-12-02): the full plan, 18.6 GPU-hours** at the then assumed 150 per hour; re-estimated before any run at **26 GPU-hours with a hard cap of 32** (see the Amendment; to be confirmed by the lead), with GPUs 4 and 5 free overnight. That is above the 8-12 first asked for; it was
+**Decision (project owner, 2026-12-02): the full plan, 18.6 GPU-hours** at the then assumed 150 per hour; re-estimated before any run at **26 GPU-hours with a hard cap of 32** (see the Amendment; to be confirmed by the project owner). That is above the 8-12 first asked for; it was
 chosen knowing that. Kept for reference, the smaller option:
 - **Reduced plan, 17.1 GPU-hours:** S1 base only on A twice (282 trials, 3.1 h); S2 on the SWE-Gym half of the pool only (80 tasks, 240
   rollouts, 2.7 h); S0 and S3 as above; S4 on A only (564 trials, 6.3 h). Drops the adapter question (H1 of the baseline plan),
@@ -211,7 +210,7 @@ During S3 (`PlanStop` after every log and step, `training.grpo.stop_reason` and 
   SIGKILL after 60 s) and the host watchdog stay as the hard stops. On SIGTERM the handler writes `log_history.json` and then saves the
   adapter to `final/` (some hundreds of MB, well inside the 60 s; it runs in the main thread, so it may include a half-finished step, and if
   saving fails the adapter is the last checkpoint, at most 2 steps old);
-- the egress probe succeeds, any production GPU is affected, or GPU 4 or 5 is claimed by another user.
+- the egress probe succeeds, or one of the two GPUs is claimed by another job.
   The last checkpoint at the stop is kept and described as it is.
 Before S3: S0 must show a finite loss and a vLLM-served adapter after step 1, the sandbox allowlist, the stated token limits, and that 16 in flight is
 sustainable: agent timeouts at most 3% of the rollouts, `rollout/vllm_queued_requests` above 0 in no more than 10% of the logged steps, and the median
@@ -241,7 +240,7 @@ into the log entry.
 ## Order of work (the RL-safe tasks of PR #21 have landed)
 
 1. Build prebuilt images for the 224 validation tasks and the 140 pool tasks (`agentlab images`).
-2. Serve vLLM on GPU 5 (AITER, `--enable-lora --max-lora-rank 32`, the monitoring proxy). Run G0 of the baseline and the egress probe.
+2. Serve vLLM on the serving GPU (AITER, `--enable-lora --max-lora-rank 32`, the monitoring proxy). Run G0 of the baseline and the egress probe.
 3. S1: both baseline configs (8 in flight each). Then, not at the same time, S2: the OpenEnv server with the staged pool
    (`serve_openenv.sh`), `MODE=screen run_grpo_swe.sh`; `training.selection band` → `selections/band.json`; check the 48-task gate.
 4. S0: stage the band (`stage`), smoke-train 3 steps, read `log_history.json`; check the 40-call limit against the measured rollout sizes.

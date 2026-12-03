@@ -2,7 +2,7 @@ name: swegym-val-eval
 version: sha256:a8c4eaf4c3bf
 source:
   type: local
-  path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swegym
+  path: "${AGENTLAB_DATASETS_DIR}/out-final/swegym"
 split: validation
 license: MIT
 redistributable: false

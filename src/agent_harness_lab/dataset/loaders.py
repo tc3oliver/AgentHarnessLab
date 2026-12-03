@@ -203,9 +203,8 @@ class LocalDataset:
     def load(self, config: DatasetConfig) -> LoadedDataset:
         if not isinstance(config.source, LocalSource):
             raise ConfigError(f"dataset '{config.name}' is not a local source")
-        return _finish(
-            config, Path(config.source.path), Path(config.source.path), None, config.source.path, "."
-        )
+        path = config.source.resolved_path()
+        return _finish(config, Path(path), Path(path), None, path, ".")
 
 
 class GitDataset:

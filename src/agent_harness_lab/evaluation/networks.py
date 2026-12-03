@@ -1,7 +1,7 @@
 """Subnets for the networks of concurrent trials, taken from one dedicated range.
 
 Harbor gives every trial its own compose network. Docker takes its address from the default pools, which a
-shared host can run out of ("all predefined address pools have been fully subnetted"). Each running
+busy host can run out of ("all predefined address pools have been fully subnetted"). Each running
 trial instead gets a fixed /28 of `runner.trial_subnets`, given to its default network by a compose overlay
 that this module writes and that carries nothing else. The Docker daemon is not configured.
 

@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 import tomllib
 from pathlib import Path
@@ -31,7 +32,7 @@ SWE_BENCH_PRO = {
     "tutao/tutanota",
 }
 NAMES = ["swegym", "swesmith-py"]
-DATA = Path("/data3/users/oliver/experiments/agentlab/datasets/out-full")
+DATA = Path(os.environ.get("AGENTLAB_DATASETS_DIR", "/nonexistent")) / "out-final"
 
 
 def load(name: str) -> ModuleType:

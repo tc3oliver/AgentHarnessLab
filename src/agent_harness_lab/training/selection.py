@@ -167,7 +167,7 @@ def unrecorded_ids(config: DatasetConfig, task_ids: Iterable[str]) -> frozenset[
     """
     if not isinstance(config.source, LocalSource):
         return frozenset()
-    root = Path(config.source.path)
+    root = Path(config.source.resolved_path())
     found = set()
     for task_id in task_ids:
         path = root / task_id / "tests" / "config.json"

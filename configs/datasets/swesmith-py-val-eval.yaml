@@ -2,7 +2,7 @@ name: swesmith-py-val-eval
 version: sha256:47f148a37004
 source:
   type: local
-  path: /data3/users/oliver/experiments/agentlab/datasets/out-final/swesmith-py
+  path: "${AGENTLAB_DATASETS_DIR}/out-final/swesmith-py"
 split: validation
 license: MIT
 redistributable: false

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import os
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -125,6 +126,18 @@ class InferenceConfig(Strict):
 class LocalSource(Strict):
     type: Literal["local"]
     path: str
+    """A directory; `${VAR}` references are expanded from the environment when the dataset is loaded."""
+
+    def resolved_path(self) -> str:
+        def lookup(match: re.Match[str]) -> str:
+            value = os.environ.get(match.group(1))
+            if value is None:
+                raise ConfigError(
+                    f"dataset path '{self.path}' needs the environment variable {match.group(1)}"
+                )
+            return value
+
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lookup, self.path)
 
 
 class HuggingFaceSource(Strict):
@@ -250,7 +263,7 @@ class HarborRunnerConfig(Strict):
     prebuilt images because nothing can be installed."""
 
     trial_subnets: str | None = "10.231.0.0/16"
-    """Docker gives each trial a network and can run out of its default address pools on a shared host.
+    """Docker gives each trial a network and can run out of its default address pools on a busy host.
     Trials get a /28 each from this range instead (Harbor 0.27.0, docker), so it must be unused on the host
     and hold at least `n_concurrent` of them. `None` leaves the choice to Docker."""
 

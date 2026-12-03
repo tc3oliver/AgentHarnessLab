@@ -6,7 +6,7 @@ waiting, KV-cache usage, token counters, preemptions), `{"kind": "gpu", ...}` fr
 seen, so that proxy log lines (client address) can be matched to Harbor trials. Reads no secrets.
 
 Run: `python -m agent_harness_lab.monitoring.sampler --metrics http://127.0.0.1:8110/metrics
---render renderD184 --log samples.jsonl`.
+--render renderD128 --log samples.jsonl`.
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ def run(metrics: str, render: str | None, log_path: Path, interval: float) -> No
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--metrics", required=True)
-    parser.add_argument("--render", help="e.g. renderD184")
+    parser.add_argument("--render", help="e.g. renderD128")
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--interval", type=float, default=5.0)
     args = parser.parse_args()
