@@ -34,7 +34,9 @@ same day):
 - **A formal check on steps 2 and 3.** For each rollout, take the interval `[time - wall_s, time]` from `rollouts.jsonl`; the
   check is the **peak** number of rollouts in flight between the end of step 1 and the end of step 3.
   - **Below 12** means a second group never overlapped the first. S3b is then stopped and restarted once at GA 8, the cap of the
-    override, and the change is recorded.
+    override, and the change is recorded. A GA 8 run is then run to
+    its end whatever its peak, and reported as it is. The check is computed when step 4 ends (or 460 s, the p90 rollout duration,
+    after step 3 if step 4 has not come), so that rollouts still running at the end of step 3 are counted.
   - **Why not the time average.** It is pulled down by the slow tail of each group: S3's first group of 8, started together,
     averages only 3.5 over its own span. So a threshold of 12 on the average could not be met even with full overlap.
   - **S3 for reference:** a peak of 8 in that window, with averages of 3.4 to 5.2. The measured peak, the average and the trained
@@ -48,7 +50,7 @@ same day):
   - **If neither has a checkpoint,** the comparison is reported as "no trained result".
   - **S3's adapter** is evaluated on stratum A only, to show what the throughput fix bought, and only if the cost prediction after
     S3b stays under the cap of 56 GPU-hours.
-- **Cost:** about 4 GPU-hours, as S3.
+- **Cost:** about 4 GPU-hours, as S3; a restart at GA 8 adds the time spent before it (about 0.5-1 GPU-hour).
 
 ## Amendment 7, 2026-12-03 (after S2, before S3)
 
