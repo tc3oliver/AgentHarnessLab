@@ -18,6 +18,7 @@ class FakeSeam:
     model_fmt: str = "{model}"
     env: dict[str, str] = field(default_factory=dict)
     kwargs: Any = None
+    import_path: str | None = None
     training_kwargs: dict[str, Any] = field(default_factory=dict)
     status: str = "untested"
     notes: str = ""
@@ -94,6 +95,32 @@ def test_only_opencode_train_rollouts_that_are_still_ok_are_checked() -> None:
     assert oc.reject_multi_root(two(), "opencode") is not None  # v1 too
     one = result(conversation("agent", 3), conversation("discarded", 2, "x"))
     assert oc.reject_multi_root(one, "opencode-v2") is None  # a discarded retry is not a second thread
+
+
+def test_the_seam_is_registered_only_on_request_and_replaces_an_existing_one() -> None:
+    logs: list[str] = []
+    registry: dict[str, Any] = {"pi": FakeSeam("pi", "openai_chat")}
+    assert oc.register(registry, FakeSeam, "intercepted", {}, logs.append) is False
+    assert oc.register(registry, FakeSeam, "intercepted", {"ENABLE_OPENCODE_V2": "0"}, logs.append) is False
+    assert "opencode-v2" not in registry and "not registered" in logs[-1]
+    assert oc.register(registry, FakeSeam, "intercepted", {"ENABLE_OPENCODE_V2": "1"}, logs.append) is True
+    assert registry["opencode-v2"].training_kwargs["opencode_config"]["policies"] == oc.deny_policies()
+    # A seam of that name shipped by a later OpenEnv is replaced (the deny policy must win), and it is logged.
+    upstream = FakeSeam("opencode-v2", "openai_chat", status="validated")
+    registry["opencode-v2"] = upstream
+    assert oc.register(registry, FakeSeam, "intercepted", {"ENABLE_OPENCODE_V2": "1"}, logs.append) is True
+    assert registry["opencode-v2"] is not upstream and "replacing the seam OpenEnv ships" in logs[-1]
+    assert "status=validated" in logs[-1]
+
+
+def test_the_startup_line_says_which_seam_serves_a_harness() -> None:
+    line = oc.describe("opencode-v2", oc.make_seam(FakeSeam, "intercepted"))
+    assert line.startswith("harness opencode-v2 -> seam opencode-v2 status=untested")
+    assert (
+        "training_deny_policies=True" in line and "opencode_v2" in line
+    )  # the config comes from this module
+    plain = oc.describe("pi", FakeSeam("pi", "openai_chat"))
+    assert "training_deny_policies=False" in plain and "kwargs_from=-" in plain
 
 
 def test_with_openenv_installed_the_real_models_refuse_to_train_a_rejected_rollout() -> None:

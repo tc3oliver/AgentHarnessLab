@@ -16,7 +16,7 @@ trainer drops it as unscorable instead of training on it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,45 @@ def make_seam(seam_cls: Callable[..., Any], provider: str) -> Any:
         status="untested",
         notes="Added by scripts/rl/serve_openenv.py: OpenEnv 0.14.0 has no seam for OpenCode v2. "
         "Not yet run on a real rollout.",
+    )
+
+
+ENABLE_VARIABLE = "ENABLE_OPENCODE_V2"
+
+
+def register(
+    registry: dict[str, Any],
+    seam_cls: Callable[..., Any],
+    provider: str,
+    environ: Mapping[str, str],
+    log: Callable[[str], None],
+) -> bool:
+    """Put the `opencode-v2` seam into OpenEnv's registry only when `ENABLE_OPENCODE_V2=1`.
+
+    An existing entry of that name (a future OpenEnv release may ship one) is replaced, never kept: ours
+    carries the training deny policy, and the replacement is logged.
+    """
+    if environ.get(ENABLE_VARIABLE) != "1":
+        log(f"opencode-v2 seam not registered ({ENABLE_VARIABLE} is not 1)")
+        return False
+    if "opencode-v2" in registry:
+        shipped = describe("opencode-v2", registry["opencode-v2"])
+        log(f"opencode-v2: replacing the seam OpenEnv ships ({shipped})")
+    registry["opencode-v2"] = make_seam(seam_cls, provider)
+    return True
+
+
+def describe(harness: str, seam: Any) -> str:
+    """One line saying which seam serves a harness: name, status, import path, where its config comes from."""
+    source = (
+        getattr(seam.kwargs, "__module__", "?") + "." + getattr(seam.kwargs, "__qualname__", "?")
+        if seam.kwargs
+        else "-"
+    )
+    policies = bool(getattr(seam, "training_kwargs", {}).get("opencode_config", {}).get("policies"))
+    return (
+        f"harness {harness} -> seam {seam.name} status={seam.status} import_path={seam.import_path} "
+        f"kwargs_from={source} training_deny_policies={policies}"
     )
 
 
