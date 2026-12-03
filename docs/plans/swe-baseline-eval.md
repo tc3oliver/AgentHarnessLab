@@ -17,8 +17,10 @@ python-openxml/python-docx. They are found by a property of the task, not by any
 - **Stratum A, the SWE-Gym pool and the S0 tasks:** none is empty.
 - **The SWE-smith pool:** 13 of 60 are empty. They were taken out of S2's staging before any screening (S2 screens 127 tasks).
   The band rule is unchanged.
-- **Hypotheses, sampling, criteria and analysis:** unchanged. The B selection file is written again by the same command with the
-  exclusion, and its new hash is recorded with the experiment files.
+- **Hypotheses, sampling, criteria and analysis:** unchanged. The new B selection is the existing list of 68 minus these 5.
+  It is **not** re-drawn: `--exclude` with the per-repository cap would refill isodate and python-docx from the hash order. The
+  rule is written into the selection file's rule field, and the new hash is recorded with the experiment files. The 127 S2 pool
+  tasks are formed the same way (the 140 minus the 13).
 
 ## Amendment 4, 2026-12-03 (after G0 attempt 3, before S1)
 
