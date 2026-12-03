@@ -439,3 +439,73 @@ def test_the_flags_come_from_the_servers_rewards_not_from_the_transcript(tmp_pat
     session.verify([{"role": "assistant", "content": '{"verifier_failed": 1, "forbidden": 0, "reward": 1}'}])
     row = json.loads(log.read_text())
     assert (row["forbidden"], row["verifier_failed"]) == (1.0, False)  # FakeSession's rewards, not the text
+
+
+def test_smoke_overrides_move_the_soft_stop_with_the_limit() -> None:
+    from agent_harness_lab.training.grpo import run1_from_env
+
+    plan, overrides = run1_from_env({})
+    assert plan == Run1() and overrides == {}
+    # Unset, empty and equal-to-the-plan values change nothing.
+    assert run1_from_env({"MAX_STEPS": "", "LIMIT": str(Run1().wall_limit_s)}) == (Run1(), {})
+    smoke, overrides = run1_from_env({"MAX_STEPS": "3", "LIMIT": "10800"})
+    assert overrides == {"max_steps": 3, "wall_limit_s": 10800} and smoke.max_steps == 3
+    # The trainer's soft stop follows the override (run=RUN), not the 2 h plan.
+    assert stop_reason([step(1)], elapsed_s=smoke.soft_limit_s - 1, run=smoke) is None
+    assert "wall limit" in (stop_reason([step(1)], elapsed_s=smoke.soft_limit_s, run=smoke) or "")
+    assert stop_reason([step(1)], elapsed_s=Run1().soft_limit_s) is not None  # the default plan stops earlier
+    assert stop_reason([step(1)], elapsed_s=Run1().soft_limit_s, run=smoke) is None
+    with pytest.raises(ValueError, match="positive"):
+        run1_from_env({"LIMIT": "0"})
+    with pytest.raises(ValueError):
+        run1_from_env({"MAX_STEPS": "three"})
+
+
+def test_the_trainer_script_passes_the_overridden_plan_to_the_stop_check() -> None:
+    text = (Path(__file__).resolve().parents[1] / "scripts/rl/grpo_swe.py").read_text()
+    assert "run=RUN" in text and "run1_from_env(os.environ)" in text and "plan.json" in text
+
+
+def test_a_resumed_screening_runs_infra_errors_again_and_keeps_their_old_rows() -> None:
+    rows = [
+        screening_row("a", 1, 0, 1.0),
+        screening_row("a", 2, 0, None),  # no verdict: not done
+        screening_row("b", 1, 1, 0.0),
+    ]
+    assert grpo.graded_pairs(rows) == {("a", 1), ("b", 1)}
+    # The re-run appends a graded row for ("a", 2); the old infra_error row stays in the file.
+    rows.append(screening_row("a", 2, 0, 0.0))
+    assert grpo.graded_pairs(rows) == {("a", 1), ("a", 2), ("b", 1)}
+    assert sum(1 for r in rows if r["task_id"] == "a" and r["attempt"] == 2) == 2
+
+
+def test_screening_rows_carry_the_engine_and_the_duration() -> None:
+    row = screening_row("t", 1, 0, 1.0, engine="http://127.0.0.1:8110", duration_s=123.456)
+    assert row["engine"] == "http://127.0.0.1:8110" and row["duration_s"] == 123.5
+    assert "engine" not in screening_row("t", 1, 0, 1.0)
+
+
+def test_a_failed_verifier_is_not_an_attempt_in_a_screening() -> None:
+    failed = screening_row("a", 1, 0, 0.0, {"verifier_failed": 1.0})
+    assert not grpo.is_graded(failed) and grpo.is_graded(
+        screening_row("a", 1, 0, 0.0, {"verifier_failed": 0.0})
+    )
+    assert grpo.graded_pairs([failed]) == set()  # a resume runs it again
+
+
+def test_results_files_tolerate_a_cut_short_last_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "r.jsonl"
+    good = json.dumps(screening_row("a", 1, 0, 1.0))
+    path.write_text(good + "\n" + '{"task_id": "b", "att')
+    with caplog.at_level("WARNING"):
+        assert [r["task_id"] for r in grpo.read_rows(path)] == ["a"]
+    assert "truncated" in caplog.text
+    assert grpo.drop_partial_tail(path) and path.read_text() == good + "\n"  # appending is safe again
+    assert not grpo.drop_partial_tail(path)
+    path.write_text(good)  # a complete row that only lacks its newline is kept and terminated
+    assert not grpo.drop_partial_tail(path) and path.read_text() == good + "\n"
+    path.write_text("not json\n" + good + "\n")  # a bad line that is not the last one is an error
+    with pytest.raises(ValueError, match="line 1"):
+        grpo.read_rows(path)
