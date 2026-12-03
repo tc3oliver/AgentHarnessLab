@@ -93,7 +93,7 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
   the same load (as `hard-r2`). The runner starts one Harbor job per trial (docs/EVALUATION_GUIDE.md). The first draft had 64 in
   flight; the GPU is shared (`hard-r4` runs at this level now) and the baseline must not slow other people's work down. This
   stage never runs at the same time as the screening of swe-grpo-run1.md.
-- One vLLM server on GPU amd-smi 5 (renderD184), monitoring proxy on :8100 in front of the engine on :8110, same serve
+- One vLLM server on GPU amd-smi 5 (renderD184), monitoring proxy on :8100 in front of the engine on :8110 (repeat `--upstream` to spread one eval over several engines, sticky per client IP), same serve
   options as `hard-r2` (AITER attention, `--enable-lora --max-lora-rank 32`). GPU 4 is not used. GPUs 0-3, 6, 7 never.
 - Each trial: agent timeout 1800 s (the config's `timeout_s`), the task's own verifier timeout.
 

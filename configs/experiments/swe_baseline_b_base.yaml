@@ -28,7 +28,7 @@ inference:
     enable-lora: true
     max-lora-rank: 32
     lora-modules: pi-adapted=harness-hub/Qwen3.8-27B-pi-adapted
-    monitoring-proxy: agent_harness_lab.monitoring.proxy on :8100, engine on :8110
+    monitoring-proxy: agent_harness_lab.monitoring.proxy on :8100, engine on :8110 (repeat --upstream for several engines)
 harnesses:
   - {include: ../harnesses/pi-reference.yaml, timeout_s: 1800}
 datasets:
