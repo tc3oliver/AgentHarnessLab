@@ -212,6 +212,14 @@ After the S0 smoke, `scripts/rl/s0_gate.py $EXP/out/<name> --adapter <served ada
 has a finite `loss`, `sampling/sampling_logp_difference/mean` at most 0.02 and `sampling/importance_sampling_ratio/max` at most 10; `/v1/models` lists the policy
 adapter and one request with it returns (hot-load with the engine's settings). It exits non-zero on any failure and prints each one. **Restart the engine before re-running S0**: adapters loaded by the first attempt stay loaded under their names and a re-run could pass on them.
 
+## What S3 logs besides the trainer's own log
+
+- `out/<name>/rollouts.jsonl` has one row per rollout. Besides the reward and the verifier's flags it says **why the agent stopped** (`ended_on`): `agent_timeout`, `context_limit` (vLLM answered 400 because the prompt plus the output exceeded the
+  served context; OpenEnv's capture proxy ends the rollout with a budget stop and records `context_budget_exhausted`, and Harbor grades what the agent had done), `call_limit` (the model-call budget), `agent_error` or `done`, with `n_turns`,
+  `budget_stops` and `wall_s` from the same result. It is read from OpenEnv's rollout result, nothing from the agent.
+- After every optimiser step the trainer logs `step N: step_s=... median_so_far=...` (the step time includes the wait for rollouts), a warning when a step takes more than twice the median of the steps before it (log only, never a stop), and
+  how the rollouts so far ended; `out/<name>/step_times.jsonl` keeps one line per step with the same counts.
+
 ## What is tested
 
 `tests/test_selection.py` (sampling, hashing, split checks, band rule, staging and its refusals, the command line, on small fixtures),

@@ -36,7 +36,10 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 
 from agent_harness_lab.training.grpo import (
     RewardLedger,
+    StepClock,
+    ended_on_counts,
     ledgered,
+    read_rows,
     run1_from_env,
     stop_reason,
     verifier_reward,
@@ -105,6 +108,7 @@ class PlanStop(TrainerCallback):
     def __init__(self, out):
         self.out, self.started = out, time.monotonic()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
+        self.clock = StepClock()  # step time per step, and a warning for a slow one (log only, never a stop)
 
     def on_step_begin(self, args, state, control, **kwargs):
         self._step_start = time.monotonic()
@@ -133,8 +137,30 @@ class PlanStop(TrainerCallback):
 
     def on_step_end(self, args, state, control, **kwargs):
         if self._step_start is not None:
-            self.longest_step_s = max(self.longest_step_s, time.monotonic() - self._step_start)
+            step_s = time.monotonic() - self._step_start
+            self.longest_step_s = max(self.longest_step_s, step_s)
+            self._log_step(state.global_step, step_s)
         self._check(state, control)
+
+    def _log_step(self, step, step_s):
+        """step_s (it includes the wait for rollouts), the median so far, a warning for a slow step, and how the
+        rollouts so far ended (the ledger's rollouts.jsonl): one log line each and a line in step_times.jsonl."""
+        line, warning = self.clock.record(step, step_s)
+        logging.info("%s", line)
+        if warning:
+            logging.warning("%s", warning)
+        try:
+            ended = ended_on_counts(read_rows(os.path.join(self.out, "rollouts.jsonl")))
+        except (OSError, ValueError):
+            ended = {}
+        logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
+        with open(os.path.join(self.out, "step_times.jsonl"), "a") as f:
+            f.write(
+                json.dumps(
+                    {"step": step, "step_s": round(step_s, 1), "slow": bool(warning), "ended_on": ended}
+                )
+                + "\n"
+            )
 
 
 def write_history(trainer, out):
