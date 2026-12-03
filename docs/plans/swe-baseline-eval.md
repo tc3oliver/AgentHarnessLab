@@ -18,16 +18,22 @@ the original design. Hypotheses, sampling, harness, selections, success criteria
   - **One criterion fails:** the adapter's p95 trial latency is 1,446 s against 1,080 s (base 683 s). The long trials are tool
     hangs and slow verifiers, not model time. Strictly, "all must hold" fails. **The owner accepted this**, because the latency
     criterion exists to detect a saturated server, and every server criterion passed.
-- **Throughput:** r = 41.8 trials per hour per serving GPU by the pre-registered formula (128 trials in 1.52 h on 2 GPUs). The
-  wall time is dominated by the drain at the end: the last 15 trials took 49 minutes, one of them a 2,722 s verifier
-  (`dask__dask-6854`). While at least 12 of the 16 slots were busy, the rate was about 80. Both numbers are recorded, and costs are
+- **Throughput:** r = 41.8 trials per hour per serving GPU by the pre-registered formula (128 trials in 1.53 h on 2 GPUs). The
+  wall time is dominated by the drain at the end: 126 trials had finished after 1.03 h (r = 61.2), and the last one ended at
+  1.53 h, after a 2,722 s verifier (`dask__dask-6854`). From the trials' own start and end times (Harbor `result.json`), the
+  window in which at least 12 of the 16 slots were busy lasted 0.71 h and finished 113 trials, which gives about 80. Both numbers are recorded, and costs are
   predicted with the pre-registered 41.8.
 - **Budget:** predicted programme cost at r = 41.8 is (700 + 420 + 700) / 41.8 + 5.0 = **48.5 GPU-hours**.
   - **Cap raised from 32 to 56 GPU-hours** (the prediction plus about 15%).
   - The cuts to S1 and S4 no longer apply.
-  - The middle-checkpoint evaluation and a fresh reference arm in S4 still run only if the cost prediction made after S3 stays
-    under 56, in that cut order.
+  - The middle-checkpoint evaluation still runs only if the cost prediction made after S3 stays under 56.
+  - The order of work changes (see the GRPO plan's Amendment 4): S1 runs at the end, together with S4. The S4 "fresh base"
+    is then S1's base, and the reference arm always runs. That is 700 + 350 = 1,050 trials instead of 700 + 700, so the
+    prediction becomes (1,050 + 420) / 41.8 + 5.0 = 40.2 GPU-hours. 48.5 is kept as the conservative figure.
   - If a prediction made after S1 or S2 exceeds 56, the run is reported to the owner and not cut silently.
+- **H3 is no longer a gate before training**, because S1 now runs after S3. The feasibility gate before training is G0
+  attempt 3's base result on A, 19 of 64 solved (30%; Wilson 95% about 20-42%), inside the 10-70% range, together with the GRPO
+  plan's existing band gate (at least 48 band tasks after S2). H3 is still computed on S1 and reported, but stops nothing.
 - **Stop conditions unchanged:** the S1 wall limit of 10 h, the rolling-window stops and the hourly GPU check.
 
 ## Amendment 3, 2026-12-03 (before S1; only G0 attempts 1 and 2 have run, both failed)
