@@ -116,6 +116,9 @@ def test_local_source_expands_environment_references(monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("AGENTLAB_TEST_DIR", raising=False)
     with pytest.raises(ConfigError, match="AGENTLAB_TEST_DIR"):
         source.resolved_path()
+    monkeypatch.setenv("AGENTLAB_TEST_DIR", "")
+    with pytest.raises(ConfigError, match="AGENTLAB_TEST_DIR"):
+        source.resolved_path()
     monkeypatch.setenv("AGENTLAB_TEST_DIR", str(tmp_path))
     assert source.resolved_path() == f"{tmp_path}/tasks"
     assert LocalSource(type="local", path="plain/dir").resolved_path() == "plain/dir"

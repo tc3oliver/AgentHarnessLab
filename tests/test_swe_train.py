@@ -32,7 +32,7 @@ SWE_BENCH_PRO = {
     "tutao/tutanota",
 }
 NAMES = ["swegym", "swesmith-py"]
-DATA = Path(os.environ.get("AGENTLAB_EXPERIMENTS_DIR", "/nonexistent")) / "datasets/out-full"
+DATA = Path(os.environ.get("AGENTLAB_EXPERIMENTS_DIR", "/nonexistent")) / "datasets/out-final"
 
 
 def load(name: str) -> ModuleType:
