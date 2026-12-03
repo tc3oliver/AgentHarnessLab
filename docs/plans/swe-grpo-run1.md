@@ -9,9 +9,14 @@ Pre-registered 2026-12-02, before any run; amended the same day and five times o
 
 **S2 result.** 127 pool tasks, 3 attempts each, at 64 model calls:
 - 381 rollouts, of which 380 were graded and 1 was an infra error.
-- Solved 39.9% (SWE-Gym half) and 26.1% (SWE-smith half).
+- Solved by source: SWE-Gym 50 of 240 graded (20.8%), SWE-smith 73 of 140 (52.1%; the one infra error was a SWE-smith rollout).
+  By engine the result files differ (69 of 173 and 54 of 207) only because the hash split gave the two halves different shares of
+  SWE-smith tasks.
 - Median duration 216-262 s, p90 about 460 s.
-- **Band: 21 of 80 SWE-Gym tasks and 18 of 47 SWE-smith tasks, 39 in all, below the floor of 48.** The pre-registered next step
+- **Band: 21 of 80 SWE-Gym tasks and 18 of 47 SWE-smith tasks, 39 in all, below the floor of 48.** The SWE-smith pool has 60
+  tasks; 47 were screened, and the 13 with an empty problem statement were left out (the band log counts against 60).
+  Selections: SWE-Gym `sha256:2d524ef7caba5ca3f95070c3228252eea10a8d3bf12315df9f001e99086254cb`, SWE-smith
+  `sha256:12697857a0bfa5fbc1aa9d833d8f1e2018a13c64ed2effa1338a02b583153282`. The pre-registered next step
   is to extend the pool once and screen the extension.
 
 **Decision (lead, under the owner's standing direction of 2026-12-03 to get training results early and put result quality ahead of
@@ -21,7 +26,8 @@ schedule rules):** S3 starts **now on the 39-task band**, and the pool extension
   training. The extension's images also come from a shared registry whose anonymous pull quota was exhausted earlier today, so its
   timing is uncertain.
 - **The extension still runs:** `extend_pool.py` draw and check run in parallel, at low pull rate and without GPUs. Its screening
-  and any band tasks it adds are for a second training run or a continuation; S3 itself is not changed while it runs.
+  and any band tasks it adds are meant for a second training run or a continuation. **Neither is pre-registered:** either one needs
+  its own amendment and is not read as part of S3 or of the hypothesis. S3 itself is not changed while it runs.
 - **Not changed:** hypotheses, hyperparameters, reward, the band rule (solved at least once, not every time, in at least 3 graded
   attempts), the S0-fixed concurrency (16), the 2 h wall limit and every stop condition.
 - **How the result is read:** S3's comparisons against base and the reference adapter are unchanged. The report states that the
