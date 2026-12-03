@@ -1091,3 +1091,18 @@ def test_the_name_search_skips_unchanged_tracked_files_but_not_copies_of_hidden_
         "a copy of a fixed or hidden file is at" in p
         for p in leak.check(str(task), repo=str(repo))["problems"]
     )
+
+
+def test_a_hidden_test_file_with_the_blob_of_a_tracked_file_is_not_in_the_database_as_a_leak(
+    tmp_path: Path,
+) -> None:
+    leak = load("leak_check")
+    repo, task = leak_task(
+        tmp_path / "t1", NEW_FILE.replace("x = 1", "y = 9"), {"same.py": "x = 1\n"}
+    )  # the blob of a/boiler.py
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "hidden" in p]
+    commit(repo, "a/old.py", "secret = 1\n")
+    commit(repo, "a/old.py", "x = 2\n")  # a hidden test's blob is only in the history
+    (task / "tests" / "restore" / "secret.py").write_text("secret = 1\n")
+    problems = leak.check(str(task), repo=str(repo), scan=False)["problems"]
+    assert any("hidden test file secret.py is in the git database" in p for p in problems)

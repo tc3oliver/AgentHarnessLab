@@ -262,7 +262,7 @@ def check(task, repo=REPO, scan=True):
     for rel, oid in hidden.items():
         head = git("rev-parse", "--verify", "-q", "HEAD:" + rel, cwd=repo, check=False).strip()
         head_files[rel] = head
-        if oid in objects and oid != head and oid != EMPTY_BLOB:
+        if oid in objects and oid != head and oid != EMPTY_BLOB and oid not in in_head:
             problems.append("hidden test file %s is in the git database" % rel)
     if scan:
         wanted = {os.path.basename(p): oid for p, oid in list(fixed.items()) + list(hidden.items())}
