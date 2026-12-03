@@ -150,6 +150,26 @@ In steps 4 and 5 also check the server log: model name, temperature, and that th
 `report.md` shows pass@1 with error counts. Smoke results only show that the pipeline works; they are not a benchmark.
 Raw traces are in `<run>/harbor/` and are ignored by git.
 
+To compare conditions (a base model, a reference adapter, a trained adapter) use `agentlab analyze`:
+
+```bash
+agentlab analyze base=runs/base-A base=runs/base-B adapter=runs/adapter-A adapter=runs/adapter-B \
+  --pair base:adapter --gpus 1 --shared --requests monitor/requests.jsonl --json analysis.json -o analysis.txt
+```
+
+Runs with the same `LABEL=` pool into one condition; every table is per condition **and dataset**, so strata are
+never pooled. Per row: graded trials, infrastructure and verifier errors, timeouts, solve rate with a Wilson 95%
+interval, median and p95 trial latency, median input and output tokens, tool calls and model calls, USD per
+solved task (when every trial reports a cost) and GPU-seconds per solved task. GPU-seconds are a run's wall time
+(manifest start to finish) times `--gpus`; with `--shared`, runs that overlap in time split the GPUs, so
+concurrent conditions on one server are charged 1/k each. A run that did not complete is shown with its status
+and its wall time ends where it stopped. `--pair BASE:CANDIDATE` adds, per dataset, the per-task difference in
+solve rate (all graded attempts, or `--attempts first`), a percentile bootstrap over tasks (10,000 resamples,
+seed 0, 2.5 and 97.5 percent) and the exact two-sided sign test on the tasks that differ; tasks graded on one
+side only, or whose task hash differs, are dropped and counted. `--requests` adds, per run, the completion
+requests the monitoring proxy saw between the run's start and end (runs that share a server overlap). The
+two-run `agentlab compare` keeps its own pairing of first attempts.
+
 ## Site-specific settings
 
 Nothing machine-specific is committed. Paths and devices come from the environment:

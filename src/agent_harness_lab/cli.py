@@ -16,9 +16,11 @@ from agent_harness_lab.dataset.audit import audit as run_audit
 from agent_harness_lab.dataset.base import LoadedDataset
 from agent_harness_lab.dataset.splits import split_by_repository
 from agent_harness_lab.errors import AgentLabError, ConfigError, LeakageError
+from agent_harness_lab.evaluation.analysis import Attempts, Run
+from agent_harness_lab.evaluation.analysis import analyze as analyze_runs
 from agent_harness_lab.evaluation.compare import compare as compare_runs
 from agent_harness_lab.evaluation.images import build_images
-from agent_harness_lab.reporting.writers import read_results, render_comparison, render_run
+from agent_harness_lab.reporting.writers import read_results, render_analysis, render_comparison, render_run
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -100,6 +102,51 @@ def compare(
             allow_mismatch=allow_mismatch,
         )
     )
+    if output is not None:
+        output.write_text(text, encoding="utf-8")
+    typer.echo(text)
+
+
+@app.command()
+def analyze(
+    runs: Annotated[list[str], typer.Argument(help="Run directory, or LABEL=DIR; runs with one label pool.")],
+    pair: Annotated[
+        list[str] | None, typer.Option("--pair", help="BASE:CANDIDATE labels to compare; repeatable.")
+    ] = None,
+    gpus: Annotated[int, typer.Option(help="GPUs the serving ran on, for GPU-seconds per solved task.")] = 1,
+    shared: Annotated[bool, typer.Option(help="Concurrent runs share the GPUs: split the time.")] = False,
+    attempts: Annotated[str, typer.Option(help="`all` graded attempts or the `first`.")] = "all",
+    harness: Annotated[str | None, typer.Option(help="Only this harness.")] = None,
+    requests: Annotated[
+        Path | None, typer.Option(help="Monitor requests.jsonl, for each run's window.")
+    ] = None,
+    json_output: Annotated[
+        Path | None, typer.Option("--json", help="Also write the analysis as JSON.")
+    ] = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="Also write the text here.")] = None,
+) -> None:
+    """Solve rate, tokens, latency, GPU-seconds per solved task and paired differences of two or more runs."""
+    if attempts not in ("all", "first"):
+        raise ConfigError("--attempts is `all` or `first`")
+    chosen: Attempts = "first" if attempts == "first" else "all"
+    loaded = []
+    for spec in runs:
+        label, _, directory = spec.rpartition("=")
+        path = Path(directory)
+        manifest = Manifest.read(path)
+        loaded.append(Run(label or manifest.name, manifest, read_results(path)))
+    pairs = []
+    for spec in pair or []:
+        base, _, candidate = spec.partition(":")
+        if not candidate:
+            raise ConfigError("--pair is BASE:CANDIDATE")
+        pairs.append((base, candidate))
+    result = analyze_runs(
+        loaded, pairs, gpus=gpus, shared=shared, attempts=chosen, harness=harness, monitor=requests
+    )
+    text = render_analysis(result)
+    if json_output is not None:
+        json_output.write_text(result.model_dump_json(indent=2), encoding="utf-8")
     if output is not None:
         output.write_text(text, encoding="utf-8")
     typer.echo(text)
