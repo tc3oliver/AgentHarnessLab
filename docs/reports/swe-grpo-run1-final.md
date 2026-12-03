@@ -1,6 +1,6 @@
 # SWE GRPO run 1: final three-arm evaluation
 
-Status, 2026-12-03: **complete.** Every arm graded its full stratum, and no guard stopped a pair. Plan:
+Status, 2026-12-03: **complete.** Every arm graded its full stratum. No stop condition fired; the guard itself failed once, and pair B was rerun (see Incident). Plan:
 [docs/plans/swe-grpo-run1.md](../plans/swe-grpo-run1.md) (Amendments 8 and 9 decide the arms), with
 [docs/plans/swe-baseline-eval.md](../plans/swe-baseline-eval.md) for the strata and H1.
 
@@ -56,25 +56,30 @@ share is inflated by the tail. Read the token and tool-call columns for cost.
 1. **H1 holds on stratum A.** The reference adapter solves 8.5 points more of SWE-Gym than base (p = 0.015). It also
    uses a fifth of the tool calls and a tenth of the input tokens, and its median latency is 82 s against 226 s. On
    stratum B, which base already solves at 68%, there is no difference.
-2. **The first trained LoRA does not change the policy measurably.** S3 is within noise of base on both strata, and its
-   behaviour matches base: about 80 tool calls and 1.6M input tokens per trial, against the reference's 16 and 145k.
-   That is the expected outcome of 19 steps with 2 to 4 samples each (Amendment 8) from a zero-initialised LoRA, not
-   evidence that GRPO cannot help. S3b (5 steps) is the same.
+2. **The first trained LoRA shows no measurable change in solve rate or median behaviour.**
+   - **Solve rate:** S3 against base on stratum A is -3.9 pp, CI [-9.6, +1.8]. A regression of up to about 10 points
+     is not excluded, and neither is a small gain.
+   - **Behaviour:** S3's medians match base, about 80 tool calls and 1.6M input tokens per trial, against the
+     reference's 16 and 145k.
+   - **Why:** this is consistent with, but not shown to be caused by, the small training budget (19 steps of 1 to 4
+     samples, Amendment 8) and the zero-initialised start. One run gives no dose-response evidence.
+   - **S3b** (5 steps) is the same.
 3. **The training path works end to end.** The adapter trained, saved, hot-loaded and served through MTP without
-   errors. The trainer-sampler log-probability gap stayed at 0.005 to 0.012. No infrastructure error appeared in 1,725
-   graded trials (one in base, stratum A).
+   errors. The trainer-sampler log-probability gap stayed at 0.005 to 0.012. Of the 1,317 trials, one
+   ended on an infrastructure error (base, stratum A) and 1,316 were graded.
 
 ## Incident
 
-At 15:51Z, the pair-A guard crashed because its hourly GPU check took more than 60 s: about 120 containers on the
-host were inspected one by one. The driver read the guard's exit as the end of pair A, and started pair B early.
+At 15:51Z, the pair-A guard crashed: its hourly GPU check exceeded a 60 s timeout, and the exception was not
+handled. The driver read the guard's exit as the end of pair A, and started pair B early.
 
 - **Fix:** pair B was stopped within 6 minutes, its partial runs were moved aside, and it ran again after pair A, from
   scratch.
-- **Guard changes:** the check now uses one `docker inspect` and curl timeouts. A timeout is retried, and the guard
-  stops the runs after three failures in a row.
+- **Guard changes:** the check is faster. A timeout of the check is now retried, and the guard stops the runs after
+  three failures in a row; a failing check still stops them at once.
 - **Effect on the data:** from 15:55Z to 16:00Z, pair A shared the engines with about 15 more trials in flight.
-  Latency in that window is contaminated. Outcomes are not.
+  Latency in that window is contaminated. Outcomes are unlikely to be affected (about 5 minutes of an 8-hour run),
+  but more trials in flight could have caused extra timeouts, and that is not checked.
 
 ## Next
 
@@ -85,5 +90,6 @@ screened under the reference policy. The reasons:
 - Its rollouts are about a third of the length, so a step costs far less.
 - The comparison that matters is now reference against reference plus RL.
 
-The overhead of each rollout outside the agent (about 350 s in S3b) is being measured first, because at reference
+The overhead of each rollout outside the agent (estimated at about 350 s in S3b, from a window mean minus a median, so
+not a measurement) is being measured first, because at reference
 rollout lengths it would dominate.

@@ -101,27 +101,28 @@ never committed.
   - **B:** no difference for any arm. Base solves 68%.
   - **Trained (S3) vs base, A:** -3.9 pp, CI [-9.6, +1.8]. Its behaviour matches base: about 80 tool calls.
   - **S3b vs base, A:** -2.8 pp, also not significant.
-  - **Infrastructure:** one error in 1,725 trials.
-- **Reading:** 19 steps of 2 to 4 samples from a zero-initialised LoRA did not move the policy. The pipeline is proven;
-  the training budget per run was too small, and the start point was the weaker policy.
+  - **Infrastructure:** one error in 1,317 trials.
+- **Reading:** no measurable change in solve rate or median behaviour. A regression of up to about 10 points is not
+  excluded. This is consistent with, but not shown to be caused by, the small budget (19 steps of 1 to 4 samples) and the
+  zero-initialised start. The pipeline itself works end to end.
 - **Incident:** the pair-A guard crashed on a slow hourly GPU check, and pair B started early. It was stopped within 6
-  minutes and rerun after pair A. Latency from 15:55 to 16:00Z is contaminated; outcomes are not.
+  minutes and rerun after pair A. Latency from 15:55 to 16:00Z is contaminated; outcomes are unlikely to be affected.
 - **Spent:** about 8.0 h of wall time on two GPUs (16 GPU-h). That is under the 31.5 GPU-h predicted, because the
-  rate was about 108 trials per GPU-hour, against r = 41.8.
+  rate was about 82 trials per GPU-hour (1,317 / 16), against r = 41.8.
 - **Next:** S3c, GRPO initialised from the reference adapter, with a band screened under the reference policy
   (Amendment 10). The per-rollout overhead outside the agent is measured first.
 
 ### 2026-12-03: S3b stopped on the duration rule (Amendment 9, PR #52)
 
 - S3b (gradient accumulation 6) reached two groups in flight (peak 16). It stopped itself after 5 steps, when the median
-  `rollout/duration_s` hit 614 s against the 600 s limit. The agent's own median wall time was 256 s, so about 350 s
-  per rollout was spent outside the agent.
+  `rollout/duration_s` hit 614 s against the 600 s limit. The agent's own median wall time was 256 s, so an estimated
+  350 s per rollout went outside the agent. That is a window mean minus a median, not a measurement.
 - By the Amendment 8 fallback, S3 is the trained arm and S3b is an extra, descriptive arm. PR #53 records dispatch,
   overhead and teardown times per rollout, so that the next run can split that time.
 
 ### 2026-12-03: S3 throughput finding, Amendment 8 (PRs #48, #50) and the `GRAD_ACCUM` override (PR #49)
 
-- **Finding:** S3 trained at about 9 optimiser steps an hour with 2 to 4 samples a step. The cause is the generator's token allowance in TRL 1.19.0, not the endpoint. New groups start only while the produced plus in-flight tokens stay under
+- **Finding:** S3 trained at about 9 optimiser steps an hour with 1 to 4 samples a step. The cause is the generator's token allowance in TRL 1.19.0, not the endpoint. New groups start only while the produced plus in-flight tokens stay under
   `max(max_staleness, 1) x gradient_accumulation_steps x token_budget`, here 1 x 1 x 65,536. One group of 8 SWE rollouts is about 200k tokens, so a second group never started: **one group, 8 rollouts, was in flight instead of 16** (S3's own
   mean was 4.4 in flight), and the trainer waited 183 to 1,256 s for each whole group. A group needed 3 to 4 steps to consume, so **about a third of the generated samples were dropped as stale**. A group whose rewards were all equal gave no sample
   and no tokens.
