@@ -11,9 +11,9 @@ never committed.
 | Evaluation | Harbor runner, prebuilt images, Git and Hugging Face dataset loaders, devbench (30 tasks plus a 10-task hard tier), request-level performance monitoring, sandboxes cut off from the internet by default (`inference_only`), a separate no-network verifier container per trial, a monitoring proxy that balances over several inference upstreams, `agentlab analyze` (solve rate, tokens, latency, GPU-seconds per solved task, paired bootstrap) |
 | Models served | Qwen3.8-27B `37561816e66b` with the reference Pi adapter `41396a9f14d9` as a LoRA module, vLLM 0.33.0 ROCm, one MI325X per server |
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
-| Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590, 106) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (68 tasks, 5 repositories); the 349 tasks of the baseline and the first pool pass the full leak check |
-| SWE baseline | Calibration gate G0: attempt 1 (16 trials in flight) failed on load, attempt 2 (4 in flight) failed on timeouts (r = 20.8 per hour); serving changed to two engines with a faster attention backend and speculative decoding (Amendment 3); attempt 3 is next, see the log |
-| Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); the GRPO pool, its screening and staging tooling are prepared; no training run that is meant to improve the model yet |
+| Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
+| SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). S1 is not run yet: it runs at the end, together with S4 |
+| Training | pilot rungs 1-5 passed; **S0 passed** (three steps, hot-loading with MTP, logprob gap 0.006 to 0.009); **S2, the screening of 127 pool tasks with the base policy, is running**; S3, the first training run that is meant to improve the model, follows it |
 
 ## Environment status (2026-12-02)
 
@@ -68,8 +68,66 @@ never committed.
 | #31 | `agentlab analyze`: multi-condition comparison with paired bootstrap and GPU-seconds per solved task | `3449fda` |
 | #32 | Progress log: the SWE leak work, G0 attempt 1, PRs 23-31 | `ead48d7` |
 | #33 | Plan Amendment 3: two-engine serving with `ROCM_AITER_FA` and MTP 3, model-time split of timeouts, decode criterion, r per serving GPU | `08e1d96` |
+| #34 | Progress log: G0 attempt 2, the vLLM tuning result, Amendment 3 | `5b2c8c8` |
+| #35 | OpenCode v2 seam and multi-root capture check for the OpenEnv server | `253b56b` |
+| #36 | S0 readiness: the S0 gate, a record of the engine's arguments, last flag wins, S3 repeats S0's concurrency, `MAX_CONCURRENT_ROLLOUTS` | `74cd58c` |
+| #37 | Plan Amendment 4: G0 attempt 3, the cap raised to 56 GPU-hours, training first | `f06fd4f` |
+| #38 | What S0 found: OpenEnv admits 20 sessions (its default of 4 rejected 12 of 16 rollouts), a stale policy adapter is refused, the S0 result in the plan | `9d12b00` |
+| #40 | The per-rollout call limit raised from 40 to 64 after S0 (Amendment 5) | `2693c9e` |
+| #41 | SWE-smith tasks with an empty problem statement are left out by `prepare.py` | `b539c35` |
+| #42 | Plan Amendment 6: the 5 empty stratum-B tasks are dropped, B is 63 tasks | `a4866b2` |
+| #43 | `selection pool` skips blank instructions and `stage` refuses them | `7e984a5` |
+| #44 | Each rollout records how it ended (`ended_on`), step times with a slow-step warning, `selection pool --include-blank` | `1b621c3` |
 
 ## Log
+
+### 2026-12-03: S2 started: screening of the pool with the base policy (127 tasks, 64 calls)
+
+- **What:** S2 runs the base policy on the SWE-Gym pool (80 tasks) and the SWE-smith pool (47 tasks: the 60 drawn, minus 13 whose problem statement is empty), three attempts each, on two serving engines, 16 rollouts in flight per engine, to find the band: tasks the
+  base solves sometimes but not always (the plan needs at least 48). It runs at 64 model calls per rollout (Amendment 5) and under the same context limit as S3 (65,536). It started on 2026-12-03 and was **still running** when this entry was written; its
+  result is not in here yet.
+- S3 follows it: stage the band, one serving engine, the trainer on the other GPU, 2 h wall limit, with the `ended_on` and step-time logging of PR #44.
+
+### 2026-12-03: Empty problem statements in SWE-smith (PRs #41, #43), Amendment 6: stratum B is 63 tasks
+
+- **Finding:** S2's staging showed SWE-smith tasks whose `instruction.md` is blank: the agent gets no task at all, and OpenEnv looks tasks up by instruction text, so blank tasks collide. In the built dataset **8,144 of the 36,590 SWE-smith-py tasks** are blank
+  (82 of the 106 repositories; none loses all of its tasks; `fvcore` and `boltons` lose about 85%). SWE-Gym has none (0 of 1,790), nor has SWE-rebench (0 of 21,336 rows).
+- **Fix:** `prepare.py` leaves such tasks out with a counted reason and refuses to write one (a rebuild gives 28,446 tasks and changes the dataset's `tasks_hash`; the built directories were not rebuilt). `selection pool` skips blank tasks, recorded in the rule
+  only when it applies, so other selections keep their hash; `selection pool --include-blank` reproduces a pool drawn before the guard; `selection stage` refuses a selection that holds one, before it writes anything; `selection eval` keeps them.
+- **What it hit:** 13 of the 60 tasks of the SWE-smith pool (one each in 13 repositories; they were taken out of S2's staging before any screening) and **5 of the 68 stratum-B tasks** (2 of `gweis/isodate`, 3 of `python-openxml/python-docx`).
+- **Amendment 6 (baseline plan):** stratum B goes from 68 to **63 tasks**, with nothing to replace them (found by a property of the task, not by a result; the list is the existing 68 minus the 5, not re-drawn). Per condition 141 x 2 + 63 = 345 trials, 690 in all; the final
+  run of three arms 1,035; the predicted cost changes by under 1 GPU-hour.
+
+### 2026-12-03: Plan Amendment 5: 64 model calls per rollout, after S0
+
+- **Why:** in S0 almost every rollout reached the 40-call limit (`rollout/turns_mean` 37.9 to 39.4 in all three steps), so screening and training at 40 calls would work on truncated trajectories while the evaluation (Pi, 1,800 s) has no call limit. The plan allowed S0 only to lower the limit;
+  Amendment 5 raises it to **64** (`Run1.agent_step_limit`), for screening and training alike, before S2 and S3 started.
+- **Also:** the stop on the median `rollout/duration_s` goes from 0.25 to 0.5 of the agent timeout (300 s to 600 s), because S0's rollouts already took 135 to 158 s at 40 calls. The agent timeout (1,200 s), the context (65,536), the reward, the hyperparameters and the band rule are unchanged.
+- **A known risk, now logged:** the prompt gets about 61.4k usable tokens (65,536 minus a turn's 4,096), so some rollouts at 64 calls may end on the context limit. S3 reports how many (`ended_on` in `rollouts.jsonl`, PR #44: `context_limit`, `call_limit`, `agent_timeout`, `agent_error`, `done`,
+  taken from OpenEnv's rollout result), and each step logs its time with a warning when it takes more than twice the median (one hung tool call holds its whole group until the 1,200 s timeout).
+
+### 2026-12-03: S0, the training smoke: three attempts, two findings, the gate passed
+
+- **What:** three optimiser steps of the real trainer (TRL async GRPO, LoRA on Qwen3.8-27B, Pi rollouts through OpenEnv, hot-loading each new adapter into the engine) on the first 8 SWE-Gym pool tasks, one GPU for the trainer and one for the engine, MTP on, 16 rollouts in flight.
+  A pure mechanics test: a learning signal was not expected (a group of the pool is not a band). The gate is `scripts/rl/s0_gate.py` (PR #36).
+- **Attempt 1, failed:** OpenEnv's server admits only `MAX_CONCURRENT_ENVS` rollouts at once, and its default is **4**: with 16 in flight 12 of 16 failed at once ("rollout produced no capture"), 12 of 76 rollouts were graded. `serve_openenv.sh` now sets 20 and refuses below 16 (PR #38).
+- **Attempt 2, failed at the first weight sync:** the engine still held the adapter `trl-policy-v1` that attempt 1 had loaded, and vLLM does not load a name twice. `run_grpo_swe.sh` now refuses to start while the engine's `/v1/models` lists a `trl-policy-*` adapter, so the engine is restarted between runs (PR #38).
+- **Attempt 3, passed:** `train_runtime` 2,565 s.
+  - Loss -0.018 / -0.021 / -0.105 (finite). `sampling_logp_difference/mean` 0.0086 / 0.0063 / 0.0070 (gate 0.02; with MTP the logprobs are the target model's). `importance_sampling_ratio/max` 1.79 / 1.61 / 1.43 (gate 10).
+  - `fwd_bwd` 70 / 32 / 32 s; weight sync 1.2 to 1.8 s. **Hot-loading works with MTP on** (`trl-policy-v3` and `v4` listed, a request with `v4` returned).
+  - 56 of 64 rollouts graded (the rest closed at the end), 18 solved, 1 agent timeout; duration 135 to 158 s; model calls 39 on average at a limit of 40; forwarded tokens per rollout 13 to 26k, at most 33.5k; vLLM 2 to 4 requests running, queue 0, KV cache at most 4%, no preemption. Four of seven groups had no reward variance.
+  - Trainer GPU memory 126.3 GB in the samples taken (they began after step 1). **Step 3 took 33 minutes** because one rollout hung in a tool call until the 1,200 s agent timeout and its group could not be scored before it ended.
+  - Cost about **1.5 GPU-hours** against the estimate of 1.0, which goes into the cap prediction.
+- **Consequence:** Amendment 5 (above), and S3 runs with `S0_PLAN` set to this run's `plan.json` and the same `MAX_CONCURRENT_ROLLOUTS` (16).
+
+### 2026-12-03: G0 attempt 3 passed, Amendment 4: cap 56 GPU-hours, training first
+
+- **G0 attempt 3** (8 + 8 trials over two engines, FA with MTP 3): server criteria all pass on both engines: 0 model-time timeouts; median decode of turns of 500 tokens or more 102.6 and 78.6 tok/s per condition (101.5 and 77.0 per engine); requests queued in 0.0% and 0.1% of samples,
+  no preemptions. 2 (base) and 1 (adapter) tool-time timeouts, each a tool call that never returned; the tool-time ratio against attempt 2 was 0.94 and 1.00; 0 infra errors and 0 verifier start failures.
+- **One criterion failed:** the adapter's p95 trial latency was 1,446 s against 1,080 s (base 683 s); the long trials were tool hangs and slow verifiers, not model time. **The project owner accepted this**, since that criterion exists to detect a saturated server.
+- **Throughput:** r = **41.8 trials per hour per serving GPU** by the pre-registered formula (128 trials in 1.53 h on two GPUs), dominated by the drain at the end (126 trials were done after 1.03 h, r = 61.2). The predicted programme cost is 48.5 GPU-hours.
+- **Amendment 4 (decision of the project owner, after seeing this result):** result quality first. **The cap goes from 32 to 56 GPU-hours**, no cut is needed, S1 and S4 run in full. **Training first:** S0, S2, S3, and then S1 and S4 together at the end (base, reference adapter and trained adapter on the same
+  engines at the same time, 5 trials in flight per arm), which removes the drift between two runs. H3 no longer gates training; the feasibility gate is G0's base result on A (19 of 64 solved) and the band gate (at least 48 tasks after S2).
 
 ### 2026-12-03: Plan Amendment 3 (PR #33): two-engine serving, model-time split of timeouts, decode criterion, r per serving GPU
 
