@@ -433,3 +433,15 @@ def test_the_exclusion_list_must_have_its_key_and_name_repositories_of_the_split
     assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "other"]) == 1
     assert "has no key 'other'" in capsys.readouterr().err
     assert sel.main(["pool", *common, "--exclude-repos", str(listing), "--exclude-repos-key", "toy"]) == 0
+
+
+def test_a_local_source_path_expands_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGENTLAB_EXPERIMENTS_DIR", "/somewhere")
+    config = DatasetConfig.model_validate(
+        {
+            "name": "x",
+            "source": {"type": "local", "path": "${AGENTLAB_EXPERIMENTS_DIR}/datasets/x"},
+            "split": "train",
+        }
+    )
+    assert config.source.path == "/somewhere/datasets/x"  # type: ignore[union-attr]

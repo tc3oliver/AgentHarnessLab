@@ -43,7 +43,7 @@ Needs Python with `pandas pyarrow tomli_w` (a separate venv; the project does no
 
 `--per-repo N --rank-start K` selects N tasks of every repository (used for the oracle sweeps). The script refuses a non-empty
 `OUT/<source>`. Two runs gave the same `tasks_hash`. The configs point at
-`/data3/users/oliver/experiments/agentlab/datasets/out-final/...`; change `source.path` on another machine, the `tasks_hash` still has to match.
+`${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final/...` (the loader expands `${VAR}` in `source.path`; set the variable to the directory that holds the built datasets, the `tasks_hash` still has to match).
 
 ## What a task looks like
 

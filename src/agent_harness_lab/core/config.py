@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import os
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -125,6 +126,13 @@ class InferenceConfig(Strict):
 class LocalSource(Strict):
     type: Literal["local"]
     path: str
+    """A directory of task directories. `${VAR}` is expanded from the environment, so a committed config
+    can say `${AGENTLAB_EXPERIMENTS_DIR}/datasets/...` without naming a machine."""
+
+    @field_validator("path")
+    @classmethod
+    def _expand(cls, value: str) -> str:
+        return os.path.expandvars(value)
 
 
 class HuggingFaceSource(Strict):

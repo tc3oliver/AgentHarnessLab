@@ -198,7 +198,7 @@ gives reward 0 whatever the agent does, and some such tasks remain.
 Five repositories (pandas, moto, mypy, dvc, conan) are in both sources at different commits, and one seed and fraction put a repository on the same side in both, so a repository never crosses the carve-out.
 `agentlab split configs/datasets/<name>-train.yaml --validation-fraction 0.1 --seed 20261202 -o <file>` for each source (the
 seed is the date; the fraction and seed were fixed before looking at the result). Split files are in
-`/data3/users/oliver/experiments/agentlab/datasets/splits/` (not committed, SWE-smith's holds 36,590 ids):
+`${AGENTLAB_EXPERIMENTS_DIR}/datasets/splits/` (not committed, SWE-smith's holds 36,590 ids):
 `swegym-train-seed20261202-f0.1.json` `sha256:a649c603d9609557a138f3653eb783390a62c0f81a11ed5b6802ea268cf5cd4d`,
 `swesmith-py-train-seed20261202-f0.1.json` `sha256:27338f7171333f6eb7971b4008b01461096a3e305f7e2d3b5a49a0ab383ac312`. The validation share is 6.5% of SWE-Gym and 7.4% of SWE-smith tasks, below
 the 10% asked for, because whole repositories are assigned. devbench remains a separate validation tier. Applying a split file when loading is
@@ -274,7 +274,7 @@ and takes only the files the agent chose to hand over. What remains:
 **Disk.** Pulled base images are removed by Harbor after a trial, but the Docker build cache grew by about 510 GB and images by about 190 GB
 on the shared host during this work (all users; `docker system df`: images 530 to 719 GB, build cache 192 to 706 GB). The 40 `agentlab/task-*` and
 `agentlab/base-*` images of the sample are thin layers over the base images (the `pi` harness image is 453 MB). The generated task directories are 8.6 GB (SWE-smith) and
-0.4 GB (SWE-Gym) under `/data3/users/oliver/experiments/agentlab/datasets/out-final`.
+0.4 GB (SWE-Gym) under `${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final`.
 
 ## Split rules (repository level)
 
