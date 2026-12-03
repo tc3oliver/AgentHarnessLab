@@ -1,7 +1,7 @@
 # Plan: Pi base vs Pi + pi-adapted on the SWE validation carve-out
 
 Pre-registered 2026-12-02, before any run; amended the same day and on 2026-12-03, before any run except G0 (see the Amendments below). Status: **planned, not run**. Code `grpo-swe` branch. Experiment
-directory (outside git): `/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`.
+directory (outside git): `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`.
 
 ## Amendment 2, 2026-12-03 (before S1; only G0 has run)
 
@@ -13,11 +13,12 @@ SWE-smith-py repositories, 0 of the 9 SWE-Gym ones). Hypotheses, criteria, sampl
 - **Stratum A:** unchanged (141 tasks, `a8c4eaf4…`).
 - **Stratum B: 83 -> 68 tasks of 5 repositories** (pyparsing removed, nothing replaces it: the validation split has only 6 repositories);
   selection `e693ae89…`, `tasks_hash` `sha256:7593482fc71472ea7e45343de70c955d85443c3c01ca4f204dfd90efa3e3fbeb`.
-- **Trials:** per condition 141 x 2 + 68 x 1 = 350, **700 in all** (was 730). Where this document says 730 for S1, read 700; the cost
-  formula of G0 becomes (700 + 420 + 700) / r + 5.0 GPU-hours, still against the 32 GPU-hour cap (r >= 68 per hour).
+- **Trials:** per condition 141 x 2 + 68 x 1 = 350, **700 in all** (was 730). The numbers below are updated in place; the cost
+  formula of G0 becomes (700 + 420 + 700) / r + 5.0 GPU-hours, still against the 32 GPU-hour cap (r >= 68 per hour); the first cut, stratum B
+  of S1, is now 136 trials.
 - **Leak gate (new):** all 349 tasks the plans use (A 141, B 68, pools 80 + 60) were checked one by one in their own image (copies of the
-  package and the fixed lines anywhere outside the repository) and are clean. **Any other task must pass the same check before it is used**
-  (pool extension, re-draws). The 13,219 tasks whose patch touches `src/` keep the older purge in their Dockerfiles until the next dataset
+  package and the fixed lines anywhere outside the repository) and are clean. **Any other task must pass the same checks (`vendored_copy` and `leak_check`)
+  before it is used** (pool extension, re-draws); a task that fails, or whose check ends in `check_error`, is skipped, not replaced by hand. The 13,219 tasks whose patch touches `src/` keep the older purge in their Dockerfiles until the next dataset
   rebuild, which is why this gate is required.
 - **G0 so far:** attempt 1 (8 + 8 in flight on one server) failed on load (timeouts 6 and 9 of 64; median 14 requests in flight, 9.5 tok/s
   decode). Attempt 2 runs the same 64 tasks at 2 + 2. If the serving set-up changes (vLLM flags, a second server on the other GPU), G0 is
@@ -104,7 +105,7 @@ Repository-level validation carve-out, split files `datasets/splits/*-seed202612
 | base | `configs/experiments/swe_baseline_base.yaml` | `swe_baseline_b_base.yaml` | `Qwen/Qwen3.8-27B` `37561816e66b` |
 | adapter | `swe_baseline_adapter.yaml` | `swe_baseline_b_adapter.yaml` | same, LoRA module `pi-adapted` (`41396a9f14d9`) |
 
-- Per condition (141 × 2 + 83 × 1) = 365 trials, **730 in all**. (The first draft had 2 attempts on both strata, 972 trials; B
+- Per condition (141 × 2 + 68 × 1) = 350 trials, **700 in all** (730 before Amendment 2). (The first draft had 2 attempts on both strata, 972 trials; B
   is a guardrail, and one attempt per task is what its size allows.) The runner has one `n_attempts` per run, hence a config
   per stratum. The four runs go one after another per stratum (A pair together, then the B pair together).
 - Sampling `temperature 0.8, top_p 1.0, top_k 20, thinking off` (as `hard-r2`); the checkpoint evaluation in
@@ -142,15 +143,15 @@ hold, per condition, else stop, fix and repeat G0:
 - **verifier phase:** the median time from the end of the agent to the verifier's result is recorded (the verifier container's start, the collect step and
   the grading), and no trial's verifier fails to start more than 3% of the time;
 - **throughput** is measured: trials per hour at 16 in flight (the plans assume at most **90**; see the Amendment). With the measured rate r, the cost of the
-  whole programme is predicted as **(730 + 420 + 730) / r + 5.0 GPU-hours** (S1, S2 and S4 on one GPU, plus S0 and S3) and must not exceed the **32 GPU-hour
-  cap**, which means **r ≥ 70 per hour**. If it is below that, cut in this order, record it before continuing and predict again: (1) stratum B of S1 (166
+  whole programme is predicted as **(700 + 420 + 700) / r + 5.0 GPU-hours** (S1, S2 and S4 on one GPU, plus S0 and S3) and must not exceed the **32 GPU-hour
+  cap**, which means **r ≥ 68 per hour**. If it is below that, cut in this order, record it before continuing and predict again: (1) stratum B of S1 (136
   trials; S4 still runs B for the final checkpoint and a fresh base); (2) the second attempt of A in S1 (282 trials); (3) A to the first 100 tasks in selection
   order, in S1 and S4 alike. Never cut one condition alone, never shorten S3 to pay for an earlier stage, and if the prediction still exceeds the cap, stop
   and report instead of running.
 
 ## Success criteria, stop conditions
 
-- **The baseline is valid** if ≥ 95% of the 730 trials are graded (not infra or verifier errors) in each condition and
+- **The baseline is valid** if ≥ 95% of the 700 trials are graded (not infra or verifier errors) in each condition and
   no task has all trials ungraded.
 - **Stop** (stop the runs and the server, write what happened): infra errors > 10% of any 100 consecutive trials; **timeouts > 5% of any
   100 consecutive trials**; the egress probe ever succeeds; GPU 5 claimed by another user or any production GPU affected (check
@@ -165,7 +166,7 @@ Paired comparison as in H1, also for stratum B (first attempts) and per reposito
 one used for `hard-r2` (`devbench/analysis/analyze.py`) plus the paired bootstrap; its output goes next to the run.
 Power, stated as an assumption: if the per-task difference in rate has a standard deviation near 0.3 (hard-r2: about 0.4
 over 10 hard tasks), 141 tasks give a standard error near 0.025, so a true difference of about 0.06 is detectable; a
-smaller one is not, and B (83 tasks, 6 repositories) is weaker still.
+smaller one is not, and B (68 tasks, 5 repositories) is weaker still.
 
 ## Artifacts (not in git)
 
