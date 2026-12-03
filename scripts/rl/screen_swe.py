@@ -5,6 +5,7 @@ needs no GPU and no TRL; the trainer image has what it needs. It exists because 
 splits. Writes results.jsonl rows (`task_id`, `attempt`, `outcome`, `reward`) that `training.selection band`
 reads. A rollout the server could not grade is `infra_error` and does not count.
 
+Rows carry `engine` (ROLLOUT_LLM_URL) and `duration_s`. Resuming skips graded (task, attempt) pairs and runs `infra_error` pairs again.
 Usage: screen_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
 """
 
@@ -12,13 +13,15 @@ import json
 import os
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from agent_harness_lab.training.grpo import Run1, screening_row
+from agent_harness_lab.training.grpo import Run1, drop_partial_tail, graded_pairs, read_rows, screening_row
 from harbor_env.harness import HarborSessionFactory
 
 RUN = Run1()
+ENGINE = os.environ["ROLLOUT_LLM_URL"]
 
 
 def main() -> None:
@@ -51,20 +54,37 @@ def main() -> None:
         sys.exit(f"the server lists {len(tasks)} tasks, the staged index {len(names)}")
     lock = threading.Lock()
     done = set()
-    if os.path.exists(out):
-        done = {(r["task_id"], r["attempt"]) for r in map(json.loads, open(out))}
+    if os.path.exists(out):  # resume: graded pairs are done; infra_error and verifier_failed pairs run again
+        if drop_partial_tail(out):
+            print(f"{out}: dropped a truncated last line", file=sys.stderr)
+        done = graded_pairs(read_rows(out))
 
     def one(index: int, attempt: int) -> dict:
+        started = time.monotonic()
         task_id = names[index].split("__", 1)[1]
-        session = factory().create(tasks[index]["instruction"])
         try:
-            code = session.wait_for_completion()
-            reward = session.verify([]).env_reward
-            rewards = getattr(session.result, "rewards", None) or {}
-            flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
-            return screening_row(task_id, attempt, code, reward, flags)
-        finally:
-            session.close()
+            session = factory().create(tasks[index]["instruction"])
+            try:
+                code = session.wait_for_completion()
+                reward = session.verify([]).env_reward
+                rewards = getattr(session.result, "rewards", None) or {}
+                flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
+                return screening_row(
+                    task_id,
+                    attempt,
+                    code,
+                    reward,
+                    flags,
+                    engine=ENGINE,
+                    duration_s=time.monotonic() - started,
+                )
+            finally:
+                session.close()
+        except Exception as exc:  # one task must not kill the screener: no verdict is an infra_error row
+            error = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+            return screening_row(
+                task_id, attempt, 1, None, error, engine=ENGINE, duration_s=time.monotonic() - started
+            )
 
     jobs = [
         (i, a)

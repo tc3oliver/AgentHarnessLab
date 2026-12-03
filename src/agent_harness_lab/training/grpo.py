@@ -8,13 +8,15 @@ docs/plans/swe-grpo-run1.md.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import statistics
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -397,8 +399,80 @@ def _number(row: dict[str, Any], key: str, default: float = 0.0) -> float:
     return float(value) if isinstance(value, (int, float)) else default
 
 
+GRADED = ("solved", "failed")
+"""The outcomes of a rollout that has a verdict; `infra_error` has none and is run again on resume."""
+
+
+def is_graded(row: Mapping[str, Any]) -> bool:
+    """A screening row that counts: it has a verdict and its verifier did not fail.
+
+    A row with `verifier_failed` is scored 0 in training (the policy must not profit from crashing the
+    verifier), but a screening wants the task's real solve rate: it is not an attempt, and a resumed
+    screening runs it again.
+    """
+    return row.get("outcome") in GRADED and not row.get("verifier_failed")
+
+
+def read_rows(path: str | Path) -> list[dict[str, Any]]:
+    """The JSON lines of a results file.
+
+    A last line that does not parse (a write cut short) is skipped with a warning; a bad line anywhere
+    else is an error.
+    """
+    lines = Path(path).read_text(encoding="utf-8").split("\n")
+    rows: list[dict[str, Any]] = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            if any(rest.strip() for rest in lines[number:]):
+                raise ValueError(f"{path}: line {number} is not JSON") from None
+            logging.getLogger(__name__).warning(
+                "%s: skipping a truncated last line (%d bytes)", path, len(line)
+            )
+    return rows
+
+
+def drop_partial_tail(path: str | Path) -> bool:
+    """Cut a results file back to its last complete line, so that appending cannot glue a row to a fragment.
+
+    Returns whether a fragment was dropped.
+    """
+    text = Path(path).read_bytes()
+    body, _, tail = text.rpartition(b"\n")
+    if not tail.strip():
+        return False
+    try:
+        json.loads(tail)
+        if text.endswith(b"\n"):
+            return False
+        Path(path).write_bytes(text + b"\n")  # a complete last row that only lacks its newline
+        return False
+    except ValueError:
+        Path(path).write_bytes(body + b"\n" if body else b"")
+        return True
+
+
+def graded_pairs(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, int]]:
+    """(task id, attempt) of the screening rows that are done: the graded ones only (`is_graded`).
+
+    A resumed screening re-runs the `infra_error` and `verifier_failed` pairs and appends their new rows;
+    the old rows stay, and `selection.solve_rates` ignores them.
+    """
+    return {(r["task_id"], r["attempt"]) for r in rows if is_graded(r)}
+
+
 def screening_row(
-    task_id: str, attempt: int, exit_code: int, reward: float | None, flags: dict[str, Any] | None = None
+    task_id: str,
+    attempt: int,
+    exit_code: int,
+    reward: float | None,
+    flags: dict[str, Any] | None = None,
+    *,
+    engine: str | None = None,
+    duration_s: float | None = None,
 ) -> dict[str, Any]:
     """One results.jsonl row of a screening rollout.
 
@@ -406,7 +480,8 @@ def screening_row(
     agent timed out or hit an API error (the exit code is OpenEnv's `ok`, not the agent's status), and one
     without a verdict is an infrastructure error, never a failure: the policy is not blamed for a sandbox that
     did not start. The exit code and the verifier's flags (`forbidden`, `suspicious`, `verifier_failed`) are
-    kept as their own columns.
+    kept as their own columns. `engine` (the endpoint that served the rollout) and `duration_s` (the rollout's
+    wall time) are there so that two engines can be compared.
     """
     outcome = "infra_error" if reward is None else ("solved" if float(reward) >= 1.0 else "failed")
     return {
@@ -416,4 +491,6 @@ def screening_row(
         "reward": reward,
         "exit_code": exit_code,
         **(flags or {}),
+        **({"engine": engine} if engine is not None else {}),
+        **({"duration_s": round(duration_s, 1)} if duration_s is not None else {}),
     }
