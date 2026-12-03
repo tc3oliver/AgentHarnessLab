@@ -16,6 +16,12 @@ rule and the S3 stop conditions are **unchanged**.
   - **Hot-loading.** S0 checks that hot-loading an adapter works with speculative decoding on.
   - **Fallback.** If hot-loading fails with MTP, serving for S0 and S3 falls back to FA without MTP, and the fallback is recorded.
     The rollouts are still sampled from the policy, because speculative decoding keeps the sampling distribution.
+  - **Logprobs.** S3's importance ratio uses the logprobs vLLM returns (`logprobs_mode: processed_logprobs`). With speculative
+    decoding these must still be the target model's, and this is not verified for this vLLM version. **New S0 gate:**
+    `sampling/sampling_logp_difference` stays at the pilot's level (mean about 0.007) and the importance ratios look as in the
+    pilot. Otherwise serving falls back to FA without MTP and S0 is repeated.
+  - **Concurrency on one engine.** S3 puts 16 rollouts on one engine, a load that was never measured with MTP (FA alone gave
+    13 tok/s per stream at 16 in flight). S0 is expected to lower `max_concurrent_rollouts`, and it may only lower it.
 - **Costs.** r is trials or rollouts per hour **per serving GPU**. The cost formula, cap and cut order are unchanged.
 - **S0 limits.** `SMOKE=1` (3 training steps, then stop). Container wall limit `LIMIT=10800` s.
   - The 3 h limit is a ceiling for a hang, not the estimate. S0 stays estimated at 1.0 GPU-hours.

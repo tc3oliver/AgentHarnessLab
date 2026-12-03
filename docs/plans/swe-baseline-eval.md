@@ -6,7 +6,8 @@ directory (outside git): `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`.
 ## Amendment 3, 2026-12-03 (before S1; only G0 attempts 1 and 2 have run, both failed)
 
 G0 failed twice. Attempt 1 ran 8 + 8 trials on one engine and failed on load. Attempt 2 ran 2 + 2 and failed on timeouts, although
-the queue was empty. Attempt 2 measured r = 20.8 per hour, which predicts 95 GPU-hours, or 62 after every cut, so the rule said stop.
+the queue was empty. Attempt 2 measured r = 20.8 per hour. With Amendment 2's trial counts that predicts about 92 GPU-hours, or 61 after every cut
+(1,156 trials), so the rule said stop.
 The cause is the decode speed of each request, not queueing: 4 of the 5 timed-out trials of attempt 2 spent the whole 1,800 s
 generating 37-39k tokens at 16-35 tok/s per stream. Per-stream decode falls with requests in flight: 41, 31, 23 and 20 tok/s at
 1-4 in flight, and about 9 at 10-16. The fifth timeout (base `dask-6660`) hung in one tool call for 1,748 s and made 13 model calls
@@ -29,14 +30,16 @@ the selections, the success criteria and the analysis are **unchanged**.
   | FA only | 51 | 35 | 22 tok/s |
   | FA + MTP 3 | 103 | 65 | 36 tok/s |
 
-  Aggregate output at 8 in flight: 65, 135 and 191 tok/s for the three set-ups. Other flags tried gave nothing:
-  `--max-num-batched-tokens`, `--max-num-seqs`, `VLLM_ROCM_USE_AITER=1` and the Triton backend.
+  Aggregate output at 8 in flight: 65, 135 and 191 tok/s for the three set-ups. None of the other flags tried did better than FA:
+  `--max-num-batched-tokens`, `--max-num-seqs` and `VLLM_ROCM_USE_AITER=1` gave nothing, and the Triton backend reached 17 tok/s at
+  8 in flight, below FA's 22.
 
 - **What MTP changes.** Speculative decoding verifies the draft tokens with rejection sampling, so in principle the sampling
   distribution is unchanged, but the output is not bit-identical. At temperature 0, 16 of 20 outputs matched the FA-only engine,
   with a 93.4% token prefix match; the differences are single near-tie tokens late in the output. FA against the old backend gave
-  the same 16 of 20. Tool calls parse, 91k-token prompts run, and the LoRA, prefix caching and the mamba cache showed no
-  incompatibility.
+  the same 16 of 20. Tool calls parse, and the LoRA, prefix caching and the mamba cache showed no incompatibility. 91k-token prompts
+  were tested on FA only. **Not tested:** MTP at 16 in flight, and MTP with very long prompts; G0 attempt 3 is the first
+  measurement of both on real trials.
 
   Both conditions use the same engines, so the paired comparison (H1, H2) is unaffected. Comparisons with numbers from the old
   engine (`hard-r2`, G0 attempts 1-2) are descriptive only. The MTP head drafts for the base model, so its acceptance may be lower
@@ -56,8 +59,8 @@ the selections, the success criteria and the analysis are **unchanged**.
   and one for serving.
 
   Stated before attempt 3: the per-stream numbers above suggest r of about 55-65 per serving GPU at 8 + 8. That is a guess, not
-  the measurement. If r is below 68, the cut rule applies as written; the first cut (stratum B of S1) needs r ≥ 63 and every cut
-  together needs r ≥ 44.
+  the measurement. If r is below 68, the cut rule applies as written; the first cut (stratum B of S1, 1,684 trials) needs r ≥ 63, and every
+  cut together (1,156 trials: S1 200, S2 420, S4 536) needs r ≥ 43.
 
 - **G0 attempt 3.**
   - **Load and tasks.** It runs the plan's own load, 8 + 8 trials (16 in flight over two engines, about 8 per engine), on the
@@ -71,15 +74,18 @@ the selections, the success criteria and the analysis are **unchanged**.
   - **Model-time timeout:** model time ≥ 50% of the agent phase. Its count is what the old criterion was meant to catch (a slow
     server), and it stays at **≤ 3% of the 64 trials (at most 1)**.
   - **Tool-time timeout:** model time < 50%, e.g. a command that never returns, as in `dask-6660`. This is agent and sandbox
-    behaviour that no server change can fix. It is **counted as an unsolved trial** in every analysis, listed by task, and does
-    not fail G0. A task that hangs this way in more than half of its G0 trials is reported, but is not dropped.
+    behaviour that no server change can fix. It is **counted as an unsolved trial** in every analysis and listed by task. It can
+    also be a load problem on the host side (16 sandboxes running test suites compete for CPU), so it has its own limit:
+    **at most 2 of the 64 trials per condition**. Each trial's tool and sandbox time is compared with the same task in
+    attempt 2 (2 + 2), and a median increase above 1.5 times is reported as host load and fails G0. A task that hangs in more
+    than half of its G0 trials is reported, but is not dropped.
   - **New server criterion:** the median per-request decode speed of turns of at least 500 generated tokens, from the monitor, is
-    **≥ 30 tok/s**. At that speed the 37k-token trials of attempt 2 would need about 1,230 s of decode, inside the 1,800 s timeout.
+    **≥ 30 tok/s on each engine separately**, so a slow engine cannot hide in the pooled median. At that speed the 37k-token trials of attempt 2 would need about 1,230 s of decode, inside the 1,800 s timeout.
 
   The other criteria are unchanged: egress, infra errors, latency (median ≤ 450 s, p95 ≤ 1,080 s), queued requests in ≤ 10% of
   samples with no preemptions, verifier start failures, and recording the verifier phase.
 - **Stop conditions in S1:** "timeouts > 5% of any 100 consecutive trials" now means **model-time** timeouts. Tool-time timeouts
-  only stop the run above 10% of any 100 consecutive trials, as a sign that the sandbox is broken rather than the agent.
+  have their own stop, at more than 5% of any 100 consecutive trials (host load or a broken sandbox).
 - **Slow verifier noted.** The verifier of `dask__dask-6660` takes 771-1,395 s inside the task's own verifier timeout. Nothing
   changes; it lengthens the wall time and so lowers r, and it is not excluded.
 - **Also set:** each trial keeps the agent timeout of 1,800 s; the task's own verifier timeout is unchanged.
