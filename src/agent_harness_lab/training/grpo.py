@@ -14,7 +14,7 @@ import statistics
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -125,16 +125,25 @@ class Run1:
         return asdict(self)
 
 
-SMOKE_OVERRIDES = {"max_steps": "MAX_STEPS", "wall_limit_s": "LIMIT"}
-"""The only fields the S0 smoke may shorten, and the environment variables that carry them."""
+SMOKE_OVERRIDES = {
+    "max_steps": "MAX_STEPS",
+    "wall_limit_s": "LIMIT",
+    "max_concurrent_rollouts": "MAX_CONCURRENT_ROLLOUTS",
+}
+"""The only fields S0 may change, and the environment variables that carry them. `max_concurrent_rollouts` may
+only be lowered (S0 decides how many rollouts one engine carries; S3 uses that value, see the plan)."""
+LOWER_ONLY = frozenset({"max_concurrent_rollouts"})
+"""Overrides that may be set outside the S0 smoke (S3 repeats S0's decision) and may never exceed the plan."""
 
 
 def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
-    """Run1 with the S0 smoke's shortened `max_steps` and `wall_limit_s`, and the values that differ from it.
+    """Run1 with the S0 overrides (shortened `max_steps` and `wall_limit_s`, lowered
+    `max_concurrent_rollouts`) and the values that differ from it.
 
     A variable that is unset, empty or equal to the plan's value changes nothing. The returned dict is what
-    was overridden (empty for S3); `run_grpo_swe.sh` refuses it unless `SMOKE=1`, and the trainer writes it
-    to `plan.json`.
+    was overridden; `run_grpo_swe.sh` refuses it unless `SMOKE=1`, except `max_concurrent_rollouts`, which S3
+    sets to the value S0 decided; the trainer writes it to `plan.json`. A `max_concurrent_rollouts` above the
+    plan's is refused: S0 may only lower it.
     """
     default = Run1()
     overrides: dict[str, int] = {}
@@ -144,14 +153,67 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
             value = int(raw)
             if value <= 0:
                 raise ValueError(f"{name} must be positive, got {value}")
+            if field in LOWER_ONLY and value > getattr(default, field):
+                raise ValueError(f"{name} may only be lowered from {getattr(default, field)}, got {value}")
             if value != getattr(default, field):
                 overrides[field] = value
-    plan = replace(
-        default,
-        max_steps=overrides.get("max_steps", default.max_steps),
-        wall_limit_s=overrides.get("wall_limit_s", default.wall_limit_s),
-    )
+    changes: dict[str, Any] = dict(overrides)
+    plan = replace(default, **changes)
     return plan, overrides
+
+
+def flag_value(args: Sequence[str], name: str) -> str | None:
+    """The value of `--name value` or `--name=value` in an argument list, else None."""
+    for i, arg in enumerate(args):
+        if arg == name:
+            return args[i + 1] if i + 1 < len(args) else None
+        if arg.startswith(name + "="):
+            return arg[len(name) + 1 :]
+    return None
+
+
+def serving_problems(args: Sequence[str], run: Run1 | None = None) -> list[str]:
+    """What the engine's arguments lack for training (`docs/plans/swe-grpo-run1.md`, Amendment 3).
+
+    The trainer's `SERVER_INFO` (`scripts/rl/grpo_swe.py`) states the LoRA limits and `processed_logprobs`; it
+    stands in for the server's own answer, so the engine must have been started with exactly these.
+    """
+    plan = run or Run1()
+    wanted = {
+        "--logprobs-mode": "processed_logprobs",
+        "--max-lora-rank": str(plan.lora_rank),
+        "--max-loras": "4",
+        "--max-model-len": str(plan.max_context),
+        "--attention-backend": "ROCM_AITER_FA",
+    }
+    problems = [
+        f"{flag} must be {value}, the engine has {flag_value(args, flag)}"
+        for flag, value in wanted.items()
+        if flag_value(args, flag) != value
+    ]
+    if "--enable-lora" not in args:
+        problems.append("--enable-lora is missing")
+    return problems
+
+
+def serving_record(inspected: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What to keep of `docker inspect` of the engine: image, entrypoint, arguments and render nodes. The
+    environment (it holds the API key) and the host mounts are left out."""
+    if len(inspected) != 1:
+        raise ValueError(f"expected one container, got {len(inspected)}")
+    box = inspected[0]
+    config = box.get("Config", {})
+    args = list(config.get("Cmd") or [])
+    devices = [d.get("PathOnHost", "") for d in box.get("HostConfig", {}).get("Devices") or []]
+    return {
+        "container": str(box.get("Name", "")).lstrip("/"),
+        "image": config.get("Image"),
+        "entrypoint": config.get("Entrypoint"),
+        "args": args,
+        "render_nodes": sorted(d.rsplit("/", 1)[-1] for d in devices if "/dri/render" in d),
+        "speculative_decoding": flag_value(args, "--speculative-config") is not None,
+        "problems": serving_problems(args),
+    }
 
 
 def stop_reason(

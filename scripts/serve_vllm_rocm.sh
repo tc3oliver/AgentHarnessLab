@@ -10,6 +10,8 @@
 # also needs `--enable-lora --max-lora-rank <r>` (and `--max-loras`), passed as arguments. Anyone with the API key
 # can then load or unload adapters, and evaluation trials hold that key, so use LORA_DIR only with BRIDGE=0 and
 # never on a server that evaluation sandboxes reach directly. The monitoring proxy refuses these paths.
+# A training server (S0, S3 of docs/plans/swe-grpo-run1.md) also needs `--logprobs-mode processed_logprobs`: vLLM's default
+# is `raw_logprobs`, and the trainer's importance ratio assumes the processed ones. The full command is in docs/RL_GUIDE.md.
 set -euo pipefail
 : "${VLLM_API_KEY:?}" "${MODEL_DIR:?}" "${RENDER:?render node of an IDLE GPU, e.g. renderD128}"
 IMAGE=vllm/vllm-openai-rocm@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba

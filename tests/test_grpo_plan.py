@@ -123,6 +123,15 @@ def test_the_shell_scripts_parse_and_keep_the_pilot_safeguards(script: str) -> N
         ):
             assert needed in text, needed
         assert "VLLM_SERVER_DEV_MODE" not in text
+        # the engine and the trainer's GPU are checked before the trainer starts
+        for needed in (
+            "serving.json",
+            "docker inspect",
+            "mem_info_vram_used",
+            "TRAIN_RENDER",
+            "MAX_CONCURRENT_ROLLOUTS",
+        ):
+            assert needed in text, needed
 
 
 def test_the_time_limit_stops_a_run_before_the_wall_limit() -> None:
@@ -509,3 +518,208 @@ def test_results_files_tolerate_a_cut_short_last_line(
     path.write_text("not json\n" + good + "\n")  # a bad line that is not the last one is an error
     with pytest.raises(ValueError, match="line 1"):
         grpo.read_rows(path)
+
+
+def test_max_concurrent_rollouts_may_only_be_lowered_and_is_recorded() -> None:
+    plan, overrides = grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "10"})
+    assert overrides == {"max_concurrent_rollouts": 10} and plan.max_concurrent_rollouts == 10
+    assert plan.trl_args()["max_concurrent_rollouts"] == 10
+    assert plan.as_dict()["max_concurrent_rollouts"] == 10  # what plan.json holds
+    assert grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "16"}) == (Run1(), {})  # the plan's own value
+    with pytest.raises(ValueError, match="only be lowered"):
+        grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "17"})
+    with pytest.raises(ValueError, match="positive"):
+        grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "0"})
+    both, overrides = grpo.run1_from_env({"MAX_STEPS": "3", "LIMIT": "10800", "MAX_CONCURRENT_ROLLOUTS": "8"})
+    assert set(overrides) == {"max_steps", "wall_limit_s", "max_concurrent_rollouts"} and both.max_steps == 3
+
+
+def inspected(args: list[str], devices: tuple[str, ...] = ("renderD184",)) -> list[dict[str, object]]:
+    return [
+        {
+            "Name": "/agentlab-vllm",
+            "Config": {
+                "Image": "vllm/vllm-openai-rocm@sha256:abc",
+                "Entrypoint": ["vllm", "serve"],
+                "Cmd": args,
+                "Env": ["VLLM_API_KEY=sk-secret"],
+            },
+            "HostConfig": {
+                "Binds": ["/some/host/model:/model:ro"],
+                "Devices": [{"PathOnHost": "/dev/kfd"}, *({"PathOnHost": f"/dev/dri/{d}"} for d in devices)],
+            },
+        }
+    ]
+
+
+GOOD_ARGS = [
+    "/model", "--enable-lora", "--max-lora-rank", "32", "--max-loras=4", "--max-model-len", "65536",
+    "--attention-backend", "ROCM_AITER_FA", "--logprobs-mode", "processed_logprobs",
+    "--speculative-config", '{"method":"mtp","num_speculative_tokens":3}',
+]  # fmt: skip
+
+
+def test_the_engine_record_keeps_the_arguments_and_leaves_out_the_key_and_the_mounts() -> None:
+    record = grpo.serving_record(inspected(GOOD_ARGS))
+    assert record["problems"] == [] and record["render_nodes"] == ["renderD184"]
+    assert record["speculative_decoding"] is True and record["args"] == GOOD_ARGS
+    assert "sk-secret" not in json.dumps(record) and "/some/host" not in json.dumps(record)
+    with pytest.raises(ValueError):
+        grpo.serving_record([])
+
+
+def test_an_engine_without_the_planned_flags_is_refused() -> None:
+    default_logprobs = [a for a in GOOD_ARGS if a not in ("--logprobs-mode", "processed_logprobs")]
+    problems = grpo.serving_problems(default_logprobs)
+    assert problems == ["--logprobs-mode must be processed_logprobs, the engine has None"]
+    wrong = ["/model", "--max-lora-rank", "16", "--max-loras", "4", "--max-model-len", "131072"]
+    text = " ".join(grpo.serving_problems(wrong))
+    for needed in (
+        "--max-lora-rank must be 32",
+        "--max-model-len must be 65536",
+        "--attention-backend",
+        "--enable-lora",
+    ):
+        assert needed in text
+    assert grpo.serving_problems([*GOOD_ARGS[:-2]]) == []  # FA only (the fallback) is allowed
+    assert grpo.flag_value(["--a=1", "--b", "2"], "--a") == "1" and grpo.flag_value(["--b"], "--b") is None
+
+
+def load_script(name: str):  # type: ignore[no-untyped-def]
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"rl_{name}", ROOT / "scripts/rl" / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def gate_step(step: int, **over: object) -> dict[str, object]:
+    return {
+        "step": step,
+        "loss": 0.1,
+        "sampling/sampling_logp_difference/mean": 0.007,
+        "sampling/importance_sampling_ratio/max": 4.5,
+        **over,
+    }
+
+
+def test_the_s0_gate_checks_loss_logprob_gap_and_ratio_on_every_step(tmp_path: Path) -> None:
+    gate = load_script("s0_gate")
+    good = [gate_step(1), gate_step(2), {"train_runtime": 5.0}]  # the last row is the end-of-run summary
+    assert gate.check_history(good) == []
+    (tmp_path / "log_history.json").write_text(json.dumps(good))
+    assert gate.load_history(tmp_path) == good and gate.load_history(tmp_path / "log_history.json") == good
+    bad = [
+        gate_step(1, loss=float("nan")),
+        gate_step(2, **{"sampling/sampling_logp_difference/mean": 0.03}),
+        gate_step(3, **{"sampling/importance_sampling_ratio/max": 12.0}),
+        {"step": 4, "loss": 0.2},
+    ]
+    problems = gate.check_history(bad)
+    assert len(problems) == 5
+    assert "step 1: loss" in problems[0] and "0.03" in problems[1] and "above 10" in problems[2]
+    assert "missing" in problems[3] and "missing" in problems[4]  # step 4 lacks both keys
+    assert gate.check_history([]) == ["the log has no training step with a loss"]
+
+
+def test_the_s0_gate_asks_the_engine_for_the_adapter_and_one_reply() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    gate = load_script("s0_gate")
+    assert gate.pick_adapter(["Qwen/Qwen3.8-27B", "pi-adapted"], "Qwen/Qwen3.8-27B", None) is None
+    assert (
+        gate.pick_adapter(["Qwen/Qwen3.8-27B", "pi-adapted", "s0-1", "s0-2"], "Qwen/Qwen3.8-27B", None)
+        == "s0-2"
+    )
+    assert gate.pick_adapter(["a", "b"], "base", "b") == "b" and gate.pick_adapter(["a"], "base", "b") is None
+    served: dict[str, list[str]] = {"models": ["Qwen/Qwen3.8-27B", "policy-1"], "asked": []}
+
+    class Engine(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def _send(self, body: dict[str, object]) -> None:
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            assert self.headers["Authorization"] == "Bearer k"
+            self._send({"data": [{"id": m} for m in served["models"]]})
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            served["asked"].append(body["model"])
+            self._send({"choices": [{"message": {"content": "ok"}}]})
+
+    server = HTTPServer(("127.0.0.1", 0), Engine)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert gate.check_engine(url, "k", "Qwen/Qwen3.8-27B", None) == []
+        assert served["asked"] == ["policy-1"]
+        served["models"] = ["Qwen/Qwen3.8-27B", "pi-adapted"]  # the adapter was not hot-loaded
+        problems = gate.check_engine(url, "k", "Qwen/Qwen3.8-27B", None)
+        assert len(problems) == 1 and "not loaded" in problems[0]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "failed" in gate.check_engine(url, "k", "Qwen/Qwen3.8-27B", None)[0]  # nothing listens any more
+
+
+def run_script(
+    tmp_path: Path, env: dict[str, str], inspect_json: object | None = None
+) -> subprocess.CompletedProcess[str]:
+    """run_grpo_swe.sh with a fake `docker` that prints the given inspect output and never starts anything."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (tmp_path / "inspect.json").write_text(json.dumps(inspect_json if inspect_json is not None else []))
+    fake = bin_dir / "docker"
+    fake.write_text(
+        f'#!/bin/bash\n[ "$1" = inspect ] && {{ cat {tmp_path}/inspect.json; exit 0; }}\n'
+        'echo "docker $*" >&2\nexit 99\n'
+    )
+    fake.chmod(0o755)
+    staged = tmp_path / "staged"
+    staged.mkdir(exist_ok=True)
+    base = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "EXP": str(tmp_path / "exp"),
+        "MODEL_DIR": "/m",
+        "OPENENV_ENVS_DIR": "/e",
+        "AGENTLAB_API_KEY": "k",
+        "TRAIN_RENDER": "renderD128",
+        "PYTHONPATH": str(ROOT / "src"),
+    }
+    return subprocess.run(  # noqa: S603
+        ["bash", str(ROOT / "scripts/rl/run_grpo_swe.sh"), str(staged), "name"],  # noqa: S607
+        env={**base, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_plan(tmp_path: Path) -> None:
+    refused = run_script(tmp_path, {"MAX_STEPS": "3"})
+    assert refused.returncode == 2 and "SMOKE=1 MAX_STEPS=3 LIMIT=10800" in refused.stderr
+    assert run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "17"}).returncode == 2  # never raised
+    # lowering concurrency needs no SMOKE=1 (S3 repeats S0's decision): it gets as far as the engine
+    no_engine = run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "8"}, inspect_json=[])
+    assert no_engine.returncode == 2 and "cannot read the engine" in no_engine.stderr
+    default_logprobs = [a for a in GOOD_ARGS if a not in ("--logprobs-mode", "processed_logprobs")]
+    wrong = run_script(tmp_path, {"SMOKE": "1", "MAX_STEPS": "3"}, inspect_json=inspected(default_logprobs))
+    assert (
+        wrong.returncode == 2
+        and "does not match the plan" in wrong.stderr
+        and "--logprobs-mode" in wrong.stderr
+    )
+    record = json.loads((tmp_path / "exp/out/name/serving.json").read_text())
+    assert record["args"] == default_logprobs and "VLLM_API_KEY" not in json.dumps(record)
+    same_gpu = run_script(tmp_path, {}, inspect_json=inspected(GOOD_ARGS, devices=("renderD128",)))
+    assert same_gpu.returncode == 2 and "is the engine's GPU" in same_gpu.stderr

@@ -173,15 +173,35 @@ Order and gates are in swe-grpo-run1.md. In short:
 host watchdog stops the container at the limit plus 300 s; `--security-opt no-new-privileges`; `HF_HUB_OFFLINE=1`; read-only
 mounts; vLLM without dev routes. The trainer container uses the host network (vLLM is on loopback): that is not enforced to be
 quiet. `LIMIT` (seconds, default `Run1.wall_limit_s` = 7200; the trainer stops itself, saves and writes its log 15 minutes before), `ATTEMPTS`
-(default 3) and `CONCURRENCY` (screening, default 16, refused above 16) are environment variables. vLLM for training: `LORA_DIR=$EXP/out BRIDGE=0
-scripts/serve_vllm_rocm.sh ... --enable-lora --max-lora-rank 32 --max-loras 4 --max-model-len 65536`; the trainer writes adapters to `/adapters/<name>`, which
-vLLM sees at the same path.
+(default 3) and `CONCURRENCY` (screening, default 16, refused above 16) are environment variables. vLLM for training (S0 and S3), one command, with placeholders for what is specific to the host:
+
+```bash
+PORT=8110 BRIDGE=0 LORA_DIR=$EXP/out RENDER=<render node of an idle GPU> MODEL_DIR=<base model> VLLM_API_KEY=<key> \
+scripts/serve_vllm_rocm.sh --enable-lora --max-lora-rank 32 --max-loras 4 --max-model-len 65536 \
+  --attention-backend ROCM_AITER_FA \
+  --speculative-config '{"method":"mtp","num_speculative_tokens":3}' \
+  --logprobs-mode processed_logprobs
+```
+
+`--logprobs-mode processed_logprobs` is not vLLM's default (`raw_logprobs`, checked in the 0.33 image: `--logprobs-mode` takes `raw_logits`,
+`raw_logprobs`, `processed_logits` or `processed_logprobs`); the trainer's `SERVER_INFO` states it, so the engine must be started with it. If hot-loading
+an adapter or the logprob gate fails with MTP, serve without the `--speculative-config` line (FA only) and repeat S0. The trainer writes adapters to
+`/adapters/<name>`, which vLLM sees at the same path.
+
+Before training, `run_grpo_swe.sh` reads the engine (`ENGINE_NAME`, default `agentlab-vllm`) with `docker inspect`, writes its image, entrypoint, arguments and render
+nodes (not its environment or mounts) to `$EXP/out/<name>/serving.json`, and refuses the run if the arguments lack the flags above or `--enable-lora`. It also refuses a
+`TRAIN_RENDER` that holds 1 GB of VRAM or more, or that is the engine's GPU. `MAX_CONCURRENT_ROLLOUTS=<n>` lowers the rollouts in flight (default 16, never raised); S0 decides `n`
+and S3 sets the same value, which goes to `plan.json` with the other overrides.
+
+After the S0 smoke, `scripts/rl/s0_gate.py $EXP/out/<name> --url http://127.0.0.1:8110` checks the trainer's `log_history.json` and the engine: every logged step
+has a finite `loss`, `sampling/sampling_logp_difference/mean` at most 0.02 and `sampling/importance_sampling_ratio/max` at most 10; `/v1/models` lists the policy
+adapter and one request with it returns (hot-load with the engine's settings). It exits non-zero on any failure and prints each one.
 
 ## What is tested
 
 `tests/test_selection.py` (sampling, hashing, split checks, band rule, staging and its refusals, the command line, on small fixtures),
 `tests/test_grpo_plan.py` (reward, pre-registered values, the stop rules including time and the no-verdict ledger, the container scripts compile
-and import only names that exist, the shell scripts parse and keep the safeguards), `tests/test_serve_args.py` (the env server's bind address and
+and import only names that exist, the shell scripts parse and keep the safeguards, the S0 gate and the engine checks), `tests/test_serve_args.py` (the env server's bind address and
 the refused options, the egress probe against a local server), `tests/test_images.py` (staging with `allowed_hosts`). Dry runs on the real data (no
 model): the validation selections and dataset configs, the two pools, and `stage` of both pools (140 tasks, 17 MB, after the amendment of the plans) all work.
 Config validity of `AsyncGRPOConfig(**Run1().trl_args())` was checked inside the trainer image on CPU. Everything that needs a
