@@ -13,7 +13,7 @@ never committed.
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). S1 is not run yet: it runs at the end, together with S4 |
-| Training | pilot rungs 1-5 passed; **S0 passed** (three steps, hot-loading with MTP, logprob gap 0.006 to 0.009); **S2, the screening of 127 pool tasks with the base policy, is running**; S3, the first training run that is meant to improve the model, follows it |
+| Training | pilot rungs 1-5 passed; S0 passed; **S2 found a band of 39 tasks** (Amendment 7); **S3, the first trained LoRA, ran 19 steps** (a throughput limit found, Amendment 8); **S3b, a second run with `GRAD_ACCUM=6`, is running**; the final three-arm evaluation follows |
 
 ## Environment status (2026-12-02)
 
@@ -78,8 +78,43 @@ never committed.
 | #42 | Plan Amendment 6: the 5 empty stratum-B tasks are dropped, B is 63 tasks | `a4866b2` |
 | #43 | `selection pool` skips blank instructions and `stage` refuses them | `7e984a5` |
 | #44 | Each rollout records how it ended (`ended_on`), step times with a slow-step warning, `selection pool --include-blank` | `1b621c3` |
+| #45 | Progress log: G0 attempt 3, S0, Amendments 4 to 6, PRs 34 to 44 | `6381969` |
+| #46 | Stratum B validation config without the five blank tasks | `6041dfb` |
+| #47 | Plan Amendment 7: S3 starts on the 39-task band | `58ce578` |
+| #48 | Plan Amendment 8: S3b, a second run with a larger gradient accumulation | `1861c4d` |
+| #49 | `GRAD_ACCUM` override (1 to 8, recorded in `plan.json`), the token-budget gate explained in the RL guide, and a check of the peak rollouts in flight between steps 1 and 3 | `54b40a0` |
+| #50 | Amendment 8: S3b starts at gradient accumulation 6, restarts once at 8 if the peak in flight is below 12 | `26acdb7` |
 
 ## Log
+
+### 2026-12-03: S3 throughput finding, Amendment 8 (PRs #48, #50) and the `GRAD_ACCUM` override (PR #49)
+
+- **Finding:** S3 trained at about 9 optimiser steps an hour with 2 to 4 samples a step. The cause is the generator's token allowance in TRL 1.19.0, not the endpoint. New groups start only while the produced plus in-flight tokens stay under
+  `max(max_staleness, 1) x gradient_accumulation_steps x token_budget`, here 1 x 1 x 65,536. One group of 8 SWE rollouts is about 200k tokens, so a second group never started: **one group, 8 rollouts, was in flight instead of 16** (S3's own
+  mean was 4.4 in flight), and the trainer waited 183 to 1,256 s for each whole group. A group needed 3 to 4 steps to consume, so **about a third of the generated samples were dropped as stale**. A group whose rewards were all equal gave no sample
+  and no tokens.
+- **Amendment 8 (PRs #48, #50):** S3 is not changed and its result is read as pre-registered. **S3b**, a second training run, uses `GRAD_ACCUM=6` (about 290k to 315k tokens of allowance after the first step, so two groups fit). The rule that decides a
+  restart is fixed in advance, before S3b ran: the **peak** number of rollouts in flight between the end of step 1 and the end of step 3, from each rollout's own start and end times, must reach 12; if it does not, S3b is stopped and restarted once at
+  `GRAD_ACCUM=8`, the cap. TRL's own `rollout/concurrency` is not used: it is sampled after a group finishes, when nothing runs.
+- **Code (PR #49):** `gradient_accumulation_steps` is a `Run1` field (default 1, so S3's value is unchanged); `GRAD_ACCUM` overrides it (1 to 8) and goes to `plan.json`; the trainer logs the peak and the mean in flight when step 4 ends or 460 s
+  after step 3, and `scripts/rl/concurrency_check.py` prints the same. The RL guide explains the gate with S3's numbers.
+- **Not yet known:** whether GA 6 reaches the peak of 12, and whether the larger step (about one and a half groups of samples) trains as well. Off-policy cost is expected to be no worse than S3's (staleness stays at most 1).
+
+### 2026-12-03: S3, the first trained LoRA (19 steps)
+
+- **What:** S3 trained a LoRA on the 39-task band (Amendment 7), 8 rollouts per task, `max_staleness` 1, gradient accumulation 1, 16 rollouts allowed in flight (about 4.4 on average, see the entry above). Run directory
+  `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/out/s3` (`summary.json`, `log_history.json`, `rollouts.jsonl`, `plan.json`), code at `58ce578`, adapter and checkpoints kept there, not in git.
+- **Result:** **19 steps**; the run stopped itself 15 minutes before the 2 h wall limit, saved, and wrote its log. Logprob gap between sampler and trainer 0.005 to 0.012; importance-sampling ratio (max) 1.40 to 2.13, far from the stop
+  threshold of 20; loss finite at every step. **136 rollouts, 121 graded, 53 solved** during training. Ended on: done 64, call limit 63, agent timeout 1, no recorded reason 8 (the 8 rollouts that were closed). 7 further rollouts ended without a verdict.
+  Median step time about 240 s over the 18 steps that have one (7 of them took 29 to 41 s, 11 took over 200 s), with the slowest steps (up to 1,294 s) caused by hung tool calls.
+- **What this is not:** rewards during training are not an evaluation. They come from the policy that is being changed, on the band chosen because the base policy solves those tasks sometimes, and 53 of 121 says nothing about
+  held-out tasks. The effect of S3 is measured only by the final three-arm evaluation.
+
+### 2026-12-03: S2 result: the band is 39 tasks, below 48 (Amendment 7, PR #47)
+
+- **Result:** 381 rollouts, 380 graded. Solved by source: **SWE-Gym 50 of 240 (20.8%)**, **SWE-smith 73 of 140 (52.1%)**. The band (tasks the base policy solves some of the three attempts but not all) has **21 SWE-Gym + 18 SWE-smith = 39 tasks**, below the
+  plan's gate of 48.
+- **Decision (Amendment 7, PR #47):** the gate is a decision floor, not derived from a result, and is not changed; the amendment records that S3 runs on the 39 tasks rather than on a backup set, and S3's `band-note` carries the band hashes.
 
 ### 2026-12-03: S2 started: screening of the pool with the base policy (127 tasks, 64 calls)
 
