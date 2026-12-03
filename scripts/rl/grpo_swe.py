@@ -145,23 +145,25 @@ class PlanStop(TrainerCallback):
         """Amendment 8's check, once: the peak in flight between the end of step 1 and the end of step 3, read from
         `rollouts.jsonl` late enough (step 4 ends, or 460 s after step 3) to count the rollouts that were still
         running at the end of step 3. Never raises."""
-        with self._concurrency_lock:
+        with (
+            self._concurrency_lock
+        ):  # the timer and step 4 may both come; only a successful read counts as done
             if self.concurrency_reported or 1 not in self.step_ends or 3 not in self.step_ends:
                 return
-            self.concurrency_reported = True
-        try:
-            found = in_flight(
-                read_rows(os.path.join(self.out, "rollouts.jsonl")), self.step_ends[1], self.step_ends[3]
-            )
-            if found is None:
-                logging.warning(
-                    "no rollout with a start and end time between steps 1 and 3 in rollouts.jsonl"
-                )
+            try:
+                rows = read_rows(os.path.join(self.out, "rollouts.jsonl"))
+                found = in_flight(rows, self.step_ends[1], self.step_ends[3])
+                if found is None:
+                    logging.warning(
+                        "no rollout with a start and end time between steps 1 and 3 in rollouts.jsonl"
+                    )
+                    return  # not reported: step 4 may find them
+                line, low = concurrency_report(found[0], found[1], RUN)
+            except Exception:
+                logging.exception("could not compute the rollouts in flight (training goes on)")
                 return
-            line, low = concurrency_report(found[0], found[1], RUN)
-            (logging.warning if low else logging.info)("%s", line)
-        except Exception:
-            logging.exception("could not compute the rollouts in flight (training goes on)")
+            self.concurrency_reported = True
+        (logging.warning if low else logging.info)("%s", line)
 
     def on_step_end(self, args, state, control, **kwargs):
         if self._step_start is not None:

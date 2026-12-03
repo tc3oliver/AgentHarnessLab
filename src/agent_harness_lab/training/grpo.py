@@ -473,7 +473,7 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
         logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
         row = {
             "step": step,
-            "end_time": round(end_time or time.time(), 1),
+            "end_time": round(end_time if end_time is not None else time.time(), 1),
             "step_s": round(step_s, 1),
             "slow": bool(warning),
             "ended_on": ended,

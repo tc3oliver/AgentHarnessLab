@@ -2,11 +2,13 @@
 
     python scripts/rl/concurrency_check.py $EXP/out/<name>
 
-From `rollouts.jsonl` (`time` is when a rollout finished, `wall_s` how long it ran) and the `end_time` of each step in `step_times.jsonl`
-(step 1 is left out because it runs on the larger initial allowance). Prints the peak and the mean beside it. Exit 0 if the peak is at
-least 12, 1 below (restart once with `GRAD_ACCUM=8`), 2 if `plan.json`, `step_times.jsonl` or `rollouts.jsonl` is missing or unreadable or
-the run has not reached step 3. The trainer logs the same line itself when step 4 ends, or 460 s after step 3, so that rollouts still running at the end of step 3 are counted. TRL's `rollout/concurrency` is not used:
-it is sampled after a group finishes, when nothing runs.
+From `rollouts.jsonl` (`time` is when a rollout finished, `wall_s` how long it ran) and the `end_time` of each
+step in `step_times.jsonl` (step 1 is left out because it runs on the larger initial allowance). Prints the peak
+and the mean beside it. Exit 0 if the peak is at least 12, 1 below (restart once with `GRAD_ACCUM=8`), 2 if
+`plan.json`, `step_times.jsonl` or `rollouts.jsonl` is missing or unreadable or the run has not reached step 3.
+The trainer logs the same line itself when step 4 ends, or 460 s after step 3 ends if that comes first, so that
+rollouts still running at the end of step 3 are counted; run this script after that. TRL's `rollout/concurrency`
+is not used: it is sampled after a group finishes, when nothing runs.
 """
 
 import json
