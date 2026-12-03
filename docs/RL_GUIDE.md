@@ -188,14 +188,14 @@ scripts/serve_vllm_rocm.sh --enable-lora --max-lora-rank 32 --max-loras 4 --max-
 an adapter or the logprob gate fails with MTP, serve without the `--speculative-config` line (FA only) and repeat S0. The trainer writes adapters to
 `/adapters/<name>`, which vLLM sees at the same path.
 
-Before training, `run_grpo_swe.sh` reads the engine (`ENGINE_NAME`, default `agentlab-vllm`) with `docker inspect`, writes its image, entrypoint, arguments and render
-nodes (not its environment or mounts) to `$EXP/out/<name>/serving.json`, and refuses the run if the arguments lack the flags above or `--enable-lora`. It also refuses a
-`TRAIN_RENDER` that holds 1 GB of VRAM or more, or that is the engine's GPU. `MAX_CONCURRENT_ROLLOUTS=<n>` lowers the rollouts in flight (default 16, never raised); S0 decides `n`
-and S3 sets the same value, which goes to `plan.json` with the other overrides.
+Repeated flags follow argparse: the last one wins (`serve_vllm_rocm.sh` sets `--max-model-len 131072`, the command above appends 65536), and the engine check reads the last. Before training, `run_grpo_swe.sh` reads the engine (`ENGINE_NAME`, default `agentlab-vllm`) with `docker inspect`, writes its image, entrypoint, arguments and render
+nodes (not its environment or mounts; the value of any flag with `key` or `token` in its name is hidden) to `$EXP/out/<name>/serving.json`, and refuses the run if the arguments lack the flags above or `--enable-lora`. It also refuses a
+`TRAIN_RENDER` that holds 1 GB of VRAM or more, or that is the engine's GPU. `MAX_CONCURRENT_ROLLOUTS=<n>` lowers the rollouts in flight (default 16, never raised); S0 decides `n`,
+which goes to `plan.json` with the other overrides. An S3 run (no `SMOKE=1`) must set `S0_PLAN=<S0's plan.json>` and the same `n` in `MAX_CONCURRENT_ROLLOUTS` (even when S0 kept 16, so it is set on purpose); the script refuses it otherwise.
 
-After the S0 smoke, `scripts/rl/s0_gate.py $EXP/out/<name> --url http://127.0.0.1:8110` checks the trainer's `log_history.json` and the engine: every logged step
+After the S0 smoke, `scripts/rl/s0_gate.py $EXP/out/<name> --adapter <served adapter name> --url http://127.0.0.1:8110` (the adapter name is required: the name the trainer's hot-load published) checks the trainer's `log_history.json` and the engine: every logged step
 has a finite `loss`, `sampling/sampling_logp_difference/mean` at most 0.02 and `sampling/importance_sampling_ratio/max` at most 10; `/v1/models` lists the policy
-adapter and one request with it returns (hot-load with the engine's settings). It exits non-zero on any failure and prints each one.
+adapter and one request with it returns (hot-load with the engine's settings). It exits non-zero on any failure and prints each one. **Restart the engine before re-running S0**: adapters loaded by the first attempt stay loaded under their names and a re-run could pass on them.
 
 ## What is tested
 

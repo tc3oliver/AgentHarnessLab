@@ -163,12 +163,57 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
 
 
 def flag_value(args: Sequence[str], name: str) -> str | None:
-    """The value of `--name value` or `--name=value` in an argument list, else None."""
+    """The value of `--name value` or `--name=value` in an argument list, else None. The last occurrence wins,
+    as with argparse (`serve_vllm_rocm.sh` sets `--max-model-len 131072`; a caller's later flag overrides)."""
+    found: str | None = None
     for i, arg in enumerate(args):
         if arg == name:
-            return args[i + 1] if i + 1 < len(args) else None
-        if arg.startswith(name + "="):
-            return arg[len(name) + 1 :]
+            found = args[i + 1] if i + 1 < len(args) else None
+        elif arg.startswith(name + "="):
+            found = arg[len(name) + 1 :]
+    return found
+
+
+def redact_secrets(args: Sequence[str]) -> list[str]:
+    """The arguments with the value of each flag with `key` or `token` in its name (`--api-key`) hidden."""
+
+    def secret(flag: str) -> bool:
+        return flag.startswith("--") and any(word in flag.lower() for word in ("key", "token"))
+
+    out: list[str] = []
+    hide = False
+    for arg in args:
+        if hide:
+            out.append("***")
+            hide = False
+        elif secret(arg.split("=", 1)[0]):
+            if "=" in arg:
+                out.append(arg.split("=", 1)[0] + "=***")
+            else:
+                out.append(arg)
+                hide = True
+        else:
+            out.append(arg)
+    return out
+
+
+def s3_binding_problem(environ: Mapping[str, str]) -> str | None:
+    """S3 (no SMOKE) must run with the concurrency S0 decided: `S0_PLAN` names S0's `plan.json` and
+    `MAX_CONCURRENT_ROLLOUTS` must equal its `max_concurrent_rollouts` (set, even when S0 kept 16)."""
+    path = environ.get("S0_PLAN")
+    if not path:
+        return (
+            "a run without SMOKE=1 needs S0_PLAN=<the S0 run's plan.json>: S3 uses the concurrency S0 decided"
+        )
+    try:
+        decided = int(json.loads(Path(path).read_text(encoding="utf-8"))["plan"]["max_concurrent_rollouts"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return f"cannot read max_concurrent_rollouts from S0_PLAN {path}: {error}"
+    raw = environ.get("MAX_CONCURRENT_ROLLOUTS")
+    if not raw:
+        return f"MAX_CONCURRENT_ROLLOUTS must be set to {decided}, the value S0 decided (S0_PLAN)"
+    if int(raw) != decided:
+        return f"MAX_CONCURRENT_ROLLOUTS is {raw}, S0 decided {decided} (S0_PLAN)"
     return None
 
 
@@ -209,7 +254,7 @@ def serving_record(inspected: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "container": str(box.get("Name", "")).lstrip("/"),
         "image": config.get("Image"),
         "entrypoint": config.get("Entrypoint"),
-        "args": args,
+        "args": redact_secrets(args),
         "render_nodes": sorted(d.rsplit("/", 1)[-1] for d in devices if "/dri/render" in d),
         "speculative_decoding": flag_value(args, "--speculative-config") is not None,
         "problems": serving_problems(args),

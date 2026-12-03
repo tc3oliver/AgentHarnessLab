@@ -3,8 +3,8 @@
 # vLLM on another GPU directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
 # Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
 #   S0 smoke: SMOKE=1 MAX_STEPS=3 LIMIT=10800 (steps, wall limit in seconds); SMOKE=1 alone sets no step count.
-#   MAX_CONCURRENT_ROLLOUTS=<n> lowers the 16 rollouts in flight (never raises them); S0 decides n, and S3 sets the same n
-#   (the one override allowed without SMOKE=1). Other values that differ from Run1 are refused without SMOKE=1 (MODE=train);
+#   MAX_CONCURRENT_ROLLOUTS=<n> lowers the 16 rollouts in flight (never raises them); S0 decides n. S3 (no SMOKE=1) must set
+#   S0_PLAN=<S0's plan.json> and the same n in MAX_CONCURRENT_ROLLOUTS (even when S0 kept 16); otherwise it is refused. Other values that differ from Run1 are refused without SMOKE=1 (MODE=train);
 #   the trainer writes the effective plan and the overrides to $EXP/out/OUTPUT_NAME/plan.json.
 #   MODE=train first reads the engine (ENGINE_NAME, default agentlab-vllm): `docker inspect` goes, without the environment
 #   or the host mounts, to $EXP/out/OUTPUT_NAME/serving.json, and the run is refused if its arguments lack
@@ -35,6 +35,12 @@ if [ "$MODE" != screen ]; then
   for o in $OVERRIDES; do
     [ "$o" = max_concurrent_rollouts ] || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
   done
+  if [ "${SMOKE:-}" != 1 ]; then   # S3: the concurrency S0 decided, from S0's plan.json
+    PYTHONPATH="$SRC" python3 -c "
+import os, sys
+from agent_harness_lab.training.grpo import s3_binding_problem
+sys.exit(s3_binding_problem(os.environ))" || exit 2
+  fi
   LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 else
   LIMIT=${LIMIT:-43200}

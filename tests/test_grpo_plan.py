@@ -6,6 +6,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from conftest import ROOT
@@ -629,13 +630,8 @@ def test_the_s0_gate_asks_the_engine_for_the_adapter_and_one_reply() -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     gate = load_script("s0_gate")
-    assert gate.pick_adapter(["Qwen/Qwen3.8-27B", "pi-adapted"], "Qwen/Qwen3.8-27B", None) is None
-    assert (
-        gate.pick_adapter(["Qwen/Qwen3.8-27B", "pi-adapted", "s0-1", "s0-2"], "Qwen/Qwen3.8-27B", None)
-        == "s0-2"
-    )
-    assert gate.pick_adapter(["a", "b"], "base", "b") == "b" and gate.pick_adapter(["a"], "base", "b") is None
-    served: dict[str, list[str]] = {"models": ["Qwen/Qwen3.8-27B", "policy-1"], "asked": []}
+    assert not hasattr(gate, "pick_adapter")  # no guessing which adapter is the policy
+    served: dict[str, Any] = {"models": ["Qwen/Qwen3.8-27B", "policy-1"], "asked": []}
 
     class Engine(BaseHTTPRequestHandler):
         def log_message(self, *args: object) -> None:
@@ -655,21 +651,30 @@ def test_the_s0_gate_asks_the_engine_for_the_adapter_and_one_reply() -> None:
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             served["asked"].append(body["model"])
-            self._send({"choices": [{"message": {"content": "ok"}}]})
+            self._send({"choices": served.get("choices", [{"message": {"content": "ok"}}])})
 
     server = HTTPServer(("127.0.0.1", 0), Engine)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
     try:
-        assert gate.check_engine(url, "k", "Qwen/Qwen3.8-27B", None) == []
+        assert gate.check_engine(url, "k", "policy-1") == []
         assert served["asked"] == ["policy-1"]
-        served["models"] = ["Qwen/Qwen3.8-27B", "pi-adapted"]  # the adapter was not hot-loaded
-        problems = gate.check_engine(url, "k", "Qwen/Qwen3.8-27B", None)
-        assert len(problems) == 1 and "not loaded" in problems[0]
+        served["models"] = ["Qwen/Qwen3.8-27B", "pi-adapted", "policy-0"]  # policy-1 was not hot-loaded
+        problems = gate.check_engine(url, "k", "policy-1")
+        assert len(problems) == 1 and "policy-1 is not loaded" in problems[0]
+        served["models"] = ["policy-1"]
+        served["choices"] = []  # a reply without a choice is a failure, not an IndexError
+        assert "no choice" in gate.check_engine(url, "k", "policy-1")[0]
     finally:
         server.shutdown()
         server.server_close()
-    assert "failed" in gate.check_engine(url, "k", "Qwen/Qwen3.8-27B", None)[0]  # nothing listens any more
+    assert "failed" in gate.check_engine(url, "k", "policy-1")[0]  # nothing listens any more
+
+
+def s0_plan(tmp_path: Path, concurrency: int) -> str:
+    path = tmp_path / f"s0-plan-{concurrency}.json"
+    path.write_text(json.dumps({"plan": {"max_concurrent_rollouts": concurrency}, "overrides": {}}))
+    return str(path)
 
 
 def run_script(
@@ -710,7 +715,9 @@ def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_
     assert refused.returncode == 2 and "SMOKE=1 MAX_STEPS=3 LIMIT=10800" in refused.stderr
     assert run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "17"}).returncode == 2  # never raised
     # lowering concurrency needs no SMOKE=1 (S3 repeats S0's decision): it gets as far as the engine
-    no_engine = run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "8"}, inspect_json=[])
+    no_engine = run_script(
+        tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)}, inspect_json=[]
+    )
     assert no_engine.returncode == 2 and "cannot read the engine" in no_engine.stderr
     default_logprobs = [a for a in GOOD_ARGS if a not in ("--logprobs-mode", "processed_logprobs")]
     wrong = run_script(tmp_path, {"SMOKE": "1", "MAX_STEPS": "3"}, inspect_json=inspected(default_logprobs))
@@ -721,5 +728,56 @@ def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_
     )
     record = json.loads((tmp_path / "exp/out/name/serving.json").read_text())
     assert record["args"] == default_logprobs and "VLLM_API_KEY" not in json.dumps(record)
-    same_gpu = run_script(tmp_path, {}, inspect_json=inspected(GOOD_ARGS, devices=("renderD128",)))
+    same_gpu = run_script(
+        tmp_path, {"SMOKE": "1"}, inspect_json=inspected(GOOD_ARGS, devices=("renderD128",))
+    )
     assert same_gpu.returncode == 2 and "is the engine's GPU" in same_gpu.stderr
+
+
+def test_s3_must_repeat_the_concurrency_s0_decided(tmp_path: Path) -> None:
+    assert "S0_PLAN" in (grpo.s3_binding_problem({}) or "")
+    plan = s0_plan(tmp_path, 8)
+    assert "must be set to 8" in (grpo.s3_binding_problem({"S0_PLAN": plan}) or "")  # unset is not allowed
+    assert "S0 decided 8" in (
+        grpo.s3_binding_problem({"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "6"}) or ""
+    )
+    assert grpo.s3_binding_problem({"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "8"}) is None
+    sixteen = s0_plan(tmp_path, 16)  # S0 kept 16: it is still set on purpose
+    assert grpo.s3_binding_problem({"S0_PLAN": sixteen, "MAX_CONCURRENT_ROLLOUTS": "16"}) is None
+    assert grpo.s3_binding_problem({"S0_PLAN": sixteen}) is not None
+    assert "cannot read" in (grpo.s3_binding_problem({"S0_PLAN": str(tmp_path / "none.json")}) or "")
+    (tmp_path / "bad.json").write_text("{}")
+    assert "cannot read" in (grpo.s3_binding_problem({"S0_PLAN": str(tmp_path / "bad.json")}) or "")
+    # in the script: S3 without S0_PLAN is refused before it looks at the engine
+    refused = run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "8"}, inspect_json=[])
+    assert refused.returncode == 2 and "S0_PLAN" in refused.stderr
+    wrong = run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "6", "S0_PLAN": plan}, inspect_json=[])
+    assert wrong.returncode == 2 and "S0 decided 8" in wrong.stderr
+
+
+def test_a_repeated_flag_takes_its_last_value_and_secrets_are_not_recorded() -> None:
+    args = ["/model", "--max-model-len", "131072", "--max-model-len", "65536", "--logprobs-mode=raw_logprobs",
+            "--logprobs-mode", "processed_logprobs"]  # fmt: skip
+    assert grpo.flag_value(args, "--max-model-len") == "65536"
+    assert grpo.flag_value(args, "--logprobs-mode") == "processed_logprobs"
+    assert (
+        grpo.flag_value(["--a", "1", "--a=2"], "--a") == "2"
+        and grpo.flag_value(["--a=2", "--a"], "--a") is None
+    )
+    # the documented S0 command: serve_vllm_rocm.sh's own 131072 then the caller's 65536
+    assert grpo.serving_problems([*GOOD_ARGS[:1], "--max-model-len", "131072", *GOOD_ARGS[1:]]) == []
+    hidden = grpo.redact_secrets(
+        ["--api-key", "sk-abc", "--hf-token=hf_x", "--max-model-len", "65536", "--lora-key-x", "v", "/model"]
+    )
+    assert hidden == [
+        "--api-key",
+        "***",
+        "--hf-token=***",
+        "--max-model-len",
+        "65536",
+        "--lora-key-x",
+        "***",
+        "/model",
+    ]
+    record = grpo.serving_record(inspected([*GOOD_ARGS, "--api-key", "sk-abc"]))
+    assert "sk-abc" not in json.dumps(record) and record["args"][-2:] == ["--api-key", "***"]

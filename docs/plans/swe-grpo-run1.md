@@ -22,12 +22,12 @@ rule and the S3 stop conditions are **unchanged**.
     most 4.47) on every S0 step. Otherwise serving falls back to FA without MTP and S0 is repeated.
   - **Concurrency on one engine.** S3 puts 16 rollouts on one engine, a load that was never measured with MTP (FA alone gave
     13 tok/s per stream at 16 in flight). S0 is expected to lower `max_concurrent_rollouts`, and it may only lower it.
-    The override is `MAX_CONCURRENT_ROLLOUTS=<n>` (n below 16; a larger value is refused). **S3 uses the value S0 decided**: it is set for S3 as well (it is the one
-    override the script allows without `SMOKE=1`), it is written to S3's `plan.json` with the overrides, and the S0 report names it before S3 is launched.
-  - **S0 checklist.** Before S3, S0 shows: a finite loss on every step; the logprob gate above; the hot-load check, which is `scripts/rl/s0_gate.py`
+    The override is `MAX_CONCURRENT_ROLLOUTS=<n>` (n below 16; a larger value is refused). **S3 uses the value S0 decided**: the script requires `S0_PLAN=<S0's plan.json>` for any run
+    without `SMOKE=1` and refuses it unless `MAX_CONCURRENT_ROLLOUTS` is set and equals the `max_concurrent_rollouts` there (also when S0 kept 16). It is written to S3's `plan.json` with the overrides, and the S0 report names it before S3 is launched.
+  - **S0 checklist.** Before S3, S0 shows: a finite loss on every step; the logprob gate above; the hot-load check, which is `scripts/rl/s0_gate.py --adapter <name>`
     (the engine lists the policy adapter in `/v1/models` after the steps and one request with it returns); the sandbox allowlist; the token limits;
     and the engine's actual arguments in `serving.json` (the run is refused if they differ from the plan). If the hot-load check or the logprob gate fails
-    with MTP, the **FA-only fallback** applies: the engine is restarted without `--speculative-config`, the fallback is recorded, and S0 is repeated.
+    with MTP, the **FA-only fallback** applies: the engine is restarted without `--speculative-config`, the fallback is recorded, and S0 is repeated (every repeat starts with an engine restart, so adapters of the earlier attempt are gone).
 - **Costs.** r is trials or rollouts per hour **per serving GPU**. The cost formula, cap and cut order are unchanged.
 - **S0 limits.** `SMOKE=1 MAX_STEPS=3 LIMIT=10800`: 3 training steps, then stop, and a container wall limit of 10,800 s. `SMOKE=1` alone sets no step count;
   the script refuses `MAX_STEPS` or `LIMIT` without it.
