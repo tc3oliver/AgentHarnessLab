@@ -20,7 +20,6 @@ The full analysis, with TRL line references, is with the experiment files.
 
 **S3 is not changed.** It runs to its wall limit as pre-registered, and its result is read as such.
 
-
 **S3b, a second training run after S3** (added here, before any S3 evaluation; this text replaces an earlier GA 4 draft of the
 same day):
 - **Same as S3:** band (the 39 tasks of Amendment 7), hyperparameters, reward, concurrency (16), 2 h wall limit and stop
