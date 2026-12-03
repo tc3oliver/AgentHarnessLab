@@ -1,9 +1,36 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and five times on 2026-12-03, before any training (Amendment 5 after S0, Amendment 7 after S2) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and six times on 2026-12-03, before any training (Amendment 5 after S0, Amendment 7 after S2, Amendment 8 during S3) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 8, 2026-12-03 (during S3, before any result of it is read)
+
+**Finding while S3 runs.** S3 trains, but only about 9 optimiser steps an hour, with 2-3 samples a step. The cause is in TRL
+1.19.0's async generator, not in the endpoint:
+- **Token allowance.** New groups start only while produced plus in-flight tokens stay under
+  `max(max_staleness, 1) x gradient_accumulation_steps x token_budget` = 1 x 1 x 65,536.
+- **Only one group in flight.** A group of 8 SWE rollouts is about 200k tokens, so a second group never starts: 8 rollouts are in
+  flight instead of 16, and the trainer waits for each whole group (183-1,256 s per wait).
+- **Wasted samples.** About a third of the generated samples are then dropped as stale, because a group takes 3-4 steps to
+  consume.
+
+The full analysis, with TRL line references, is with the experiment files.
+
+**S3 is not changed.** It runs to its wall limit as pre-registered, and its result is read as such.
+
+**S3b, a second training run after S3 (added here, before any S3 evaluation):**
+- **Same as S3:** band (the 39 tasks of Amendment 7), hyperparameters, reward, concurrency (16), 2 h wall limit and stop
+  conditions. It starts fresh from the base model.
+- **One change:** `gradient_accumulation_steps` 4 instead of 1. That makes the allowance 262,144 tokens, so two groups (16
+  rollouts) stay in flight. `max_staleness` stays at 1, so the off-policy gap is no larger than in S3.
+  - Expected: about 3 times as many trained samples per hour. Each optimiser step averages about 4 times as much data.
+  - If the first steps show fewer than 16 rollouts in flight (mean tokens per rollout above about 32k), GA goes to 5 once, and the
+    change is recorded.
+- **Purpose:** S3b is the run whose adapter goes into the final comparison as "trained". S3's adapter is evaluated on stratum A
+  only, to show what the throughput fix bought, and only if the cost prediction after S3b stays under the cap of 56 GPU-hours.
+- **Cost:** about 4 GPU-hours, as S3.
 
 ## Amendment 7, 2026-12-03 (after S2, before S3)
 
