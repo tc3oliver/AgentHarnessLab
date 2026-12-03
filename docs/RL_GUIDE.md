@@ -97,6 +97,13 @@ open every port of the address it resolves to: use the address. A listener bound
 host is not tested (the data say the name, not the address, decides). The old "about 40 ports reachable" residual of the first draft
 of this page was the host-address allowlist, and is gone for rollouts and for `agentlab eval`.
 
+### Oracle and nop through the OpenEnv path, no model
+
+`scripts/rl/openenv_oracle_check.py STAGED oracle|nop --out DIR [--solutions-root DIR]` (venv of `serve_openenv.sh`) imports
+`serve_openenv`, so the trial config, the per-rollout /28s, the forwarder, the separate verifier and the hard-linked task copies are the
+real ones, and runs each staged task with Harbor's `oracle` (solve.sh) or `nop` agent instead of Pi. Oracle must give reward 1 and
+nop reward 0. It needs no GPU and no model endpoint. Use a staged directory of its own for `oracle`: the script copies `solution/` into it.
+
 ### Grading in a separate verifier container
 
 A task with `[verifier] environment_mode = "separate"` (the SWE training tasks) is graded by Harbor in a fresh container of

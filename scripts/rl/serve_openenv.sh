@@ -1,6 +1,6 @@
 #!/bin/bash
 # OpenEnv server for GRPO: env server 127.0.0.1:8200 for the trainer and screener (host network), capture proxy
-# 172.17.0.1:8300 (the Docker bridge) for the sandboxes. Nothing listens on 0.0.0.0. Needs the venv of docs/RL_GUIDE.md (openenv 0.14.0 + harbor 0.27.0) and vLLM serving on 127.0.0.1:8110.
+# 172.17.0.1:8300 (the Docker bridge) for the sandboxes. Nothing listens on 0.0.0.0. Needs the venv of docs/RL_GUIDE.md (openenv 0.14.0 + harbor 0.27.0) and vLLM on LLM_URL (default http://127.0.0.1:8110; the screening may use the monitoring proxy, http://127.0.0.1:8100).
 # Usage: serve_openenv.sh STAGED_TASKS_DIR   (made by `python -m agent_harness_lab.training.selection stage`)
 set -eu
 VENV=${VENV:?virtualenv with openenv and harbor, see docs/RL_GUIDE.md}
@@ -11,4 +11,4 @@ export AGENTLAB_API_KEY
 export OPENENV_LLM_API_KEY=$AGENTLAB_API_KEY
 export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2"}'
 exec "$VENV/bin/python" -I "$(dirname "$0")/serve_openenv.py" "$1" \
-  --llm-url http://127.0.0.1:8110/v1 --model Qwen/Qwen3.8-27B --port 8200 --capture-port 8300 --max-output-tokens 4096
+  --llm-url "${LLM_URL:-http://127.0.0.1:8110}/v1" --model Qwen/Qwen3.8-27B --port 8200 --capture-port 8300 --max-output-tokens 4096

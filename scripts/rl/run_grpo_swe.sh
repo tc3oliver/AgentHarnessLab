@@ -5,7 +5,9 @@
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
 #   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
-#   MODE=screen runs screen_swe.py (ATTEMPTS=3, CONCURRENCY=16, at most 16) and needs no GPU device.
+#   MODE=screen runs screen_swe.py (ATTEMPTS=3, CONCURRENCY=16, at most 16) and needs no GPU device. It reads the model
+#   from LLM_URL (default http://127.0.0.1:8110, the engine; set http://127.0.0.1:8100 to go through the monitoring proxy:
+#   the base policy needs no LoRA admin path). MODE=train always uses the engine directly.
 # vLLM must mount $EXP/out at /adapters (serve_vllm_rocm.sh with LORA_DIR=$EXP/out BRIDGE=0), so that the adapters
 # TRL writes under /adapters/OUTPUT_NAME can be loaded by path; the trainer mounts the same directory at the same path.
 set -u
@@ -20,6 +22,8 @@ export AGENTLAB_API_KEY
 # host watchdog that stops the container LIMIT+300 s after launch.
 LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 : "${LIMIT:?the wall limit could not be read from Run1}"
+LLM_URL=${LLM_URL:-http://127.0.0.1:8110}
+[ "$MODE" = screen ] || [ "$LLM_URL" = http://127.0.0.1:8110 ] || { echo "LLM_URL is only for MODE=screen" >&2; exit 2; }
 NAME=agentlab-grpo-swe-$MODE
 ( sleep $((LIMIT + 300)); docker stop -t 60 "$NAME" >/dev/null 2>&1 ) &
 WATCHDOG=$!
@@ -39,7 +43,7 @@ mkdir -p "$EXP/out"
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
   -e AGENTLAB_API_KEY -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-  -e VLLM_URL=http://127.0.0.1:8110 -e ROLLOUT_LLM_URL=http://127.0.0.1:8110/v1 -e STAGED_INDEX_DIR="$STAGED" \
+  -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
   -v "$OPENENV_ENVS_DIR":/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
