@@ -33,6 +33,7 @@ def test_the_pre_registered_values() -> None:
     run = Run1()
     assert (run.lora_rank, run.lora_alpha, run.num_generations) == (32, 64, 8)
     assert run.max_context == 65536 and run.wall_limit_s == 7200
+    assert run.agent_step_limit == 64 and run.duration_stop_frac == 0.5  # plan Amendment 5
     args = run.trl_args()
     assert args["top_p"] == 1.0 and args["top_k"] == -1  # full-vocabulary sampling, as the pilot
     assert (

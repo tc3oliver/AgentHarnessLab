@@ -13,6 +13,9 @@ plan let S0 only lower this limit; it is raised here, before S2 and S3, so that 
 
 - **Model calls per rollout:** 40 changes to **64** (`Run1.agent_step_limit`), and applies to screening and training alike.
   - The agent timeout stays at 1,200 s, and the context stays at 65,536.
+  - The usable prompt is about 61.4k tokens (65,536 minus the 4,096 `max_completion_length` of a turn). Linear in turns, 64 calls
+    give a mean of about 21-43k and at most about 55k. S3 reports how many rollouts end on the context limit; if many do, 64 is too
+    many for the band.
   - At 40 calls the mean forwarded context was 13-26k tokens (at most 33.5k), so 64 calls should fit. A rollout that reaches the
     context limit ends like any other truncated rollout and is graded on what it did.
 - **Duration stop:** the median `rollout/duration_s` threshold changes from 0.25 to **0.5** of the agent timeout (300 s to 600 s),
@@ -234,7 +237,7 @@ Reasons, with their status:
 - **Learning rate 1e-5** is a judgement, not a result: the pilot's 1e-6 is a conservative plumbing value, and 1e-5 to 5e-5 is the
   usual range for LoRA RL. It is not tuned (no budget for it). The stop conditions below catch a divergence. If the
   run diverges, a second run at 3e-6 is a new plan, not an edit of this one.
-- **Model calls per rollout: 40.** The packed rollout grows with the square of the turns, and OpenEnv warns above 250,000 trainable
+- **Model calls per rollout: 40** (raised to 64 by Amendment 5, after S0). The packed rollout grows with the square of the turns, and OpenEnv warns above 250,000 trainable
   tokens. S0 measures forwarded tokens per rollout; if the median is above 60,000 or any rollout is above 250,000, the limit
   goes down (30) before S3. S0 may only lower it, never raise it.
 - **Context 65,536:** the longest sequence the trainer was shown to fit on one GPU (pilot rung 2).
@@ -346,6 +349,6 @@ into the log entry.
 2. Serve vLLM on the serving GPU (AITER, `--enable-lora --max-lora-rank 32`, the monitoring proxy). Run G0 of the baseline and the egress probe.
 3. S1: both baseline configs (8 in flight each). Then, not at the same time, S2: the OpenEnv server with the staged pool
    (`serve_openenv.sh`), `MODE=screen run_grpo_swe.sh`; `training.selection band` → `selections/band.json`; check the 48-task gate.
-4. S0: stage the band (`stage`), smoke-train 3 steps, read `log_history.json`; check the 40-call limit against the measured rollout sizes.
+4. S0: stage the band (`stage`), smoke-train 3 steps, read `log_history.json`; check the call limit against the measured rollout sizes (40, raised to 64 by Amendment 5).
 5. S3: restart vLLM with `--max-model-len 65536` and `LORA_DIR`; `run_grpo_swe.sh`; watch the stop conditions.
 6. S4: restart vLLM with the S1 settings (131072 context) and the checkpoint as a LoRA module, run the baseline config for it and for the base together (8 in flight each), analyse, write the log entry.
