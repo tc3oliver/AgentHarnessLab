@@ -75,8 +75,11 @@ never committed.
   `docs/plans/swe-baseline-eval.md` before the full baseline. Plan and numbers: `swebase/g0/G0.PLAN.md`, `swebase/g0/analysis-attempt1.txt`.
   Egress probe in a real sandbox before launch: pass (PyPI and GitHub unreachable, only the forwarder to the endpoint answers).
 - **Attempt 1, 8 + 8 trials in flight (stopped by the lead after 75 minutes):** failed on load.
-  - Timeouts (1,800 s agent limit): 6 of 24 completed trials for base and 9 of 33 for the adapter, against a gate of 3% of 64; no infra or verifier errors.
-  - Median trial time 1,439 s (base) and 428 s (adapter), p95 about 1,900 s for both; the gate is a median of 450 s and a p95 of 1,080 s.
+  - Trials: base 25 completed, 24 graded (`dask__dask-6660` timed out and its verifier was cancelled by the stop); adapter 33 completed, 33 graded.
+  - Timeouts (1,800 s agent limit): 6 of 24 graded trials for base and 9 of 33 for the adapter, against a gate of 3% of 64; no infra or verifier errors.
+  - Median trial time 1,439 s (base) and 428 s (adapter), p95 about 1,900 s for both; the gate is a median of 450 s and a p95 of 1,080 s. These are
+    lower bounds: only completed trials count, and the slowest ones were cut off by the stop.
+  - Throughput: about 47 trials per hour at 16 in flight (58 completed in 1.25 h), a lower bound because trials were still running; it is below the floor of 68 per hour.
   - Server: median 14 requests in flight, 115 tok/s generated in all (about 8 per running request), about 17k prompt tokens per request;
     the queue stayed empty (0% of samples) and there were no preemptions (KV cache at most 18%). The load is compute, not memory: the 14 streams
     share the engine, so a SWE trial takes minutes per turn. The same overload as `hard-r4`.
@@ -88,8 +91,8 @@ never committed.
 ### 2026-12-03: SWE leak work: vendored copies of the package under test, a purge bug, and every task of the baseline and the pool checked
 
 - **Finding:** in SWE-smith-py the reference fix is the upstream code, so another copy of the package in the image gives it away. pip's `_vendor/pyparsing`
-  (versions 3.0.7 and 3.1.0, older than the repository's 3.2.1) holds the fixed lines of 13 of the 15 pyparsing tasks of stratum B (all of them, or at least three
-  quarters); the leak check found them, and the question was how far the same thing reaches.
+  (versions 3.0.7 and 3.1.0, older than the repository's 3.2.1) is readable in the image, and in each of 13 of the 15 pyparsing tasks of stratum B all or at least
+  three quarters of the fixed lines appear verbatim in a vendored copy; the leak check found them, and the question was how far the same thing reaches.
 - **Class-level check** (PR #24, `configs/datasets/swe-train/vendored_copy.py`): per repository, find every copy of each top-level package of `/testbed`
   outside it, whatever its version (a same-named directory, bytecode only, a wheel, egg or tarball member, a standard-library twin such as `tomli` and `tomllib`), and the
   fixed lines elsewhere. **8 of 106 SWE-smith repositories are flagged** and left out of the eval and pool selections (typeguard, parso, tomli, tenacity, boltons, dataset, pygments,
@@ -98,8 +101,9 @@ never committed.
 - **Purge bug found in review:** the Dockerfile deleted installed copies of the fixed files by the repository path only, so for `src/` layouts (13,219 built tasks: 13,194 SWE-smith,
   25 SWE-Gym) nothing was deleted. Fixed in `prepare.py` (it matches both names). The built dataset directories keep the old Dockerfiles until the next rebuild, because rebuilding changes the
   dataset hash. The vendored-copy check no longer trusts the purge: an installed copy is exempt only if the fixed files are gone from it. No selected task image held one.
-- **Per-task checks:** the vendored-copy check and the full `leak_check` ran on every task the baseline and the first pool use: A 141, B 68, SWE-Gym pool 80, SWE-smith pool 60 = **349, all clean**.
-  This took three fixes to `leak_check.py`: a pure rename in a patch is applied, a fixed file the agent already has is not a leak, and a hidden test whose content a tracked file has is flagged when it is
+- **Per-task checks:** two checks ran on every task the baseline and the first pool use (A 141, B 68, SWE-Gym pool 80, SWE-smith pool 60 = 349), each with its own result, kept with the
+  experiment files: the vendored-copy check (copies of the package under test and the fixed lines elsewhere in the image; `run_vendored_check.py --selection`) found **0 of 349 flagged**,
+  and the full `leak_check` (git history, objects, hidden tests, copies by name; `run_leak_check.py`) passed **349 of 349**. Getting it clean took three fixes to `leak_check.py`: a pure rename in a patch is applied, a fixed file the agent already has is not a leak, and a hidden test whose content a tracked file has is flagged when it is
   256 bytes or more (an expected-output file is an oracle too) and ignored when smaller (one-line boilerplate).
 - **Plan Amendment 2:** stratum B goes from 83 to 68 tasks (5 repositories; the validation split has only six, so nothing replaces pyparsing); the SWE-smith pool is 60 tasks of 60 repositories again
   with four repositories replaced; S1 is 700 trials; the throughput floor is r of 68 per hour. Selections: eval B `e693ae89…`, SWE-smith pool `f99992fc…`; A and the SWE-Gym pool are unchanged.
