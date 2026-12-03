@@ -1,9 +1,26 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and six times on 2026-12-03, before any training (Amendment 5 after S0, Amendment 7 after S2, Amendment 8 during S3) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and seven times on 2026-12-03, before any training (Amendment 5 after S0, Amendment 7 after S2, Amendment 8 during S3, Amendment 9 after S3b) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 9, 2026-12-03 (after S3b stopped, before any evaluation of a trained adapter)
+
+**S3b stopped on a stop condition.** It ran 5 optimiser steps at GA 6 and stopped itself when the median `rollout/duration_s`
+over the last 3 steps (614 s) exceeded half the 1,200 s agent timeout. Its final adapter was saved.
+- Two groups were in flight, which is what Amendment 8 aimed for. The cost was slower rollouts on the single serving engine.
+- The median `wall_s` of its rollouts in `rollouts.jsonl` is about 256 s. How TRL computes `rollout/duration_s` is checked and
+  reported with the result.
+
+**The pre-registered fallback applies: the trained arm of the final comparison is S3's final adapter**, labelled as such. The
+optional extra arm for S3 is therefore dropped.
+
+**Added before any evaluation:** S3b's final adapter is evaluated on stratum A only, as a **descriptive** extra arm (not part of
+the hypotheses), in the place the S3 extra arm would have had.
+- n_concurrent is 4 per arm in the A pair, and the cost is about 6.7 GPU-hours.
+- The prediction stays under the cap of 56.
+- Its result is read as "what 5 steps at GA 6 did", never as the trained arm.
 
 ## Amendment 8, 2026-12-03 (during S3; written after reading S3's training log to diagnose throughput, before any S3 evaluation)
 
