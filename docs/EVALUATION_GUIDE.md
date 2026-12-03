@@ -162,11 +162,18 @@ never pooled. Per row: graded trials, infrastructure and verifier errors, timeou
 interval, median and p95 trial latency, median input and output tokens, tool calls and model calls, USD per
 solved task (when every trial reports a cost) and GPU-seconds per solved task. GPU-seconds are a run's wall time
 (manifest start to finish) times `--gpus`; with `--shared`, runs that overlap in time split the GPUs, so
-concurrent conditions on one server are charged 1/k each. A run that did not complete is shown with its status
+concurrent conditions on one server are charged 1/k each. `--shared` assumes that runs which overlap in time
+use the same GPUs; a run with no end time counts as running until the latest end in the set (the output says
+so). A trial's GPU time is the run's time over all its trials, so filtering with `--attempts first` or
+`--harness` does not inflate GPU-seconds per solved task. A run that did not complete is shown with its status
 and its wall time ends where it stopped. `--pair BASE:CANDIDATE` adds, per dataset, the per-task difference in
 solve rate (all graded attempts, or `--attempts first`), a percentile bootstrap over tasks (10,000 resamples,
 seed 0, 2.5 and 97.5 percent) and the exact two-sided sign test on the tasks that differ; tasks graded on one
-side only, or whose task hash differs, are dropped and counted. `--requests` adds, per run, the completion
+side only, or whose task hash differs, are dropped and listed with the reason. The tables show per condition and
+per pair the tasks with no graded trial (every trial an infra or verifier error, or with `--attempts first` no
+graded first attempt): a comparison is valid only when there are none. `--by-repository` adds one pair per
+repository, taken from the task id (`owner__name-...`). Two run directories of one condition must not hold the
+same task and attempt: the command refuses. `--requests` adds, per run, the completion
 requests the monitoring proxy saw between the run's start and end (runs that share a server overlap). The
 two-run `agentlab compare` keeps its own pairing of first attempts.
 

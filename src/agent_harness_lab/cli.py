@@ -117,6 +117,7 @@ def analyze(
     shared: Annotated[bool, typer.Option(help="Concurrent runs share the GPUs: split the time.")] = False,
     attempts: Annotated[str, typer.Option(help="`all` graded attempts or the `first`.")] = "all",
     harness: Annotated[str | None, typer.Option(help="Only this harness.")] = None,
+    by_repository: Annotated[bool, typer.Option(help="Pair per repository too (from the task id).")] = False,
     requests: Annotated[
         Path | None, typer.Option(help="Monitor requests.jsonl, for each run's window.")
     ] = None,
@@ -142,7 +143,14 @@ def analyze(
             raise ConfigError("--pair is BASE:CANDIDATE")
         pairs.append((base, candidate))
     result = analyze_runs(
-        loaded, pairs, gpus=gpus, shared=shared, attempts=chosen, harness=harness, monitor=requests
+        loaded,
+        pairs,
+        gpus=gpus,
+        shared=shared,
+        attempts=chosen,
+        harness=harness,
+        monitor=requests,
+        by_repository=by_repository,
     )
     text = render_analysis(result)
     if json_output is not None:

@@ -74,15 +74,17 @@ def test_percentile_and_wilson() -> None:
 def test_gpu_seconds_alone_and_shared(config: EvalConfig) -> None:
     a = make_run(config, "a", [], 0, 100)
     b = make_run(config, "b", [], 50, 200)
-    open_run = make_run(config, "c", [], 0, None, status="failed")
+    open_run = make_run(config, "c", [real("x")], 0, None, status="failed")
     assert an.gpu_seconds([a, b], 2, False) == {0: 200.0, 1: 300.0}
     # shared: 0-50 a alone (50), 50-100 a and b (25 each), 100-200 b alone (100); two GPUs double it
     shared = an.gpu_seconds([a, b], 1, True)
     assert shared == {0: pytest.approx(75.0), 1: pytest.approx(125.0)}
     assert sum(an.gpu_seconds([a, b], 1, True).values()) == pytest.approx(200.0)  # type: ignore[arg-type]
-    assert (
-        an.gpu_seconds([a, open_run], 1, True)[1] is None and an.gpu_seconds([open_run], 1, False)[0] is None
-    )
+    # a run with no end counts as running until the latest end of the set (shared); alone it is unknown
+    assert an.gpu_seconds([a, open_run], 1, True) == {0: pytest.approx(50.0), 1: pytest.approx(50.0)}
+    assert an.gpu_seconds([open_run], 1, False)[0] is None and an.gpu_seconds([open_run], 1, True)[0] is None
+    note = an.analyze([a, open_run], shared=True).notes
+    assert note == ["c:c has no end time: counted as running until the latest end of the set"]
 
 
 def test_cells_count_errors_apart_and_report_unknown_as_unknown(config: EvalConfig) -> None:
@@ -224,7 +226,8 @@ HARD_R6 = Path(os.environ.get("AGENTLAB_EXPERIMENTS_DIR", "/nonexistent")) / "de
 
 
 @pytest.mark.skipif(
-    not (HARD_R6 / "hard-r6-adapter/results.jsonl").exists(), reason="the hard-r6 runs are not here"
+    not all((HARD_R6 / name / "results.jsonl").exists() for name in ("hard-r6", "hard-r6-adapter")),
+    reason="the hard-r6 runs are not here",
 )
 def test_hard_r6_h1_is_reproduced() -> None:
     from agent_harness_lab.reporting.writers import read_results
@@ -244,3 +247,97 @@ def test_hard_r6_h1_is_reproduced() -> None:
         0,
         4,
     )
+
+
+def test_gpu_time_per_trial_does_not_grow_when_attempts_or_harness_are_filtered(config: EvalConfig) -> None:
+    trials = [
+        real("a", "solved"),
+        real("a", "failed", attempt=2),
+        real("b", "solved"),
+        real("b", "failed", attempt=2),
+    ]
+    run = make_run(config, "base", trials, 0, 100)
+    every = an.analyze([run]).cells[0]
+    first = an.analyze([run], attempts="first").cells[0]
+    assert (every.gpu_s, every.n_solved) == (100.0, 2) and every.gpu_s_per_solved == 50.0
+    # the first attempts hold half the trials, so half the GPU time: per solved task the same, not doubled
+    assert (first.gpu_s, first.n_solved) == (50.0, 2) and first.gpu_s_per_solved == 25.0
+    other = [real("c", harness="other")]
+    mixed = make_run(config, "base", [*trials, *other], 0, 100)
+    pi = [c for c in an.analyze([mixed]).cells if c.harness == "pi"][0]  # noqa: RUF015
+    only_pi = an.analyze([mixed], harness="pi").cells[0]
+    assert pi.gpu_s == only_pi.gpu_s == pytest.approx(80.0)  # 4 of 5 trials
+
+
+def test_a_task_attempt_in_two_run_directories_of_one_condition_is_refused(config: EvalConfig) -> None:
+    one = make_run(config, "base", [real("a"), real("b")], 0, 50)
+    two = make_run(config, "base", [real("b"), real("c")], 50, 100)  # b again
+    with pytest.raises(ComparisonError, match="task b attempt 1 is in more than one run"):
+        an.analyze([one, two])
+    other = make_run(
+        config, "base", [real("b", dataset="other")], 50, 100
+    )  # another dataset: not a duplicate
+    assert len(an.analyze([one, other]).cells) == 2
+
+
+def test_repository_of_a_task_id() -> None:
+    assert an.repository_of("dask__dask-10149") == "dask/dask"
+    assert (
+        an.repository_of("python-openxml__python-docx-0cf6d71f-func_basic__4eto1z41")
+        == "python-openxml/python-docx"
+    )
+    assert an.repository_of("datamade__usaddress-a42a8f0c-combine_file__sjv6rfix") == "datamade/usaddress"
+    assert an.repository_of("not-a-task") == "(unknown)"
+
+
+def test_pairs_by_repository_and_a_repository_with_nothing_in_common_is_noted(config: EvalConfig) -> None:
+    ids = {
+        "acme__alpha-0a1b2c3d-bug__x1": "acme/alpha",
+        "acme__alpha-0a1b2c3d-bug__x2": "acme/alpha",
+        "acme__beta-1a2b3c4d-bug__y1": "acme/beta",
+        "acme__gamma-2a3b4c5d-bug__z1": "acme/gamma",
+    }
+    names = list(ids)
+    base = [
+        real(names[0], "failed"),
+        real(names[1], "failed"),
+        real(names[2], "failed"),
+        real(names[3], "failed"),
+    ]
+    candidate = [real(names[0]), real(names[1], "failed"), real(names[2]), real(names[3], "infra_error")]
+    out = an.analyze(
+        [make_run(config, "base", base), make_run(config, "cand", candidate)],
+        pairs=[("base", "cand")],
+        by_repository=True,
+    )
+    assert [(p.repository, p.n_tasks, p.candidate_better) for p in out.pairs] == [
+        ("acme/alpha", 2, 1),
+        ("acme/beta", 1, 1),
+    ]
+    assert any("acme/gamma" in n and "no graded task in common" in n for n in out.notes)
+
+
+def test_ungraded_tasks_are_counted_with_the_reason(config: EvalConfig) -> None:
+    base = [real("a", "failed"), real("b", "infra_error"), real("c", "verifier_error", error="x"), real("d")]
+    candidate = [
+        real("a"),
+        real("b"),
+        real("c"),
+        real("d", "infra_error"),
+        real("d", "solved", attempt=2),
+        real("e"),
+    ]
+    runs = [make_run(config, "base", base), make_run(config, "cand", candidate)]
+    every = an.analyze(runs, pairs=[("base", "cand")])
+    cells = {c.condition: c for c in every.cells}
+    assert cells["base"].ungraded == {"b": "errors", "c": "errors"} and cells["base"].n_tasks_ungraded == 2
+    assert cells["cand"].ungraded == {} and cells["cand"].n_tasks_ungraded == 0
+    (pair,) = every.pairs
+    assert (pair.n_tasks, pair.n_ungraded_base, pair.n_ungraded_candidate) == (2, 2, 0)
+    assert pair.dropped == {"b": "base ungraded (errors)", "c": "base ungraded (errors)", "e": "only on cand"}
+    first = an.analyze(runs, pairs=[("base", "cand")], attempts="first")
+    cand_first = {c.condition: c for c in first.cells}["cand"]
+    assert cand_first.ungraded == {"d": "first_attempt_ungraded"}
+    assert first.pairs[0].dropped["d"] == "cand ungraded (first_attempt_ungraded)"
+    text = render_analysis(first)
+    assert "task d has no graded trial (first_attempt_ungraded)" in text and "Ungraded tasks" in text

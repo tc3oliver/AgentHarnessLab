@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -114,6 +115,10 @@ class Cell(BaseModel):
     output_tokens_median: float | None
     tool_calls_median: float | None
     model_calls_median: float | None
+    n_tasks_ungraded: int
+    ungraded: dict[str, str]
+    """Tasks with no graded trial (all attempts, or the first): task id to `errors` (every trial an infra or
+    verifier error) or `first_attempt_ungraded`. A valid comparison has none."""
     n_unknown_cost: int
     cost_per_solved_usd: float | None
     gpu_s: float | None
@@ -125,9 +130,16 @@ class Pair(BaseModel):
     candidate: str
     dataset: str
     harness: str
+    repository: str | None
     n_tasks: int
     n_dropped: int
-    """Tasks graded on one side only, or whose task hash differs."""
+    """Tasks left out: ungraded on a side, on one side only, or with a different task hash."""
+    n_ungraded_base: int
+    n_ungraded_candidate: int
+    """Tasks of that side with no graded trial (every trial an infra or verifier error, or, with the first
+    attempts, no graded first attempt)."""
+    dropped: dict[str, str]
+    """Each left-out task with the reason."""
     base_rate: float
     candidate_rate: float
     mean_difference: float
@@ -159,6 +171,7 @@ class Analysis(BaseModel):
     cells: list[Cell]
     pairs: list[Pair]
     windows: list[Window]
+    notes: list[str]
 
 
 def _wall(manifest: Manifest) -> float | None:
@@ -168,8 +181,13 @@ def _wall(manifest: Manifest) -> float | None:
 
 
 def gpu_seconds(runs: Sequence[Run], gpus: int, shared: bool) -> dict[int, float | None]:
-    """GPU-seconds charged to each run, by index. Alone: wall time times GPUs. Shared: runs that overlap in
-    time split the GPUs, so k concurrent runs are charged 1/k each (the sum is the GPU time used)."""
+    """GPU-seconds charged to each run, by index. Alone: wall time times GPUs, unknown for a run with no end.
+
+    Shared: the runs that overlap in time are taken to share the same GPUs, so k concurrent runs are charged
+    1/k each (the sum is the GPU time used). A run with no end time (still running, or killed without a
+    manifest update) counts as running until the latest end time in the set; with no end at all, all are
+    unknown.
+    """
     spans = [
         (
             r.manifest.created_at.timestamp(),
@@ -179,13 +197,15 @@ def gpu_seconds(runs: Sequence[Run], gpus: int, shared: bool) -> dict[int, float
     ]
     if not shared:
         return {i: None if end is None else (end - start) * gpus for i, (start, end) in enumerate(spans)}
-    known = [(i, start, end) for i, (start, end) in enumerate(spans) if end is not None]
-    edges = sorted({t for _, start, end in known for t in (start, end) if end is not None})
-    charged: dict[int, float | None] = dict.fromkeys(range(len(runs)))
-    for i, _, _ in known:
-        charged[i] = 0.0
+    ends = [end for _, end in spans if end is not None]
+    if not ends:
+        return dict.fromkeys(range(len(runs)))
+    latest = max(ends)
+    known = [(i, start, latest if end is None else end) for i, (start, end) in enumerate(spans)]
+    edges = sorted({t for _, start, end in known for t in (start, end)})
+    charged: dict[int, float | None] = {i: 0.0 for i, _, _ in known}
     for left, right in pairwise(edges):
-        active = [i for i, start, end in known if end is not None and start <= left and right <= end]
+        active = [i for i, start, end in known if start <= left and right <= end]
         for i in active:
             charged[i] = (charged[i] or 0.0) + (right - left) * gpus / len(active)
     return charged
@@ -202,6 +222,7 @@ def _cell(
     harness: str,
     results: Sequence[TrialResult],
     gpu_s: float | None,
+    ungraded: Mapping[str, str],
 ) -> Cell:
     graded = [t for t in results if t.outcome.graded]
     solved = sum(t.outcome is Outcome.SOLVED for t in graded)
@@ -229,6 +250,8 @@ def _cell(
         output_tokens_median=_median(t.output_tokens for t in graded),
         tool_calls_median=_median(t.tool_calls for t in graded),
         model_calls_median=_median(t.model_calls for t in graded),
+        n_tasks_ungraded=len(ungraded),
+        ungraded=dict(ungraded),
         n_unknown_cost=unknown_cost,
         cost_per_solved_usd=(
             sum(c for c in costs if c is not None) / solved if solved and not unknown_cost else None
@@ -238,29 +261,70 @@ def _cell(
     )
 
 
-def task_rates(results: Iterable[TrialResult], attempts: Attempts) -> tuple[dict[str, float], dict[str, str]]:
-    """Per-task solve rate over graded trials (all attempts, or the first), and each task's hash."""
+Ungraded = Literal["errors", "first_attempt_ungraded"]
+
+
+def task_rates(
+    results: Iterable[TrialResult], attempts: Attempts
+) -> tuple[dict[str, float], dict[str, str], dict[str, Ungraded]]:
+    """Per-task solve rate over graded trials (all attempts, or the first), each task's hash, and the tasks
+    with no rate and why: `errors` (every trial is an infra or verifier error) or, with the first attempts,
+    `first_attempt_ungraded` (graded on a later attempt only, or its first attempt is not graded)."""
     solved: dict[str, int] = defaultdict(int)
     graded: dict[str, int] = defaultdict(int)
     hashes: dict[str, str] = {}
+    seen: set[str] = set()
+    graded_any: set[str] = set()
     for r in results:
+        seen.add(r.task_id)
+        hashes[r.task_id] = r.task_hash
+        if r.outcome.graded:
+            graded_any.add(r.task_id)
         if not r.outcome.graded or (attempts == "first" and r.attempt != 1):
             continue
         graded[r.task_id] += 1
         solved[r.task_id] += r.outcome is Outcome.SOLVED
-        hashes[r.task_id] = r.task_hash
-    return {t: solved[t] / n for t, n in graded.items()}, hashes
+    ungraded: dict[str, Ungraded] = {
+        t: "first_attempt_ungraded" if t in graded_any else "errors" for t in sorted(seen - graded.keys())
+    }
+    return {t: solved[t] / n for t, n in graded.items()}, hashes, ungraded
+
+
+_REPOSITORY = re.compile(r"^(?P<owner>.+?)__(?P<name>.+?)-(?:[0-9a-f]{8}-|\d+$)")
+
+
+def repository_of(task_id: str) -> str:
+    """`owner/name` of a task id: `owner__name-1234` (SWE-Gym), `owner__name-0123abcd-bug__id` (SWE-smith)."""
+    match = _REPOSITORY.match(task_id)
+    return f"{match['owner']}/{match['name']}" if match else "(unknown)"
 
 
 def pair_cell(
     base: str, candidate: str, dataset: str, harness: str,
     base_results: Sequence[TrialResult], candidate_results: Sequence[TrialResult], attempts: Attempts,
+    repository: str | None = None,
 ) -> Pair:  # fmt: skip
-    a, a_hash = task_rates(base_results, attempts)
-    b, b_hash = task_rates(candidate_results, attempts)
+    a, a_hash, a_ungraded = task_rates(base_results, attempts)
+    b, b_hash, b_ungraded = task_rates(candidate_results, attempts)
     tasks = sorted(t for t in a.keys() & b.keys() if a_hash[t] == b_hash[t])
+    where = dataset + (f" / {repository}" if repository else "")
     if not tasks:
-        raise ComparisonError(f"{base} and {candidate} have no graded task in common on {dataset}")
+        raise ComparisonError(f"{base} and {candidate} have no graded task in common on {where}")
+    dropped: dict[str, str] = {}
+    for t in sorted(a.keys() | b.keys() | a_ungraded.keys() | b_ungraded.keys()):
+        if t in tasks:
+            continue
+        reasons = []
+        if t in a_ungraded:
+            reasons.append(f"{base} ungraded ({a_ungraded[t]})")
+        if t in b_ungraded:
+            reasons.append(f"{candidate} ungraded ({b_ungraded[t]})")
+        if not reasons:
+            if t in a and t in b:
+                reasons.append("task hash differs")
+            else:
+                reasons.append(f"only on {base if t in a else candidate}")
+        dropped[t] = "; ".join(reasons)
     differences = [b[t] - a[t] for t in tasks]
     mean, low, high = paired_bootstrap(differences)
     better = sum(d > 0 for d in differences)
@@ -270,8 +334,12 @@ def pair_cell(
         candidate=candidate,
         dataset=dataset,
         harness=harness,
+        repository=repository,
         n_tasks=len(tasks),
-        n_dropped=len(a.keys() | b.keys()) - len(tasks),
+        n_dropped=len(dropped),
+        n_ungraded_base=len(a_ungraded),
+        n_ungraded_candidate=len(b_ungraded),
+        dropped=dropped,
         base_rate=sum(a[t] for t in tasks) / len(tasks),
         candidate_rate=sum(b[t] for t in tasks) / len(tasks),
         mean_difference=mean,
@@ -323,14 +391,23 @@ def analyze(
     attempts: Attempts = "all",
     harness: str | None = None,
     monitor: Path | None = None,
+    by_repository: bool = False,
 ) -> Analysis:
     if not runs:
         raise ComparisonError("no run to analyse")
     if any(r.manifest.simulated for r in runs):
         raise ComparisonError("a simulated run says nothing about a model")
     charged = gpu_seconds(runs, gpus, shared)
+    notes = []
+    if shared:
+        notes += [
+            f"{r.label}:{r.manifest.name} has no end time: counted as running until the latest end of the set"
+            for r in runs
+            if r.manifest.finished_at is None
+        ]
     infos = []
     trials: dict[tuple[str, str, str], list[TrialResult]] = defaultdict(list)
+    everything: dict[tuple[str, str, str], list[TrialResult]] = defaultdict(list)
     gpu: dict[tuple[str, str, str], float | None] = defaultdict(float)
     for index, run in enumerate(runs):
         m = run.manifest
@@ -346,20 +423,34 @@ def analyze(
                 gpu_s=charged[index],
             )
         )
-        selected = [
-            r
-            for r in run.results
-            if (harness is None or r.harness == harness) and (attempts == "all" or r.attempt == 1)
-        ]
-        for result in selected:
+        for result in run.results:
+            if harness is not None and result.harness != harness:
+                continue
             key = (run.label, result.dataset, result.harness)
-            trials[key].append(result)
-            # a run's GPU-seconds are shared out over its trials, so a cell is charged for the trials it holds
-            share = charged[index]
-            gpu[key] = (
-                None if gpu[key] is None or share is None else (gpu[key] or 0.0) + share / len(selected)
-            )
-    cells = [_cell(*key, rows, gpu[key]) for key, rows in sorted(trials.items())]
+            everything[key].append(result)
+            if attempts == "all" or result.attempt == 1:
+                trials[key].append(result)
+                # a run's GPU-seconds go to its trials equally: a cell is charged for the trials it holds,
+                # whatever filter is on: trials left out keep their share, so the cost per solved is honest
+                share = charged[index]
+                gpu[key] = (
+                    None
+                    if gpu[key] is None or share is None
+                    else (gpu[key] or 0.0) + share / len(run.results)
+                )
+    for key, rows in everything.items():
+        seen: set[tuple[str, int]] = set()
+        for r in rows:
+            if (r.task_id, r.attempt) in seen:
+                raise ComparisonError(
+                    f"{key[0]}: {key[1]} / {key[2]}: task {r.task_id} attempt {r.attempt} "
+                    "is in more than one run"
+                )
+            seen.add((r.task_id, r.attempt))
+    cells = [
+        _cell(*key, rows, gpu[key], task_rates(everything[key], attempts)[2])
+        for key, rows in sorted(trials.items())
+    ]
     by_label: dict[str, dict[tuple[str, str], list[TrialResult]]] = defaultdict(lambda: defaultdict(list))
     for run in runs:
         for result in run.results:
@@ -371,17 +462,17 @@ def analyze(
             if label not in by_label:
                 raise ComparisonError(f"no run is labelled '{label}'")
         for dataset, name in sorted(by_label[base].keys() & by_label[candidate].keys()):
-            paired.append(
-                pair_cell(
-                    base,
-                    candidate,
-                    dataset,
-                    name,
-                    by_label[base][(dataset, name)],
-                    by_label[candidate][(dataset, name)],
-                    attempts,
-                )
-            )
+            a_rows, b_rows = by_label[base][(dataset, name)], by_label[candidate][(dataset, name)]
+            if not by_repository:
+                paired.append(pair_cell(base, candidate, dataset, name, a_rows, b_rows, attempts))
+                continue
+            for repo in sorted({repository_of(r.task_id) for r in a_rows + b_rows}):
+                a_repo = [r for r in a_rows if repository_of(r.task_id) == repo]
+                b_repo = [r for r in b_rows if repository_of(r.task_id) == repo]
+                try:
+                    paired.append(pair_cell(base, candidate, dataset, name, a_repo, b_repo, attempts, repo))
+                except ComparisonError as error:
+                    notes.append(str(error))
     return Analysis(
         attempts=attempts,
         gpus=gpus,
@@ -390,4 +481,5 @@ def analyze(
         cells=cells,
         pairs=paired,
         windows=read_monitor(monitor, runs) if monitor else [],
+        notes=notes,
     )
