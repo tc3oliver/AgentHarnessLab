@@ -165,7 +165,14 @@ the list above is from reading their files.
 | Reference patch changes compiled sources (`.pyx .pxd .pxi .c .h ...`), so it would need a rebuild | 120 (pandas) | 0 |
 | The reference patch touches a protected path of the verifier | 13 | 35 |
 | A graded test id lives in a file the reference patch changes (doctests in a source file, a README; this includes the F2P-removal commit deleting a patched source file): the verifier never takes that file from the agent | 0 | 1,667 |
-| **Tasks** | **1,790 (9 repositories)** | **36,590 (106 repositories)** |
+| Empty problem statement (`instruction.md` would be blank: the agent gets no task, and OpenEnv looks tasks up by instruction text, so these collide); `prepare.py` leaves them out from now on | 0 | **8,144** (82 of the 106 repositories; no repository loses all of its tasks, `fvcore` and `boltons` lose about 85%) |
+| **Tasks the built directories hold (built before that rule)** | **1,790 (9 repositories)** | **36,590 (106 repositories)** |
+| **Tasks a rebuild gives** | **1,790 (9)** | **28,446 (106)** |
+
+**Empty problem statements.** The SWE-smith source leaves `problem_statement` empty for 8,144 of the 36,590 tasks that were built; SWE-Gym has none (0 of 1,790), nor has SWE-rebench (0 of 21,336 rows, 0 of the 120 candidates). The built
+dataset directories and the split and selection hashes are **not** changed by this: the tasks stay in them, and anything that draws from them must skip a task whose `instruction.md` is blank (S2 found 13 in the SWE-smith pool, which are set aside). A rebuild
+with the corrected `prepare.py` changes the dataset's `tasks_hash`. Among the validation selections, 5 of the 68 stratum-B tasks are blank (`gweis/isodate` 2, `python-openxml/python-docx` 3); the SWE-Gym validation stratum A and the SWE-Gym pool have none.
+The SWE-smith pool selection has 13 of its 60 tasks blank (one per repository for 13 repositories).
 
 **Calibration (`configs/datasets/swe-train/calibration.json`, written by `calibrate.py` from oracle runs).** A repository is
 *broken* if the reference solution fails a fail-to-pass test, 50 or more pass-to-pass tests, or the verifier does not finish: the

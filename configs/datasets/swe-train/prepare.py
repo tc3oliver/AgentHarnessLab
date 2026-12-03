@@ -130,6 +130,12 @@ def calibration() -> dict[str, Any]:
     return data
 
 
+def empty_statement(text: object) -> bool:
+    """A problem statement that is missing, empty or only whitespace: the agent would get no task, and
+    OpenEnv looks tasks up by their instruction text, so such tasks collide."""
+    return not isinstance(text, str) or not text.strip()
+
+
 def select(
     root: Path,
     exclude: dict[str, str],
@@ -138,7 +144,7 @@ def select(
     per_repo: int | None = None,
     start: int = 0,
 ) -> tuple[list[str], dict[str, int]]:
-    frame = read(root, ["instance_id", "repo", "patch", "FAIL_TO_PASS", "PASS_TO_PASS"])
+    frame = read(root, ["instance_id", "repo", "patch", "FAIL_TO_PASS", "PASS_TO_PASS", "problem_statement"])
     frame["repository"] = frame["repo"].map(repository_of)
     lower = frame["repository"].str.lower()
     counts: dict[str, int] = {"total": len(frame)}
@@ -164,7 +170,9 @@ def select(
         & ~so_far
     )
     counts["excluded:patched_file_holds_tests"] = int(holds_tests.sum())
-    kept = frame[~(so_far | holds_tests)]
+    empty = frame["problem_statement"].map(empty_statement) & ~so_far & ~holds_tests
+    counts["excluded:empty_problem_statement"] = int(empty.sum())
+    kept = frame[~(so_far | holds_tests | empty)]
     counts["kept"] = len(kept)
     chosen = bool(sample or per_repo)
     ids = pick_sample(kept, sample or 0, per_repo, start) if chosen else sorted(kept["instance_id"])
@@ -319,6 +327,8 @@ def write_task(
     solution: str,
     solve: str,
 ) -> None:
+    if empty_statement(problem):
+        raise SystemExit(f"{name}: the problem statement is empty (select() leaves such tasks out)")
     task = out / name
     for sub in ("environment", "tests", "solution"):
         (task / sub).mkdir(parents=True)
