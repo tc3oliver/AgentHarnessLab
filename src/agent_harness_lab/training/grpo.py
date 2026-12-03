@@ -406,12 +406,12 @@ class StepClock:
 CONCURRENCY_KEY = "rollout/concurrency"
 MIN_MEAN_CONCURRENCY = 12.0
 """Amendment 8: a mean `rollout/concurrency` below this over the first two logged steps means the generator
-is not keeping two groups in flight (TRL sets the allowance after each step from that step's consumed tokens)."""
+is not keeping two groups in flight (TRL sets the allowance after each step from that step's tokens)."""
 RESTART_GRAD_ACCUM = 6
 
 
 def first_steps_concurrency(history: Sequence[Mapping[str, Any]], steps: int = 2) -> float | None:
-    """Mean `rollout/concurrency` of the first `steps` logged rows that carry it; None until there are so many."""
+    """Mean `rollout/concurrency` of the first `steps` rows that carry it; None until there are so many."""
     values: list[float] = []
     for row in history:
         try:
@@ -424,7 +424,7 @@ def first_steps_concurrency(history: Sequence[Mapping[str, Any]], steps: int = 2
 
 
 def concurrency_report(history: Sequence[Mapping[str, Any]], run: Run1) -> tuple[str, bool] | None:
-    """The line to log once two steps carry `rollout/concurrency` and whether it is below the threshold, else None."""
+    """The line to log once two steps carry `rollout/concurrency`, and whether it is below 12; else None."""
     mean = first_steps_concurrency(history)
     if mean is None:
         return None
