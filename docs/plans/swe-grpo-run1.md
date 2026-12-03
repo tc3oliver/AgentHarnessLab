@@ -9,17 +9,21 @@ Pre-registered 2026-12-02, before any run; amended the same day and seven times 
 
 **S3b stopped on a stop condition.** It ran 5 optimiser steps at GA 6 and stopped itself when the median `rollout/duration_s`
 over the last 3 steps (614 s) exceeded half the 1,200 s agent timeout. Its final adapter was saved.
-- Two groups were in flight, which is what Amendment 8 aimed for. The cost was slower rollouts on the single serving engine.
-- The median `wall_s` of its rollouts in `rollouts.jsonl` is about 256 s. How TRL computes `rollout/duration_s` is checked and
-  reported with the result.
+- Two groups were in flight (a peak of 16 between steps 1 and 3), which is what Amendment 8 aimed for.
+- **The cause is not yet determined.** The agent's own time was not slower than in S2: the median `wall_s` in `rollouts.jsonl`
+  is about 256 s, against 216-262 s in S2. TRL's `rollout/duration_s` runs from dispatch to completion, so the extra 350 s or so
+  lies outside the agent's timer (sandbox start, verifier, or waiting for a slot). It is examined before the final run reads
+  its latency numbers, since that run also has 16 trials in flight.
 
 **The pre-registered fallback applies: the trained arm of the final comparison is S3's final adapter**, labelled as such. The
 optional extra arm for S3 is therefore dropped.
 
 **Added before any evaluation:** S3b's final adapter is evaluated on stratum A only, as a **descriptive** extra arm (not part of
 the hypotheses), in the place the S3 extra arm would have had.
-- n_concurrent is 4 per arm in the A pair, and the cost is about 6.7 GPU-hours.
-- The prediction stays under the cap of 56.
+- n_concurrent is 4 per arm in the A pair (base, reference adapter, S3 as trained, S3b as descriptive: 16 in flight). The B pair
+  keeps three arms at 5 each.
+- The cost is about 6.7 GPU-hours. Spent so far on S0-S3b: about 13.4 GPU-hours (S0 1.7, S2 3.8, S3 3.7, S3b about 4.2). The
+  final run with the extra arm (1,317 trials at r = 41.8) is about 31.5, for a total of about 45 against the cap of 56.
 - Its result is read as "what 5 steps at GA 6 did", never as the trained arm.
 
 ## Amendment 8, 2026-12-03 (during S3; written after reading S3's training log to diagnose throughput, before any S3 evaluation)
