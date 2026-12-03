@@ -2,6 +2,7 @@
 # GRPO on SWE tasks: trainer on one GPU (TRAIN_RENDER), OpenEnv env server on loopback (127.0.0.1:8200, serve_openenv.sh),
 # vLLM on another GPU directly on 127.0.0.1:8110 (host network: the sandbox-facing proxy refuses LoRA admin paths).
 # Usage: run_grpo_swe.sh STAGED_TASKS_DIR OUTPUT_NAME            (MODE=train, the default, or MODE=screen)
+#   S0 smoke: MAX_STEPS=3 LIMIT=1800 (steps and wall limit in seconds; unset = the plan's Run1 values).
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
 #   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
@@ -22,6 +23,7 @@ export AGENTLAB_API_KEY
 # host watchdog that stops the container LIMIT+300 s after launch.
 LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 : "${LIMIT:?the wall limit could not be read from Run1}"
+export LIMIT
 LLM_URL=${LLM_URL:-http://127.0.0.1:8110}
 [ "$MODE" = screen ] || [ "$LLM_URL" = http://127.0.0.1:8110 ] || { echo "LLM_URL is only for MODE=screen" >&2; exit 2; }
 NAME=agentlab-grpo-swe-$MODE
@@ -42,7 +44,7 @@ mkdir -p "$EXP/out"
 # enforce (moving vLLM to an internal network is not done).
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
-  -e AGENTLAB_API_KEY -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \

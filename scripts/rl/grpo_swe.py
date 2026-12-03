@@ -43,7 +43,10 @@ from agent_harness_lab.training.grpo import (
 
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
-RUN = Run1()
+# S0 (the 3-step smoke, docs/plans/swe-grpo-run1.md) shortens the run with MAX_STEPS and LIMIT (wall limit in seconds); S3 uses
+# the pre-registered values. Whatever is used is printed in the "plan" line at the start of the log.
+_OVERRIDES = {"max_steps": "MAX_STEPS", "wall_limit_s": "LIMIT"}
+RUN = Run1(**{field: int(os.environ[name]) for field, name in _OVERRIDES.items() if os.environ.get(name)})
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
     "lora_config": {"max_lora_rank": RUN.lora_rank, "max_loras": 4},
