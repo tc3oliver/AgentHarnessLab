@@ -20,6 +20,13 @@ The full analysis, with TRL line references, is with the experiment files.
 
 **S3 is not changed.** It runs to its wall limit as pre-registered, and its result is read as such.
 
+**Correction before S3b starts (same day, before S3b or any S3 evaluation).** S3's packed rows are only 70-80% full, so after the
+first step the reset allowance at GA 4 is about 190-210k tokens. That is about one group of about 200k, which would make GA 4 waste
+its first two steps on the check below. **S3b therefore starts at GA 6** (about 290-315k, so two groups can be in flight), with an
+effective batch about 6 times S3's. If the mean `rollout/concurrency` over the first two steps is below 12, S3b is restarted
+once at GA 8, the cap of the override. Everything else in this amendment is unchanged, with "GA 4" read as "GA 6" and "GA 6" as
+"GA 8".
+
 **S3b, a second training run after S3 (added here, before any S3 evaluation):**
 - **Same as S3:** band (the 39 tasks of Amendment 7), hyperparameters, reward, concurrency (16), 2 h wall limit and stop
   conditions. It starts fresh from the base model.
