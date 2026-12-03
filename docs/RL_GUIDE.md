@@ -38,6 +38,8 @@ reproducible task lists:
   and `tasks_hash`. A task with its own network keys or a compose file is refused.
 - The two validation configs and the selections of the plan are in `configs/datasets/swe*-val-eval.yaml` and in the experiment
   directory `rl/grpo-swe/selections/`. They reproduce byte for byte from the split files.
+  The SWE-smith pool drawn before the guard against blank instructions (`f99992fc…`) reproduces byte for byte with `selection pool --include-blank`; without the flag a pool skips
+  blank tasks and is a different draw (`blank_instructions_skipped` in its rule). S2 did not use either: its 127 tasks are the SWE-Gym pool (80) plus `f99992fc…` minus its 13 blank tasks (47), not a re-draw.
 
 ## The OpenEnv server and the sandbox network
 
@@ -211,6 +213,14 @@ which goes to `plan.json` with the other overrides. An S3 run (no `SMOKE=1`) mus
 After the S0 smoke, `scripts/rl/s0_gate.py $EXP/out/<name> --adapter <served adapter name> --url http://127.0.0.1:8110` (the adapter name is required: the name the trainer's hot-load published) checks the trainer's `log_history.json` and the engine: every logged step
 has a finite `loss`, `sampling/sampling_logp_difference/mean` at most 0.02 and `sampling/importance_sampling_ratio/max` at most 10; `/v1/models` lists the policy
 adapter and one request with it returns (hot-load with the engine's settings). It exits non-zero on any failure and prints each one. **Restart the engine before re-running S0**: adapters loaded by the first attempt stay loaded under their names and a re-run could pass on them.
+
+## What S3 logs besides the trainer's own log
+
+- `out/<name>/rollouts.jsonl` has one row per rollout. Besides the reward and the verifier's flags it says **why the agent stopped** (`ended_on`): `agent_timeout`, `context_limit` (vLLM answered 400 because the prompt plus the output exceeded the
+  served context; OpenEnv's capture proxy ends the rollout with a budget stop and records `context_budget_exhausted`, and Harbor grades what the agent had done), `call_limit` (the model-call budget: a budget stop, or as many turns as the limit), `agent_error` or `done`, with `n_turns`,
+  `budget_stops` and `wall_s` from the same result. It is read from OpenEnv's rollout result by the exception type and the fixed beginnings of OpenEnv's own findings, never from text the agent could have written; logging a step cannot stop a run (an error there is logged and ignored).
+- After every optimiser step the trainer logs `step N: step_s=... median_so_far=...` (the step time includes the wait for rollouts), a warning when a step takes more than twice the median of the steps before it (log only, never a stop), and
+  how the rollouts so far ended; `out/<name>/step_times.jsonl` keeps one line per step with the same counts.
 
 ## What is tested
 

@@ -316,6 +316,101 @@ def stop_reason(
     return None
 
 
+ENDED_ON = ("agent_timeout", "context_limit", "call_limit", "agent_error", "done")
+
+
+CONTEXT_TAG = "[WARN] context_budget_exhausted:"
+GRADED_EXIT_TAG = "[WARN] agent exited non-zero after a graded run: "
+"""The fixed beginnings of the findings OpenEnv writes itself. Only these prefixes are read: the rest of a
+finding can carry text the agent produced, so it is never searched."""
+
+
+def ended_on(result: Any, step_limit: int | None = None) -> str:
+    """Why a rollout's agent stopped, from what OpenEnv's rollout result carries (nothing from the agent).
+
+    `agent_timeout`: the result's `exception_type` is `AgentTimeoutError`, or, when the verifier graded the
+    run anyway, OpenEnv's finding `agent exited non-zero after a graded run: AgentTimeoutError:` (matched by
+    its fixed beginning). `context_limit`: vLLM answered 400 because the prompt plus the output exceeded the
+    served context (65,536 for S3); the capture proxy writes a finding that begins
+    `[WARN] context_budget_exhausted:` and ends the rollout with a budget stop. `call_limit`: a budget stop
+    that was not the context, or `n_turns` reached `step_limit` (the proxy counts forwarded calls; a turn is
+    one call). `agent_error`: it exited non-zero for another reason. `done`: none of these.
+    """
+    exception = str(getattr(result, "exception_type", None) or "")
+    findings = [str(f) for f in getattr(result, "findings", None) or []]
+    graded_exit = [f[len(GRADED_EXIT_TAG) :] for f in findings if f.startswith(GRADED_EXIT_TAG)]
+    if exception == "AgentTimeoutError" or any(f.startswith("AgentTimeoutError:") for f in graded_exit):
+        return "agent_timeout"
+    if any(f.startswith(CONTEXT_TAG) for f in findings):
+        return "context_limit"
+    turns = getattr(result, "n_turns", 0) or 0
+    if (getattr(result, "budget_stop_count", 0) or 0) > 0 or (step_limit is not None and turns >= step_limit):
+        return "call_limit"
+    if exception or graded_exit:
+        return "agent_error"
+    return "done"
+
+
+def ended_on_counts(rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """Rollouts per `ended_on` among the logged rows that have one."""
+    counts = dict.fromkeys(ENDED_ON, 0)
+    for row in rows:
+        reason = row.get("ended_on")
+        if reason in counts:
+            counts[str(reason)] += 1
+    return {k: v for k, v in counts.items() if v}
+
+
+class StepClock:
+    """Step times of the trainer, and a warning for a step longer than `factor` times the median so far.
+
+    Log only, never a stop: one hung tool call holds its group until the agent timeout (S0's step 3 took 33
+    minutes), and the 2 h wall limit and the self-stop margin already bound that.
+    """
+
+    def __init__(self, factor: float = 2.0) -> None:
+        self.factor = factor
+        self.seconds: list[float] = []
+
+    def record(self, step: int, seconds: float) -> tuple[str, str | None]:
+        """The log line of this step, and a warning line if it was slow compared with the steps before it."""
+        before = list(self.seconds)
+        self.seconds.append(seconds)
+        if not before:
+            return f"step {step}: step_s={seconds:.1f}", None
+        median = statistics.median(before)
+        line = f"step {step}: step_s={seconds:.1f} median_so_far={median:.1f} ({len(before)} steps before)"
+        slow = seconds > self.factor * median
+        warning = (
+            f"step {step} took {seconds:.0f} s, more than {self.factor:g} times the median {median:.0f} s "
+            f"of the {len(before)} steps before it (a hung tool call or a saturated engine holds a group)"
+            if slow
+            else None
+        )
+        return line, warning
+
+
+def log_step(clock: StepClock, out: str, step: int, step_s: float) -> None:
+    """Log step N's time, the median so far, a warning for a slow step and how the rollouts so far ended
+    (from `rollouts.jsonl`), and append a line to `step_times.jsonl`. Whatever goes wrong here (a full disk,
+    a cut-short file) is logged and swallowed: this is bookkeeping and must never stop a training run."""
+    try:
+        line, warning = clock.record(step, step_s)
+        logging.info("%s", line)
+        if warning:
+            logging.warning("%s", warning)
+        try:
+            ended = ended_on_counts(read_rows(Path(out) / "rollouts.jsonl"))
+        except (OSError, ValueError):
+            ended = {}
+        logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
+        row = {"step": step, "step_s": round(step_s, 1), "slow": bool(warning), "ended_on": ended}
+        with (Path(out) / "step_times.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps(row) + "\n")
+    except Exception:
+        logging.exception("step %s: could not log the step time (training goes on)", step)
+
+
 class RewardLedger:
     """Counts rollouts without a verdict (sandbox or verifier failure) and stops the run when there are many.
 
@@ -334,8 +429,12 @@ class RewardLedger:
         limit: float = 0.2,
         failed_limit: float = 0.05,
         log_file: str | None = None,
+        step_limit: int | None = None,
     ) -> None:
         self.stop_file, self.window, self.limit = stop_file, window, limit
+        self.step_limit = (
+            step_limit  # model calls per rollout: `ended_on` calls a rollout that used them all `call_limit`
+        )
         self.failed_limit, self.log_file = failed_limit, log_file
         self.recent: deque[bool] = deque(maxlen=window)
         self.failed: deque[bool] = deque(maxlen=window)
@@ -429,6 +528,22 @@ class LedgeredSession:
         self._exit_code = code
         return code  # not a verdict: `verify` decides
 
+    def _ending(self) -> dict[str, Any]:
+        """Why the agent stopped and what it cost, from OpenEnv's rollout result (only what it carries)."""
+        result = getattr(self._session, "result", None)
+        if result is None:
+            return {}
+        row: dict[str, Any] = {"ended_on": ended_on(result, self._ledger.step_limit)}
+        for key, name in (
+            ("n_turns", "n_turns"),
+            ("budget_stop_count", "budget_stops"),
+            ("wall_s", "wall_s"),
+        ):
+            value = getattr(result, key, None)
+            if isinstance(value, (int, float)):
+                row[name] = round(value, 1) if isinstance(value, float) else value
+        return row
+
     def verify(self, *args: Any, **kwargs: Any) -> Any:
         result = self._session.verify(*args, **kwargs)
         reward = getattr(result, "env_reward", None)
@@ -441,6 +556,7 @@ class LedgeredSession:
             forbidden=rewards.get("forbidden"),
             suspicious=rewards.get("suspicious"),
             verifier_failed=bool(rewards.get("verifier_failed")),
+            **self._ending(),
         )
         return result
 
@@ -459,6 +575,7 @@ class LedgeredSession:
                     for k, v in (("error", getattr(result, "error", None)), ("finding", fatal))
                     if v
                 },
+                **self._ending(),
             )
         else:
             self._finish("closed", None)  # closed before the rollout ended: the trainer is stopping

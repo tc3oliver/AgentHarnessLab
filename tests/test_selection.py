@@ -534,6 +534,13 @@ def test_a_pool_skips_blank_instructions_and_stage_refuses_them(tmp_path: Path) 
     clean_config, clean_split = build_source(tmp_path / "clean")
     clean = sel.sample("pool", clean_config, clean_split, "train", seed=3, per_repo=None)
     assert "blank_instructions_skipped" not in clean.rule
+    # --include-blank draws them again: the rule is exactly the one of a pool drawn before the guard existed
+    again = sel.sample("pool", config, split, "train", seed=3, per_repo=None, include_blank=True)
+    assert blank & set(again.task_ids) and "blank_instructions_skipped" not in again.rule
+    unguarded = sel.sample(
+        "pool", clean_config, clean_split, "train", seed=3, per_repo=None, include_blank=True
+    )
+    assert unguarded.hash == clean.hash  # nothing blank to skip: the flag changes nothing, not even the hash
     # stage refuses a selection that holds one, whatever drew it, and writes nothing
     with pytest.raises(ConfigError, match=r"1 selected tasks have a blank instruction\.md"):
         sel.stage([(config, evaluation)], tmp_path / "staged", hosts=["h"], allow_validation=True)

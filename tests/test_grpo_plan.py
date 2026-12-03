@@ -881,3 +881,169 @@ def test_the_openenv_server_admits_at_least_the_rollouts_in_flight(tmp_path: Pat
     low = serve(MAX_CONCURRENT_ENVS="4")
     assert low.returncode == 2 and "admits only that many" in low.stderr
     assert serve(MAX_CONCURRENT_ENVS="many").returncode == 2
+
+
+GRADED_EXIT = "[WARN] agent exited non-zero after a graded run: "
+
+
+def result_of(**fields: object) -> SimpleNamespace:
+    return SimpleNamespace(rewards={"reward": 1.0, "forbidden": 0.0, "suspicious": 0.0}, **fields)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({}, "done"),
+        ({"findings": ["[WARN] other"], "budget_stop_count": 0}, "done"),
+        ({"budget_stop_count": 1}, "call_limit"),
+        (
+            {
+                "budget_stop_count": 1,
+                "findings": ["[WARN] context_budget_exhausted: upstream returned 400: maximum"],
+            },
+            "context_limit",
+        ),
+        ({"exception_type": "AgentTimeoutError", "error": "timed out"}, "agent_timeout"),
+        (
+            {"findings": ["[WARN] agent exited non-zero after a graded run: AgentTimeoutError: timed out"]},
+            "agent_timeout",
+        ),
+        ({"exception_type": "RuntimeError"}, "agent_error"),
+        ({"findings": ["[WARN] agent exited non-zero after a graded run: RuntimeError: x"]}, "agent_error"),
+        # words an agent could write are not tags: only the fixed beginnings of OpenEnv's own findings count
+        (
+            {"findings": ["[WARN] other: the agent printed AgentTimeoutError and context_budget_exhausted"]},
+            "done",
+        ),
+        ({"findings": ["noise [WARN] context_budget_exhausted: x"]}, "done"),
+        (
+            {
+                "findings": [
+                    "[WARN] agent exited non-zero after a graded run: RuntimeError: AgentTimeoutError"
+                ]
+            },
+            "agent_error",
+        ),
+        ({"exception_type": "NotAnAgentTimeoutError"}, "agent_error"),
+        # the timeout wins over a budget stop: the agent was cut off by the clock whatever the proxy said
+        ({"exception_type": "AgentTimeoutError", "budget_stop_count": 1}, "agent_timeout"),
+    ],
+)
+def test_a_rollout_says_why_its_agent_stopped(fields: dict[str, object], expected: str) -> None:
+    assert grpo.ended_on(result_of(**fields)) == expected
+    assert expected in grpo.ENDED_ON
+
+
+def test_the_rollout_log_records_how_each_rollout_ended(tmp_path: Path) -> None:
+    class Factory:
+        model = "m"
+
+        def __init__(self, results: list[SimpleNamespace]) -> None:
+            self.results = list(results)
+
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = FakeSession("ok")
+            session.result = self.results.pop(0)
+            return session
+
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    context = result_of(
+        budget_stop_count=1, n_turns=33, wall_s=412.34, findings=["[WARN] context_budget_exhausted: x"]
+    )
+    factory = grpo.ledgered(lambda: Factory([context, result_of(n_turns=12, wall_s=80.0)]), ledger)
+    rollout(factory)
+    rollout(factory)
+    first, second = [json.loads(line) for line in log.read_text().splitlines()]
+    assert first["status"] == "graded" and first["ended_on"] == "context_limit"
+    assert (first["n_turns"], first["budget_stops"], first["wall_s"]) == (33, 1, 412.3)
+    assert (
+        second["ended_on"] == "done" and "budget_stops" not in second
+    )  # a value the result lacks is left out
+    counts = grpo.ended_on_counts(grpo.read_rows(log))
+    assert counts == {"context_limit": 1, "done": 1}
+    assert (
+        grpo.ended_on_counts([{"status": "closed"}, {"ended_on": "unknown"}]) == {}
+    )  # rows without a known reason
+
+
+def test_a_rollout_that_never_reached_verify_still_says_how_it_ended(tmp_path: Path) -> None:
+    class Factory(FakeFactory):
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = super().create(prompt, seed, episode_id)
+            session.result.budget_stop_count = 1
+            return session
+
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    factory = grpo.ledgered(lambda: Factory(["reject"]), ledger)
+    rollout(factory, verify=False)
+    row = json.loads(log.read_text())
+    assert row["status"] == "no_verify" and row["ended_on"] == "call_limit"
+
+
+def test_a_slow_step_is_warned_about_and_nothing_stops() -> None:
+    clock = grpo.StepClock()
+    line, warning = clock.record(1, 140.0)
+    assert line == "step 1: step_s=140.0" and warning is None  # nothing to compare with yet
+    line, warning = clock.record(2, 150.0)
+    assert "median_so_far=140.0" in line and warning is None
+    line, warning = clock.record(3, 1971.0)  # S0's step 3: one hung tool call
+    assert "step_s=1971.0" in line and "median_so_far=145.0" in line
+    assert warning is not None and "more than 2 times the median 145 s" in warning
+    _, warning = clock.record(4, 290.0)  # exactly twice the median of 150 (140, 150, 1971): not more
+    assert warning is None
+    assert clock.seconds == [140.0, 150.0, 1971.0, 290.0]
+
+
+def test_the_trainer_script_logs_step_times_and_how_rollouts_ended() -> None:
+    text = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    for needed in ("StepClock()", "log_step(", "step_limit=RUN.agent_step_limit"):
+        assert needed in text, needed
+    # the clock is used inside `log_step`; the callback itself only logs and never stops on it
+    assert "should_training_stop" in text and "clock.record(" not in text
+
+
+def test_a_rollout_that_used_all_its_calls_is_a_call_limit_rollout() -> None:
+    assert grpo.ended_on(result_of(n_turns=64), 64) == "call_limit"
+    assert grpo.ended_on(result_of(n_turns=70), 64) == "call_limit"
+    assert grpo.ended_on(result_of(n_turns=63), 64) == "done"
+    assert grpo.ended_on(result_of(n_turns=64)) == "done"  # no limit known: the budget stop alone decides
+    assert grpo.ended_on(result_of(n_turns=64, exception_type="AgentTimeoutError"), 64) == "agent_timeout"
+
+    class Factory(FakeFactory):
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = super().create(prompt, seed, episode_id)
+            session.result.n_turns = 40
+            return session
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "rollouts.jsonl"
+        ledger = grpo.RewardLedger(str(Path(tmp) / "S"), log_file=str(log), step_limit=40)
+        rollout(grpo.ledgered(lambda: Factory(["ok"]), ledger))
+        assert json.loads(log.read_text())["ended_on"] == "call_limit"
+
+
+def test_logging_a_step_never_stops_training(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    clock = grpo.StepClock()
+    rows = [{"status": "graded", "ended_on": "done"}, {"status": "graded", "ended_on": "context_limit"}]
+    (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with caplog.at_level("INFO"):
+        grpo.log_step(clock, str(tmp_path), 1, 140.0)
+        grpo.log_step(clock, str(tmp_path), 2, 500.0)  # more than twice the median of one: a warning
+    assert "step 2: step_s=500.0" in caplog.text and "more than 2 times the median 140 s" in caplog.text
+    assert "{'context_limit': 1, 'done': 1}" in caplog.text
+    lines = [json.loads(x) for x in (tmp_path / "step_times.jsonl").read_text().splitlines()]
+    assert [(x["step"], x["slow"]) for x in lines] == [(1, False), (2, True)]
+    assert lines[1]["ended_on"] == {"context_limit": 1, "done": 1}
+    # the write fails (the directory is gone): logged with its traceback, nothing raised
+    caplog.clear()
+    grpo.log_step(clock, str(tmp_path / "gone"), 3, 120.0)
+    assert "could not log the step time (training goes on)" in caplog.text
+    assert any(record.exc_info for record in caplog.records)
+    # and a clock that breaks does not either
+    caplog.clear()
+    grpo.log_step(None, str(tmp_path), 4, 1.0)  # type: ignore[arg-type]
+    assert "could not log the step time" in caplog.text
