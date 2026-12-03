@@ -403,47 +403,53 @@ class StepClock:
         return line, warning
 
 
-MIN_MEAN_CONCURRENCY = 12.0
-"""Amendment 8: a mean number of rollouts in flight below this over the first two steps means the generator is
-not keeping two groups running (TRL sets the allowance after each step from that step's tokens)."""
-RESTART_GRAD_ACCUM = 6
+MIN_PEAK_IN_FLIGHT = 12
+"""Amendment 8: the peak number of rollouts in flight between the end of step 1 and the end of step 3 must
+reach this, or the generator is not keeping two groups running (TRL sets the allowance after each step from
+that step's tokens, and step 1 runs on the larger initial allowance, so it is left out)."""
+RESTART_GRAD_ACCUM = 8
 
 
-def mean_in_flight(rows: Iterable[Mapping[str, Any]], end: float) -> float | None:
-    """Mean number of rollouts running between the first one's start and `end` (epoch seconds).
+def in_flight(rows: Iterable[Mapping[str, Any]], start: float, end: float) -> tuple[int, float] | None:
+    """Peak and mean number of rollouts running between `start` and `end` (epoch seconds), or None.
 
     A `rollouts.jsonl` row has `time` (when the rollout finished) and `wall_s` (how long it ran), so it ran
-    from `time - wall_s` to `time`, clipped at `end`. A rollout still running at `end` is not in the file yet
-    (the trainer's own call), so the mean is a slight under-estimate there. TRL's `rollout/concurrency` is
-    not used: it is a gauge read when no rollout is running, 0.0 or absent in S0 and S3. None when no row
-    qualifies or the window is empty.
+    from `time - wall_s` to `time`, clipped to the window. The mean is the summed run time over the window's
+    length. TRL's `rollout/concurrency` is not used: it is sampled after a group finishes, when nothing
+    runs, so it reads 0.0 or is absent in S0 and S3. A rollout still running at `end` is not in the file yet when the
+    trainer asks, so its numbers are a slight under-estimate there.
     """
-    spans = [
-        (float(row["time"]) - float(row["wall_s"]), float(row["time"]))
-        for row in rows
-        if row.get("wall_s") and row.get("time") and float(row["time"]) - float(row["wall_s"]) < end
-    ]
-    if not spans:
+    spans = []
+    for row in rows:
+        if not row.get("wall_s") or not row.get("time"):
+            continue
+        first, last = float(row["time"]) - float(row["wall_s"]), float(row["time"])
+        if first < end and last > start:
+            spans.append((max(first, start), min(last, end)))
+    if not spans or end <= start:
         return None
-    start = min(first for first, _ in spans)
-    if end <= start:
-        return None
-    return sum(min(last, end) - first for first, last in spans) / (end - start)
+    events = sorted(
+        [(first, 1) for first, _ in spans] + [(last, -1) for _, last in spans], key=lambda e: (e[0], e[1])
+    )
+    running = peak = 0
+    for _, step in events:  # an end sorts before a start at the same instant
+        running += step
+        peak = max(peak, running)
+    return peak, sum(last - first for first, last in spans) / (end - start)
 
 
-def concurrency_report(mean: float, run: Run1) -> tuple[str, bool]:
-    """The line to log for the mean in flight over the first two steps, and whether it is below 12."""
-    low = mean < MIN_MEAN_CONCURRENCY
+def concurrency_report(peak: int, mean: float, run: Run1) -> tuple[str, bool]:
+    """The line to log for the rollouts in flight between steps 1 and 3, and whether the peak is below 12."""
+    low = peak < MIN_PEAK_IN_FLIGHT
     line = (
-        f"mean rollouts in flight over the first 2 steps: {mean:.1f} "
-        f"(threshold {MIN_MEAN_CONCURRENCY:g}, "
-        f"max_concurrent_rollouts {run.max_concurrent_rollouts}, "
+        f"rollouts in flight between the end of step 1 and the end of step 3: peak {peak}, mean {mean:.1f} "
+        f"(peak threshold {MIN_PEAK_IN_FLIGHT}, max_concurrent_rollouts {run.max_concurrent_rollouts}, "
         f"GRAD_ACCUM {run.gradient_accumulation_steps})"
     )
     if low and run.gradient_accumulation_steps < RESTART_GRAD_ACCUM:
-        line += f": below it, restart once with GRAD_ACCUM={RESTART_GRAD_ACCUM} (Amendment 8)"
+        line += f": peak below it, restart once with GRAD_ACCUM={RESTART_GRAD_ACCUM} (Amendment 8)"
     elif low:
-        line += ": below it, and GRAD_ACCUM is already the restart value; do not restart again"
+        line += ": peak below it, and GRAD_ACCUM is already the restart value; do not restart again"
     return line, low
 
 
@@ -461,7 +467,13 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float) -> None:
         except (OSError, ValueError):
             ended = {}
         logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
-        row = {"step": step, "step_s": round(step_s, 1), "slow": bool(warning), "ended_on": ended}
+        row = {
+            "step": step,
+            "time": round(time.time(), 1),
+            "step_s": round(step_s, 1),
+            "slow": bool(warning),
+            "ended_on": ended,
+        }
         with (Path(out) / "step_times.jsonl").open("a", encoding="utf-8") as file:
             file.write(json.dumps(row) + "\n")
     except Exception:

@@ -1,18 +1,19 @@
-"""Amendment 8's check: the mean number of rollouts in flight over the first two optimiser steps.
+"""Amendment 8's check: the peak number of rollouts in flight between the end of step 1 and the end of step 3.
 
     python scripts/rl/concurrency_check.py $EXP/out/<name>
 
-From `rollouts.jsonl` (`time` is when a rollout finished, `wall_s` how long it ran) between the first rollout's start and the time
-checkpoint-2 was written (`save_steps` is 2). TRL's `rollout/concurrency` is not used: it is 0.0 or absent in the logged steps. The trainer logs
-the same number itself at the end of step 2. Exit 0 at 12 or more, 1 below (restart once with `GRAD_ACCUM=6` if `GRAD_ACCUM` is under 6),
-2 if the run has not reached step 2. A rollout that ended after step 2 counts up to that time; one that is not in the file yet does not.
+From `rollouts.jsonl` (`time` is when a rollout finished, `wall_s` how long it ran) and the step end times in `step_times.jsonl`
+(step 1 is left out because it runs on the larger initial allowance). Prints the peak and the mean beside it. Exit 0 if the peak is at
+least 12, 1 below (restart once with `GRAD_ACCUM=8`), 2 if `plan.json`, `step_times.jsonl` or `rollouts.jsonl` is missing or unreadable or
+the run has not reached step 3. The trainer logs the same line itself at the end of step 3. TRL's `rollout/concurrency` is not used:
+it is sampled after a group finishes, when nothing runs.
 """
 
 import json
 import sys
 from pathlib import Path
 
-from agent_harness_lab.training.grpo import Run1, concurrency_report, mean_in_flight, read_rows, run1_from_env
+from agent_harness_lab.training.grpo import Run1, concurrency_report, in_flight, read_rows
 
 
 def main(argv: list[str]) -> int:
@@ -20,21 +21,26 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     out = Path(argv[1])
-    checkpoint, rollouts = out / "checkpoint-2", out / "rollouts.jsonl"
-    if not checkpoint.is_dir() or not rollouts.exists():
-        print("not at step 2 yet (no checkpoint-2 or rollouts.jsonl)", file=sys.stderr)
-        return 2
-    mean = mean_in_flight(read_rows(rollouts), checkpoint.stat().st_mtime)
-    if mean is None:
-        print("no rollout with a start and end time before checkpoint-2", file=sys.stderr)
-        return 2
     try:
-        grad_accum = int(
-            json.loads((out / "plan.json").read_text(encoding="utf-8"))["plan"]["gradient_accumulation_steps"]
+        run = Run1(**json.loads((out / "plan.json").read_text(encoding="utf-8"))["plan"])
+        ends = {}
+        for row in read_rows(out / "step_times.jsonl"):
+            ends[int(row["step"])] = float(row["time"])
+        rows = read_rows(out / "rollouts.jsonl")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(
+            f"cannot read the run's plan.json, step_times.jsonl (with a time per step) and rollouts.jsonl: {error!r}",
+            file=sys.stderr,
         )
-    except (OSError, ValueError, KeyError, TypeError):
-        grad_accum = Run1().gradient_accumulation_steps
-    line, low = concurrency_report(mean, run1_from_env({"GRAD_ACCUM": str(grad_accum)})[0])
+        return 2
+    if 1 not in ends or 3 not in ends:
+        print("not at step 3 yet (step_times.jsonl lacks step 1 or 3)", file=sys.stderr)
+        return 2
+    found = in_flight(rows, ends[1], ends[3])
+    if found is None:
+        print("no rollout with a start and end time between steps 1 and 3", file=sys.stderr)
+        return 2
+    line, low = concurrency_report(found[0], found[1], run)
     print(line)
     return 1 if low else 0
 

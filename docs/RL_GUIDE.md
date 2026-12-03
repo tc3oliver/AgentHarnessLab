@@ -240,12 +240,14 @@ with both in flight the estimate is 400k and a third waits, which is 16 rollouts
 samples), each still at most 65,536 tokens, so memory per micro-batch is unchanged. If the mean tokens per rollout rises above about 36k, GA 6
 blocks the second group too: use 8.
 
-The trainer logs `mean rollouts in flight over the first 2 steps` once at the end of step 2 (a warning when it is below 12), and
-`scripts/rl/concurrency_check.py $EXP/out/<name>` prints the same after the run reached step 2 and exits 1 below 12. The number comes from
-`rollouts.jsonl`: each rollout ran from `time - wall_s` to `time`, and the mean is the summed run time of the rollouts (clipped at the end of step 2)
-divided by the time from the first start to that end. S3 gives about 3.4. TRL's `rollout/concurrency` is not used: it is a gauge read when no
-rollout is running, so it is 0.0 or absent in the logged steps. Amendment 8's rule: below 12 with GA under 6, restart once with `GRAD_ACCUM=6`.
-Also watch `sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness`
+The trainer logs `rollouts in flight between the end of step 1 and the end of step 3` once at the end of step 3 (a warning when the peak is
+below 12), and `scripts/rl/concurrency_check.py $EXP/out/<name>` prints the same afterwards: the **peak** number of rollouts in flight, with the
+mean beside it. Each rollout in `rollouts.jsonl` ran from `time - wall_s` to `time`; the step end times come from `step_times.jsonl`
+(`time` per step). Step 1 is left out because it runs on the larger initial allowance. The script exits 1 when the peak is below 12 (Amendment 8:
+restart once with `GRAD_ACCUM=8`; S3b starts at 6) and exits 2 when `plan.json`, `step_times.jsonl` or `rollouts.jsonl` cannot be read or the run has
+not reached step 3; it takes the plan, including `max_concurrent_rollouts`, from `plan.json`, never from the defaults. TRL's `rollout/concurrency`
+is not usable here: it is sampled after a group finishes, when nothing is running, so it reads 0.0 or is absent in S0 and S3. A rollout still running
+when the trainer asks is not in the file yet, so the logged peak can be a little lower than the script's. S3's first steps ran about 3 in flight on average. Also watch `sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness`
 instead also raises the lookahead, but it needs `--max-loras` of `max_staleness + 2` on the engine (the run script requires 4) and accepts samples up to that
 many versions old.
 

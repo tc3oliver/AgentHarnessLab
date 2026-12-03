@@ -40,7 +40,7 @@ from agent_harness_lab.training.grpo import (
     concurrency_report,
     ledgered,
     log_step,
-    mean_in_flight,
+    in_flight,
     read_rows,
     run1_from_env,
     stop_reason,
@@ -110,6 +110,7 @@ class PlanStop(TrainerCallback):
     def __init__(self, out):
         self.out, self.started = out, time.monotonic()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
+        self.step_ends = {}  # step -> epoch end time, for the in-flight check
         self.clock = StepClock()  # step time per step, and a warning for a slow one (log only, never a stop)
 
     def on_step_begin(self, args, state, control, **kwargs):
@@ -137,25 +138,28 @@ class PlanStop(TrainerCallback):
     def on_log(self, args, state, control, logs=None, **kwargs):
         self._check(state, control)
 
-    def _report_concurrency(self):
-        """Amendment 8's number, once, at the end of step 2: from `rollouts.jsonl`, never raises."""
+    def _report_concurrency(self, step_ends):
+        """Amendment 8's check, once, at the end of step 3: from `rollouts.jsonl`, never raises."""
         try:
-            mean = mean_in_flight(read_rows(os.path.join(self.out, "rollouts.jsonl")), time.time())
-            if mean is None:
-                logging.warning("no rollout with a start and end time in rollouts.jsonl at step 2")
+            found = in_flight(read_rows(os.path.join(self.out, "rollouts.jsonl")), step_ends[1], step_ends[3])
+            if found is None:
+                logging.warning(
+                    "no rollout with a start and end time between steps 1 and 3 in rollouts.jsonl"
+                )
                 return
-            line, low = concurrency_report(mean, RUN)
+            line, low = concurrency_report(found[0], found[1], RUN)
             (logging.warning if low else logging.info)("%s", line)
         except Exception:
-            logging.exception("could not compute the mean rollouts in flight (training goes on)")
+            logging.exception("could not compute the rollouts in flight (training goes on)")
 
     def on_step_end(self, args, state, control, **kwargs):
         if self._step_start is not None:
             step_s = time.monotonic() - self._step_start
             self.longest_step_s = max(self.longest_step_s, step_s)
             log_step(self.clock, self.out, state.global_step, step_s)  # never raises
-            if state.global_step == 2:
-                self._report_concurrency()
+            self.step_ends[state.global_step] = time.time()
+            if state.global_step == 3 and 1 in self.step_ends:
+                self._report_concurrency(self.step_ends)
         self._check(state, control)
 
 

@@ -550,31 +550,31 @@ def test_grad_accum_is_a_bounded_override_that_trl_args_and_plan_json_carry() ->
     )
 
 
-def test_grad_accum_6_is_accepted_and_the_check_counts_rollouts_in_flight_from_their_own_times() -> None:
+def test_grad_accum_6_is_accepted_and_the_check_takes_the_peak_in_flight_between_steps_1_and_3() -> None:
     assert grpo.run1_from_env({"GRAD_ACCUM": "6"})[0].gradient_accumulation_steps == 6
-    # 2 rollouts of 100 s side by side, then 1 of 100 s: 300 s of rollout in a 200 s window, 1.5 in flight
+    assert grpo.RESTART_GRAD_ACCUM == 8 and grpo.MIN_PEAK_IN_FLIGHT == 12
+    # two rollouts side by side from 1000 to 1100, then one from 1100 to 1200
     rows = [
         {"time": 1100.0, "wall_s": 100.0},
         {"time": 1100.0, "wall_s": 100.0},
         {"time": 1200.0, "wall_s": 100.0},
     ]
-    assert grpo.mean_in_flight(rows, 1200.0) == 1.5
-    assert grpo.mean_in_flight(rows, 1100.0) == 2.0  # only the two that finished by then
-    assert grpo.mean_in_flight([{"time": 1100.0}, {"wall_s": 5.0}], 1200.0) is None  # no start and end times
-    assert grpo.mean_in_flight(rows, 1000.0) is None
-    report = grpo.concurrency_report(
-        3.4, replace(Run1(), gradient_accumulation_steps=4)
-    )  # S3's measured value
-    assert report[1] and "GRAD_ACCUM=6" in report[0] and "3.4" in report[0]
+    assert grpo.in_flight(rows, 1000.0, 1200.0) == (2, 1.5)  # an end sorts before a start at 1100
+    assert grpo.in_flight(rows, 1100.0, 1200.0) == (1, 1.0)  # clipped to the window
+    assert grpo.in_flight(rows, 1000.0, 1100.0) == (2, 2.0)
     assert (
-        not grpo.concurrency_report(14.0, Run1())[1]
-        and "restart" not in grpo.concurrency_report(14.0, Run1())[0]
-    )
-    again = grpo.concurrency_report(5.0, replace(Run1(), gradient_accumulation_steps=6))
+        grpo.in_flight([{"time": 1100.0}, {"wall_s": 5.0}], 1000.0, 1200.0) is None
+    )  # no start and end times
+    assert grpo.in_flight(rows, 2000.0, 2100.0) is None
+    report = grpo.concurrency_report(4, 3.4, replace(Run1(), gradient_accumulation_steps=6))
+    assert report[1] and "GRAD_ACCUM=8" in report[0] and "peak 4" in report[0] and "mean 3.4" in report[0]
+    ok = grpo.concurrency_report(16, 9.0, Run1())
+    assert not ok[1] and "restart" not in ok[0]
+    again = grpo.concurrency_report(5, 2.0, replace(Run1(), gradient_accumulation_steps=8))
     assert again[1] and "do not restart again" in again[0]
 
 
-def test_the_concurrency_check_script_reads_rollouts_jsonl_and_checkpoint_2(tmp_path: Path) -> None:
+def test_the_concurrency_check_script_reads_the_plan_step_times_and_rollouts(tmp_path: Path) -> None:
     script = ROOT / "scripts/rl/concurrency_check.py"
     env = {"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin"}
 
@@ -583,19 +583,27 @@ def test_the_concurrency_check_script_reads_rollouts_jsonl_and_checkpoint_2(tmp_
             [sys.executable, str(script), str(tmp_path)], env=env, capture_output=True, text=True, check=False
         )
 
-    assert run().returncode == 2  # not at step 2
-    (tmp_path / "checkpoint-2").mkdir()
-    end = (tmp_path / "checkpoint-2").stat().st_mtime
-    rows = [{"time": end - 10, "wall_s": 100.0} for _ in range(8)]  # 8 side by side for 100 s
-    (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
-    result = run()
+    assert run().returncode == 2  # no plan.json: never falls back to GA 1
+    plan = replace(Run1(), gradient_accumulation_steps=6).as_dict()
+    (tmp_path / "plan.json").write_text(json.dumps({"plan": plan, "overrides": {}}))
+    (tmp_path / "step_times.jsonl").write_text(json.dumps({"step": 1, "time": 1000.0}) + "\n")
+    (tmp_path / "rollouts.jsonl").write_text("")
+    assert run().returncode == 2  # not at step 3
+    steps = [{"step": 1, "time": 1000.0}, {"step": 2, "time": 1100.0}, {"step": 3, "time": 1200.0}]
+    (tmp_path / "step_times.jsonl").write_text("\n".join(json.dumps(r) for r in steps) + "\n")
+    few = [{"time": 1150.0, "wall_s": 100.0} for _ in range(8)]
+    (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in few) + "\n")
+    low = run()
+    assert low.returncode == 1 and "peak 8" in low.stdout and "mean 4.0" in low.stdout
     assert (
-        result.returncode == 1 and "7.3" in result.stdout
-    )  # 800 s of rollout in a 100 s window, 10 s idle at the end
-    (tmp_path / "rollouts.jsonl").write_text(
-        "\n".join(json.dumps({"time": end - 1, "wall_s": 100.0}) for _ in range(16))
+        "max_concurrent_rollouts 16" in low.stdout
+        and "GRAD_ACCUM 6" in low.stdout
+        and "GRAD_ACCUM=8" in low.stdout
     )
-    assert run().returncode == 0
+    many = [{"time": 1150.0, "wall_s": 100.0} for _ in range(16)]
+    (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in many) + "\n")
+    high = run()
+    assert high.returncode == 0 and "peak 16" in high.stdout
 
 
 def test_max_concurrent_rollouts_may_only_be_lowered_and_is_recorded() -> None:
