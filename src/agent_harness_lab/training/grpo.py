@@ -292,6 +292,7 @@ class LedgeredSession:
             {
                 "status": status,
                 "task_index": getattr(self._session, "_task_index", None),
+                "harness": getattr(self._session, "_harness", None),
                 "exit_code": self._exit_code,
                 **row,
             }
@@ -331,7 +332,19 @@ class LedgeredSession:
     def close(self) -> None:
         self._closed = True
         if self._waited:
-            self._finish("no_verify", False)  # finished without reaching `verify`: the capture was refused
+            # finished without reaching `verify`: the capture was refused. Say why (a rejected multi-root
+            # capture of an OpenCode harness, for one), or a STOP_INFRA caused by them cannot be diagnosed.
+            result = getattr(self._session, "result", None)
+            fatal = next((f for f in getattr(result, "findings", None) or [] if "[FATAL" in str(f)), None)
+            self._finish(
+                "no_verify",
+                False,
+                **{
+                    k: str(v)[:300]
+                    for k, v in (("error", getattr(result, "error", None)), ("finding", fatal))
+                    if v
+                },
+            )
         else:
             self._finish("closed", None)  # closed before the rollout ended: the trainer is stopping
         self._session.close()

@@ -63,11 +63,15 @@ forwarding.DirectExposure.__init__ = lambda self, advertise_host=BRIDGE, scheme=
 )
 
 import openenv.harbor.rollout as rollout
+from openenv.harbor import seams
 from harbor.models.verifier.result import VerifierResult
 from harbor.trial.trial import Trial
 
 from agent_harness_lab.evaluation import networks
 from agent_harness_lab.training.openenv_net import NOT_VERIFIED, TrialNetworks, zero_failed_verifier
+from agent_harness_lab.training.opencode_v2 import describe as describe_seam
+from agent_harness_lab.training.opencode_v2 import register as register_opencode_v2
+from agent_harness_lab.training.opencode_v2 import reject_multi_root
 
 # Next to the staged tasks, so that a rollout's copy of a task is made of hard links (same file system).
 STAGED = Path(sys.argv[1]).resolve()
@@ -125,6 +129,24 @@ async def run_trial(trial, on_trial_created):
         trial_networks().release(trial.config.trial_name)
 
 
+# OpenEnv 0.14.0 has a seam for OpenCode v1 only; v2 (the version the reference release and our evaluations use) is added here, on request
+# (ENABLE_OPENCODE_V2=1), replacing any seam of that name, and the seam that serves each harness is logged at startup.
+_log = logging.getLogger("serve_openenv")
+register_opencode_v2(seams.SEAMS, seams.Seam, seams.OPENCODE_PROVIDER, os.environ, _log.warning)
+for _name in ("pi", "opencode", "opencode-v2"):
+    if _name in seams.SEAMS:
+        _log.warning("%s", describe_seam(_name, seams.get(_name)))
+_run_rollout = rollout.run_rollout
+
+
+async def run_rollout(*args, **kwargs):
+    """OpenEnv's rollout, then the OpenCode capture check: a train rollout whose agent turns come from several roots is marked unusable (`opencode_v2.reject_multi_root`)."""
+    result = await _run_rollout(*args, **kwargs)
+    reject_multi_root(result, kwargs.get("harness", ""))
+    return result
+
+
+rollout.run_rollout = run_rollout
 rollout.build_trial_config = build_trial_config
 Trial.create = classmethod(create_trial)
 rollout._run_trial = run_trial
