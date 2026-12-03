@@ -1,9 +1,23 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day, still before any run (see the Amendment below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `/data3/users/oliver/experiments/agentlab/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 2, 2026-12-03 (before any training)
+
+PR #24 excludes 8 SWE-smith-py repositories whose package also exists elsewhere in the task image (a readable copy of the gold fix; see
+the baseline plan's Amendment 2). Hypothesis, criteria, hyperparameters, stop conditions and the band rule are **unchanged**.
+
+- **SWE-Gym pool:** unchanged (80 tasks of 8, `c50cad1d…`).
+- **SWE-smith-py pool:** 60 tasks of 60 repositories, re-drawn by the same rule with the exclusions:
+  `sha256:f99992fc766a0cb094cc73d2e755ce27f0623a0f57b7bf67fbbf7f8eead17953` (was `f9c1a2b0…`). typeguard, parso, tomli and pygments
+  left; exceptiongroup, sqlparse, gunicorn and monkeytype came in. The pool is still 140 tasks of 68 repositories.
+- **Stratum B** for the guardrail evaluation: 68 tasks of 5 repositories (was 83 of 6).
+- **Leak gate:** the 140 pool tasks were checked one by one and are clean. The one allowed pool extension (next tasks in hash order) must
+  pass the same per-task check (`vendored_copy` and `leak_check`) before screening; a task that fails is skipped, not replaced by hand.
+- Selection files: `selections-v3/` in the experiment directory (`selections-v2/` kept).
 
 ## Amendment 2026-12-02 (before any run)
 
