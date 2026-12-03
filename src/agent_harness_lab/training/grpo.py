@@ -414,9 +414,9 @@ def mean_in_flight(rows: Iterable[Mapping[str, Any]], end: float) -> float | Non
 
     A `rollouts.jsonl` row has `time` (when the rollout finished) and `wall_s` (how long it ran), so it ran
     from `time - wall_s` to `time`, clipped at `end`. A rollout still running at `end` is not in the file yet
-    (the trainer's own call), so the mean is a slight under-estimate there. TRL's `rollout/concurrency` is not
-    used: it is a gauge read when no rollout is running, 0.0 or absent in S0 and S3. None when no row qualifies
-    or the window is empty.
+    (the trainer's own call), so the mean is a slight under-estimate there. TRL's `rollout/concurrency` is
+    not used: it is a gauge read when no rollout is running, 0.0 or absent in S0 and S3. None when no row
+    qualifies or the window is empty.
     """
     spans = [
         (float(row["time"]) - float(row["wall_s"]), float(row["time"]))
