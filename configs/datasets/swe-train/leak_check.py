@@ -118,6 +118,15 @@ def renamed_paths(patch_path):
     return found
 
 
+MIN_TEST_BYTES = 256
+
+
+def informative(data):
+    """Whether hidden content says something: a few hundred bytes or more (a test, a golden file, an expected
+    output). A one-line YAML header or an empty-ish `__init__.py` is shared by many files and says nothing."""
+    return len(data) >= MIN_TEST_BYTES
+
+
 def hidden_files(task):
     """rel path -> object id of every hidden test file (tests/restore)."""
     root = os.path.join(task, "tests", "restore")
@@ -259,17 +268,29 @@ def check(task, repo=REPO, scan=True):
         if oid in objects and rel not in exempt and oid not in in_head:
             problems.append("fixed source %s is in the git database" % rel)
     head_files = {}
+    head_paths = {}
+    for line in git("ls-tree", "-r", "HEAD", cwd=repo, check=False).splitlines():
+        if line:
+            head_paths.setdefault(line.split()[2], line.split(None, 3)[3])
+    root = os.path.join(task, "tests", "restore")
+    trivial = set()
     for rel, oid in hidden.items():
         head = git("rev-parse", "--verify", "-q", "HEAD:" + rel, cwd=repo, check=False).strip()
         head_files[rel] = head
         if oid in objects and oid != head and oid != EMPTY_BLOB:
-            problems.append("hidden test file %s is in the git database" % rel)
+            if oid not in in_head:
+                problems.append("hidden test file %s is in the git database" % rel)
+            elif informative(open(os.path.join(root, rel), "rb").read()):
+                # a tracked file, under whatever name, has the hidden test's content
+                problems.append("hidden test content %s is the tracked file at %s" % (rel, head_paths[oid]))
+            else:
+                trivial.add(oid)
     if scan:
         wanted = {os.path.basename(p): oid for p, oid in list(fixed.items()) + list(hidden.items())}
         hits, archives, compiled = find_by_name(set(wanted))
         lines = fix_lines(patch, reverse=smith, repo=repo)
         forbidden = {o for r, o in fixed.items() if r not in exempt}
-        forbidden |= {o for r, o in hidden.items() if head_files.get(r) != o and o != EMPTY_BLOB}
+        forbidden |= {o for r, o in hidden.items() if head_files.get(r) != o and o != EMPTY_BLOB} - trivial
         hidden_oids = set(hidden.values())
         for path in hits:
             if path.startswith(repo + "/.git/"):

@@ -1025,12 +1025,16 @@ def test_an_empty_fixed_or_hidden_file_is_not_a_leak(tmp_path: Path) -> None:
     )
 
 
-def leak_task(tmp_path: Path, patch: str, hidden: dict[str, str]) -> tuple[Path, Path]:
+def leak_task(
+    tmp_path: Path, patch: str, hidden: dict[str, str], tracked: dict[str, str] | None = None
+) -> tuple[Path, Path]:
     repo = tmp_path / "repo"
     git_repo(repo)
     (repo / "a").mkdir()
     commit(repo, "a/boiler.py", "x = 1\n")
     commit(repo, "a/two.py", "x = 2\n")
+    for name, body in (tracked or {}).items():
+        commit(repo, name, body)
     task = tmp_path / "task"
     (task / "solution").mkdir(parents=True)
     (task / "solution" / "solution.diff").write_text(patch)
@@ -1040,6 +1044,7 @@ def leak_task(tmp_path: Path, patch: str, hidden: dict[str, str]) -> tuple[Path,
     return repo, task
 
 
+MEANINGFUL = "import pytest\n\n\ndef test_something():\n" + "    assert 1 + 1 == 2  # padding\n" * 12
 NEW_FILE = (
     "diff --git a/new/x.py b/new/x.py\nnew file mode 100644\n--- /dev/null\n+++ b/new/x.py\n"
     "@@ -0,0 +1 @@\n+x = 1\n"
@@ -1074,14 +1079,17 @@ def test_the_name_search_skips_unchanged_tracked_files_but_not_copies_of_hidden_
     monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))
     copy = "a copy of a fixed or hidden file"
     assert not [p for p in leak.check(str(task), repo=str(repo))["problems"] if p.startswith(copy)]
-    # the same tracked file is also the content of a hidden test: that is a copy
-    repo, task = leak_task(tmp_path / "t2", NEW_FILE, {"hidden_test.py": "x = 1\n"})
-    boiler = str(repo / "a" / "boiler.py")
-    monkeypatch.setattr(leak, "find_by_name", lambda names: ([boiler], [], []))
+    # a tracked file with the content of a hidden test is a copy; a tiny shared file is not
+    other = NEW_FILE.replace("x = 1", "y = 9")
+    repo, task = leak_task(tmp_path / "t2", other, {"hidden_test.py": MEANINGFUL}, {"a/copy.py": MEANINGFUL})
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([str(repo / "a" / "copy.py")], [], []))
     assert any(
-        "a copy of a fixed or hidden file is at a/boiler.py" in p
+        "a copy of a fixed or hidden file is at a/copy.py" in p
         for p in leak.check(str(task), repo=str(repo))["problems"]
     )
+    repo, task = leak_task(tmp_path / "t2b", other, {"hidden_test.py": "x = 1\n"})
+    monkeypatch.setattr(leak, "find_by_name", lambda names: ([str(repo / "a" / "boiler.py")], [], []))
+    assert not [p for p in leak.check(str(task), repo=str(repo))["problems"] if p.startswith(copy)]
     # a copy of the fixed file outside the repository is found
     outside = tmp_path / "elsewhere.py"
     outside.write_text("x = 1\n")
@@ -1091,3 +1099,26 @@ def test_the_name_search_skips_unchanged_tracked_files_but_not_copies_of_hidden_
         "a copy of a fixed or hidden file is at" in p
         for p in leak.check(str(task), repo=str(repo))["problems"]
     )
+
+
+def test_a_hidden_test_whose_content_is_a_tracked_file_is_flagged_under_any_name_unless_it_is_tiny(
+    tmp_path: Path,
+) -> None:
+    leak = load("leak_check")
+    other = NEW_FILE.replace("x = 1", "y = 9")
+    assert len(MEANINGFUL) >= leak.MIN_TEST_BYTES and leak.informative(MEANINGFUL.encode())
+    assert not leak.informative(b"# @package hydra\n") and leak.informative(b"x = 1\n" * 100)
+    repo, task = leak_task(tmp_path / "t1", other, {"test_new.py": MEANINGFUL}, {"a/old_name.py": MEANINGFUL})
+    problems = leak.check(str(task), repo=str(repo), scan=False)["problems"]
+    assert "hidden test content test_new.py is the tracked file at a/old_name.py" in problems
+    repo, task = leak_task(
+        tmp_path / "t2", other, {"same.yaml": "# @package hydra\n"}, {"a/d.yaml": "# @package hydra\n"}
+    )
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "hidden" in p]
+    repo, task = leak_task(tmp_path / "t3", other, {"same.py": "x = 1\n"})  # the blob of a/boiler.py
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "hidden" in p]
+    commit(repo, "a/old.py", "secret = 1\n")
+    commit(repo, "a/old.py", "x = 2\n")  # a hidden test's blob is only in the history
+    (task / "tests" / "restore" / "secret.py").write_text("secret = 1\n")
+    problems = leak.check(str(task), repo=str(repo), scan=False)["problems"]
+    assert any("hidden test file secret.py is in the git database" in p for p in problems)
