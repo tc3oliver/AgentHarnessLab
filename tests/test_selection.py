@@ -137,6 +137,23 @@ def test_band_keeps_tasks_solved_sometimes_but_not_always(source: tuple[DatasetC
         sel.band(val, config, split, results, min_graded=4)
 
 
+def test_solve_rates_counts_a_resumed_attempt_once_and_refuses_mixed_files() -> None:
+    def row(task: str, attempt: int, outcome: str) -> dict[str, object]:
+        return {"task_id": task, "attempt": attempt, "outcome": outcome}
+
+    # Attempt 2 failed on infrastructure first, then ran again (rows appended, old row kept): it counts once.
+    resumed = [
+        row("t", 1, "solved"),
+        row("t", 2, "infra_error"),
+        row("t", 2, "failed"),
+        row("t", 3, "infra_error"),
+    ]
+    assert sel.solve_rates(resumed) == {"t": (1, 2)}
+    # The same attempt graded twice means files of different runs were passed together.
+    with pytest.raises(ConfigError, match="mixed"):
+        sel.solve_rates([*resumed, row("t", 1, "failed")])
+
+
 def test_dataset_config_of_a_selection_pins_its_tasks(
     tmp_path: Path, source: tuple[DatasetConfig, SplitFile]
 ) -> None:

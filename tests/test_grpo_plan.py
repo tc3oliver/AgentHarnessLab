@@ -464,3 +464,22 @@ def test_smoke_overrides_move_the_soft_stop_with_the_limit() -> None:
 def test_the_trainer_script_passes_the_overridden_plan_to_the_stop_check() -> None:
     text = (Path(__file__).resolve().parents[1] / "scripts/rl/grpo_swe.py").read_text()
     assert "run=RUN" in text and "run1_from_env(os.environ)" in text and "plan.json" in text
+
+
+def test_a_resumed_screening_runs_infra_errors_again_and_keeps_their_old_rows() -> None:
+    rows = [
+        screening_row("a", 1, 0, 1.0),
+        screening_row("a", 2, 0, None),  # no verdict: not done
+        screening_row("b", 1, 1, 0.0),
+    ]
+    assert grpo.graded_pairs(rows) == {("a", 1), ("b", 1)}
+    # The re-run appends a graded row for ("a", 2); the old infra_error row stays in the file.
+    rows.append(screening_row("a", 2, 0, 0.0))
+    assert grpo.graded_pairs(rows) == {("a", 1), ("a", 2), ("b", 1)}
+    assert sum(1 for r in rows if r["task_id"] == "a" and r["attempt"] == 2) == 2
+
+
+def test_screening_rows_carry_the_engine_and_the_duration() -> None:
+    row = screening_row("t", 1, 0, 1.0, engine="http://127.0.0.1:8110", duration_s=123.456)
+    assert row["engine"] == "http://127.0.0.1:8110" and row["duration_s"] == 123.5
+    assert "engine" not in screening_row("t", 1, 0, 1.0)

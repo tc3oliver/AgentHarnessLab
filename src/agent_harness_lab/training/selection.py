@@ -225,11 +225,23 @@ def sample(
 
 
 def solve_rates(rows: Iterable[Mapping[str, Any]]) -> dict[str, tuple[int, int]]:
-    """Task id to (solved, graded) from results.jsonl rows; infrastructure and verifier errors are skipped."""
+    """Task id to (solved, graded) from results.jsonl rows; infrastructure and verifier errors are skipped.
+
+    A (task, attempt) may have several `infra_error` rows (a resumed screening runs it again) and one graded
+    row; two graded rows for the same pair mean result files of different runs were mixed, which would count
+    an attempt twice, so that is an error.
+    """
     rates: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    seen: set[tuple[str, Any]] = set()
     for row in rows:
         if row["outcome"] in {"infra_error", "verifier_error"}:
             continue
+        key = (row["task_id"], row.get("attempt"))
+        if row.get("attempt") is not None and key in seen:
+            raise ConfigError(
+                f"two graded rows for task {key[0]} attempt {key[1]}: result files of different runs mixed"
+            )
+        seen.add(key)
         rates[row["task_id"]][1] += 1
         rates[row["task_id"]][0] += row["outcome"] == "solved"
     return {task_id: (s, g) for task_id, (s, g) in rates.items()}
