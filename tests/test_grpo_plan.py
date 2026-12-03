@@ -678,6 +678,42 @@ def test_the_s0_gate_asks_the_engine_for_the_adapter_and_one_reply() -> None:
     assert "failed" in gate.check_engine(url, "k", "policy-1")[0]  # nothing listens any more
 
 
+class StubEngine:
+    """A stand-in for the engine's `/v1/models`: the run script reads it before it looks at the GPUs."""
+
+    def __init__(self, models: list[str]) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        self.models = models
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                assert (
+                    self.headers["Authorization"] == "Bearer k"
+                )  # the key goes in a header, not on a command line
+                data = json.dumps({"data": [{"id": m} for m in owner.models]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def __enter__(self) -> "StubEngine":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def s0_plan(tmp_path: Path, concurrency: int) -> str:
     path = tmp_path / f"s0-plan-{concurrency}.json"
     path.write_text(json.dumps({"plan": {"max_concurrent_rollouts": concurrency}, "overrides": {}}))
@@ -735,9 +771,9 @@ def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_
     )
     record = json.loads((tmp_path / "exp/out/name/serving.json").read_text())
     assert record["args"] == default_logprobs and "VLLM_API_KEY" not in json.dumps(record)
-    same_gpu = run_script(
-        tmp_path, {"SMOKE": "1"}, inspect_json=inspected(GOOD_ARGS, devices=("renderD128",))
-    )
+    on_trainer_gpu = inspected(GOOD_ARGS, devices=("renderD128",))
+    with StubEngine(["Qwen/Qwen3.8-27B"]) as engine:
+        same_gpu = run_script(tmp_path, {"SMOKE": "1", "ENGINE_URL": engine.url}, inspect_json=on_trainer_gpu)
     assert same_gpu.returncode == 2 and "is the engine's GPU" in same_gpu.stderr
 
 
@@ -801,3 +837,46 @@ def test_a_rejected_capture_leaves_its_reason_and_harness_in_the_rollout_log(tmp
     assert "2 agent conversation roots" in rejected["error"]
     assert rejected["finding"].startswith("[FATAL multi_root_agent_capture]")
     assert graded["harness"] == "pi" and "error" not in graded and "finding" not in graded
+
+
+def test_a_training_run_is_refused_while_the_engine_still_serves_a_policy_adapter(tmp_path: Path) -> None:
+    models = ["Qwen/Qwen3.8-27B", "pi-adapted", "trl-policy-v2", "trl-policy-v1"]
+    assert grpo.stale_policy_adapters(models) == ["trl-policy-v1", "trl-policy-v2"]
+    assert grpo.stale_policy_adapters(models[:2]) == []
+    with StubEngine([*models[:2], "trl-policy-v1"]) as engine:
+        env = {"SMOKE": "1", "ENGINE_URL": engine.url}
+        stale = run_script(tmp_path, env, inspect_json=inspected(GOOD_ARGS))
+        assert stale.returncode == 2 and "already serves trl-policy-v1" in stale.stderr
+        engine.models = models[:2]  # a restarted engine
+        fresh = run_script(tmp_path, env, inspect_json=inspected(GOOD_ARGS))
+        assert "already serves" not in fresh.stderr  # it goes on to the GPU checks
+    down = run_script(tmp_path, {"SMOKE": "1", "ENGINE_URL": engine.url}, inspect_json=inspected(GOOD_ARGS))
+    assert down.returncode == 2 and "cannot read /v1/models" in down.stderr
+
+
+def test_the_openenv_server_admits_at_least_the_rollouts_in_flight(tmp_path: Path) -> None:
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    fake = venv / "bin/python"
+    fake.write_text('#!/bin/bash\necho "MAX_CONCURRENT_ENVS=$MAX_CONCURRENT_ENVS"\n')
+    fake.chmod(0o755)
+
+    def serve(**extra: str) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": "/usr/bin:/bin", "VENV": str(venv), "AGENTLAB_API_KEY": "k", **extra}
+        return subprocess.run(  # noqa: S603
+            ["bash", str(ROOT / "scripts/rl/serve_openenv.sh"), str(tmp_path)],  # noqa: S607
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    default = serve()
+    assert (
+        default.returncode == 0 and default.stdout.strip() == "MAX_CONCURRENT_ENVS=20"
+    )  # OpenEnv's own is 4
+    assert serve(MAX_CONCURRENT_ENVS="32").stdout.strip() == "MAX_CONCURRENT_ENVS=32"
+    assert serve(MAX_CONCURRENT_ENVS="16").stdout.strip() == "MAX_CONCURRENT_ENVS=16"
+    low = serve(MAX_CONCURRENT_ENVS="4")
+    assert low.returncode == 2 and "admits only that many" in low.stderr
+    assert serve(MAX_CONCURRENT_ENVS="many").returncode == 2

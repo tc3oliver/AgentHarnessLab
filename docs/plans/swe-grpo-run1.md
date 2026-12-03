@@ -30,6 +30,21 @@ spending GPU-hours on the baseline. The stages and their gates are unchanged; on
 - **Feasibility gate before training:** G0 attempt 3's base result on A, 19 of 64 (about 30%), plus the band gate (at least 48
   tasks). H3 on S1 is reported afterwards and no longer gates training.
 
+**S0 result (2026-12-03).** S0 passed its gate on the third attempt: `scripts/rl/s0_gate.py` with the loaded policy adapter, hot-loading with MTP on. Three steps on the first 8 SWE-Gym pool tasks,
+16 rollouts in flight, `train_runtime` 2,565 s. The numbers are mechanics, not learning: a group of the pool is not a band.
+- **Steps 1 / 2 / 3:** loss -0.018 / -0.021 / -0.105 (finite); `sampling_logp_difference/mean` 0.0086 / 0.0063 / 0.0070 (gate 0.02, pilot about 0.007); `importance_sampling_ratio/max` 1.79 / 1.61 / 1.43 (gate 10);
+  `fwd_bwd` 70 / 32 / 32 s; weight sync 1.2 to 1.8 s. The adapter was served after step 1 (`trl-policy-v3` and `v4` listed, one request with `v4` returned).
+- **Rollouts:** 56 graded of 64 (the other 8 were closed at the end), 18 solved, 1 agent timeout. Duration 135 to 158 s; model calls 39 on average with the limit at 40, so **almost every rollout reached the 40-call limit**;
+  completion 2.5 to 7.6k tokens per turn; forwarded tokens per rollout 13 to 26k on average, 33.5k at most (limits: 60k median, 250k one rollout). vLLM: 2 to 4 requests running, queue 0, KV cache at most 4%, no preemption.
+  Four of the seven groups scored had zero reward variance and gave no training sample.
+- **Memory:** 126.3 GB on the trainer GPU in the samples taken (they began after step 1, so step 1's peak is not in them; the pilot saw 132 GB at 64k).
+- **Step 3 took 33 minutes** (`step_s` 1,971 s, 1,934 s of it waiting for rollouts) because **one rollout hung in a tool call until the 1,200 s agent timeout** and its group could not be scored before it ended. In S3 a hung tool call stretches
+  a step the same way; the stop condition on median rollout duration does not see it.
+- **Cost:** S0 used about **1.5 GPU-hours** against the estimate of 1.0 (the two failed attempts below add about 0.2). Per the plan the actual figure goes into the cap prediction before S3.
+- **What the failed attempts found:** the OpenEnv server admits only `MAX_CONCURRENT_ENVS` rollouts (default 4), so 16 in flight failed 12 of 16 at once; `serve_openenv.sh` now sets 20 (refuses below 16). A training run on an engine that already holds
+  `trl-policy-v<N>` dies at the first weight sync ("already been loaded"); `run_grpo_swe.sh` now refuses to start while `/v1/models` lists a `trl-policy-*` adapter, so the engine is restarted between runs.
+- **For S3:** `max_concurrent_rollouts` stays 16 (nothing queued, 2 to 4 running); S3 runs with `S0_PLAN` set to this run's `plan.json` and `MAX_CONCURRENT_ROLLOUTS=16`.
+
 ## Amendment 3, 2026-12-03 (before any training)
 
 These follow from the baseline plan's Amendment 3, which changes the serving set-up. Hypothesis, hyperparameters, reward, band
