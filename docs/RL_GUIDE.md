@@ -38,6 +38,8 @@ reproducible task lists:
   and `tasks_hash`. A task with its own network keys or a compose file is refused.
 - The two validation configs and the selections of the plan are in `configs/datasets/swe*-val-eval.yaml` and in the experiment
   directory `rl/grpo-swe/selections/`. They reproduce byte for byte from the split files.
+  The SWE-smith pool drawn before the guard against blank instructions (`f99992fc…`) reproduces byte for byte with `selection pool --include-blank`; without the flag a pool skips
+  blank tasks and is a different draw (`blank_instructions_skipped` in its rule). S2 did not use either: its 127 tasks are the SWE-Gym pool (80) plus `f99992fc…` minus its 13 blank tasks (47), not a re-draw.
 
 ## The OpenEnv server and the sandbox network
 

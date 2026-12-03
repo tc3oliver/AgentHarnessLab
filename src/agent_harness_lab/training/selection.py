@@ -213,6 +213,7 @@ def sample(
     max_repos: int | None = None,
     exclude: frozenset[str] = frozenset(),
     include_unrecorded: bool = False,
+    include_blank: bool = False,
     exclude_repositories: Iterable[str] = (),
 ) -> Selection:
     check_split(config, split)
@@ -226,7 +227,7 @@ def sample(
     if left_out:
         exclude = exclude | {t for t in half.task_ids if repository_of(t, half.repositories) in left_out}
     skipped = frozenset() if kind == "eval" or include_unrecorded else unrecorded_ids(config, half.task_ids)
-    blank = frozenset() if kind == "eval" else blank_instructions(config, half.task_ids)
+    blank = frozenset() if kind == "eval" or include_blank else blank_instructions(config, half.task_ids)
     exclude = exclude | skipped | blank
     chosen = choose(
         half.task_ids, half.repositories, seed=seed, per_repo=per_repo, max_repos=max_repos, exclude=exclude
@@ -456,6 +457,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 action="store_true",
                 help="also draw tasks whose inexact test ids have no recorded nodeids (default: skip them)",
             )
+            p.add_argument(
+                "--include-blank",
+                action="store_true",
+                help="also draw tasks whose instruction.md is blank (default: skip them); reproduces a "
+                "pool drawn before that guard, such as the SWE-smith pool f99992fc",
+            )
         p.add_argument("--out", type=Path, required=True, help="selection file")
         if name == "eval":
             p.add_argument(
@@ -510,6 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_repos=args.max_repos or None,
                 exclude=exclude,
                 include_unrecorded=getattr(args, "include_unrecorded", False),
+                include_blank=getattr(args, "include_blank", False),
                 exclude_repositories=repos_out,
             )
             selection.write(args.out)
