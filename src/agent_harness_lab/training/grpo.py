@@ -319,25 +319,34 @@ def stop_reason(
 ENDED_ON = ("agent_timeout", "context_limit", "call_limit", "agent_error", "done")
 
 
-def ended_on(result: Any) -> str:
+CONTEXT_TAG = "[WARN] context_budget_exhausted:"
+GRADED_EXIT_TAG = "[WARN] agent exited non-zero after a graded run: "
+"""The fixed beginnings of the findings OpenEnv writes itself. Only these prefixes are read: the rest of a
+finding can carry text the agent produced, so it is never searched."""
+
+
+def ended_on(result: Any, step_limit: int | None = None) -> str:
     """Why a rollout's agent stopped, from what OpenEnv's rollout result carries (nothing from the agent).
 
-    `agent_timeout`: the agent hit its time limit (an `AgentTimeoutError`: the result's exception when the
-    run was not graded, or in the finding OpenEnv keeps when the verifier graded it all the same).
-    `context_limit`: vLLM answered 400 because the prompt plus the output exceeded the served context (65,536
-    for S3); the capture proxy writes a `context_budget_exhausted` finding and ends the rollout with a budget
-    stop. `call_limit`: the model-call budget ended it (a budget stop that was not the context).
-    `agent_error`: it exited non-zero for another reason. `done`: none of these.
+    `agent_timeout`: the result's `exception_type` is `AgentTimeoutError`, or, when the verifier graded the
+    run anyway, OpenEnv's finding `agent exited non-zero after a graded run: AgentTimeoutError:` (matched by
+    its fixed beginning). `context_limit`: vLLM answered 400 because the prompt plus the output exceeded the
+    served context (65,536 for S3); the capture proxy writes a finding that begins
+    `[WARN] context_budget_exhausted:` and ends the rollout with a budget stop. `call_limit`: a budget stop
+    that was not the context, or `n_turns` reached `step_limit` (the proxy counts forwarded calls; a turn is
+    one call). `agent_error`: it exited non-zero for another reason. `done`: none of these.
     """
     exception = str(getattr(result, "exception_type", None) or "")
     findings = [str(f) for f in getattr(result, "findings", None) or []]
-    if "AgentTimeout" in exception or any("AgentTimeoutError" in f for f in findings):
+    graded_exit = [f[len(GRADED_EXIT_TAG) :] for f in findings if f.startswith(GRADED_EXIT_TAG)]
+    if exception == "AgentTimeoutError" or any(f.startswith("AgentTimeoutError:") for f in graded_exit):
         return "agent_timeout"
-    if any("context_budget_exhausted" in f for f in findings):
+    if any(f.startswith(CONTEXT_TAG) for f in findings):
         return "context_limit"
-    if (getattr(result, "budget_stop_count", 0) or 0) > 0:
+    turns = getattr(result, "n_turns", 0) or 0
+    if (getattr(result, "budget_stop_count", 0) or 0) > 0 or (step_limit is not None and turns >= step_limit):
         return "call_limit"
-    if exception or any("agent exited non-zero" in f for f in findings):
+    if exception or graded_exit:
         return "agent_error"
     return "done"
 
@@ -381,6 +390,27 @@ class StepClock:
         return line, warning
 
 
+def log_step(clock: StepClock, out: str, step: int, step_s: float) -> None:
+    """Log step N's time, the median so far, a warning for a slow step and how the rollouts so far ended
+    (from `rollouts.jsonl`), and append a line to `step_times.jsonl`. Whatever goes wrong here (a full disk,
+    a cut-short file) is logged and swallowed: this is bookkeeping and must never stop a training run."""
+    try:
+        line, warning = clock.record(step, step_s)
+        logging.info("%s", line)
+        if warning:
+            logging.warning("%s", warning)
+        try:
+            ended = ended_on_counts(read_rows(Path(out) / "rollouts.jsonl"))
+        except (OSError, ValueError):
+            ended = {}
+        logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
+        row = {"step": step, "step_s": round(step_s, 1), "slow": bool(warning), "ended_on": ended}
+        with (Path(out) / "step_times.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps(row) + "\n")
+    except Exception:
+        logging.exception("step %s: could not log the step time (training goes on)", step)
+
+
 class RewardLedger:
     """Counts rollouts without a verdict (sandbox or verifier failure) and stops the run when there are many.
 
@@ -399,8 +429,12 @@ class RewardLedger:
         limit: float = 0.2,
         failed_limit: float = 0.05,
         log_file: str | None = None,
+        step_limit: int | None = None,
     ) -> None:
         self.stop_file, self.window, self.limit = stop_file, window, limit
+        self.step_limit = (
+            step_limit  # model calls per rollout: `ended_on` calls a rollout that used them all `call_limit`
+        )
         self.failed_limit, self.log_file = failed_limit, log_file
         self.recent: deque[bool] = deque(maxlen=window)
         self.failed: deque[bool] = deque(maxlen=window)
@@ -499,7 +533,7 @@ class LedgeredSession:
         result = getattr(self._session, "result", None)
         if result is None:
             return {}
-        row: dict[str, Any] = {"ended_on": ended_on(result)}
+        row: dict[str, Any] = {"ended_on": ended_on(result, self._ledger.step_limit)}
         for key, name in (
             ("n_turns", "n_turns"),
             ("budget_stop_count", "budget_stops"),

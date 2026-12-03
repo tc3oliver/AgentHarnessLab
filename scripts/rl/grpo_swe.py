@@ -37,9 +37,8 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 from agent_harness_lab.training.grpo import (
     RewardLedger,
     StepClock,
-    ended_on_counts,
     ledgered,
-    read_rows,
+    log_step,
     run1_from_env,
     stop_reason,
     verifier_reward,
@@ -139,28 +138,8 @@ class PlanStop(TrainerCallback):
         if self._step_start is not None:
             step_s = time.monotonic() - self._step_start
             self.longest_step_s = max(self.longest_step_s, step_s)
-            self._log_step(state.global_step, step_s)
+            log_step(self.clock, self.out, state.global_step, step_s)  # never raises
         self._check(state, control)
-
-    def _log_step(self, step, step_s):
-        """step_s (it includes the wait for rollouts), the median so far, a warning for a slow step, and how the
-        rollouts so far ended (the ledger's rollouts.jsonl): one log line each and a line in step_times.jsonl."""
-        line, warning = self.clock.record(step, step_s)
-        logging.info("%s", line)
-        if warning:
-            logging.warning("%s", warning)
-        try:
-            ended = ended_on_counts(read_rows(os.path.join(self.out, "rollouts.jsonl")))
-        except (OSError, ValueError):
-            ended = {}
-        logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
-        with open(os.path.join(self.out, "step_times.jsonl"), "a") as f:
-            f.write(
-                json.dumps(
-                    {"step": step, "step_s": round(step_s, 1), "slow": bool(warning), "ended_on": ended}
-                )
-                + "\n"
-            )
 
 
 def write_history(trainer, out):
@@ -170,7 +149,11 @@ def write_history(trainer, out):
 
 def main() -> None:
     server, split, out = sys.argv[1], sys.argv[2], sys.argv[3]
-    ledger = RewardLedger(os.path.join(out, "STOP_INFRA"), log_file=os.path.join(out, "rollouts.jsonl"))
+    ledger = RewardLedger(
+        os.path.join(out, "STOP_INFRA"),
+        log_file=os.path.join(out, "rollouts.jsonl"),
+        step_limit=RUN.agent_step_limit,
+    )
     os.makedirs(out, exist_ok=True)
     make = partial(
         HarborSessionFactory,

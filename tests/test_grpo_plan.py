@@ -883,6 +883,9 @@ def test_the_openenv_server_admits_at_least_the_rollouts_in_flight(tmp_path: Pat
     assert serve(MAX_CONCURRENT_ENVS="many").returncode == 2
 
 
+GRADED_EXIT = "[WARN] agent exited non-zero after a graded run: "
+
+
 def result_of(**fields: object) -> SimpleNamespace:
     return SimpleNamespace(rewards={"reward": 1.0, "forbidden": 0.0, "suspicious": 0.0}, **fields)
 
@@ -907,6 +910,21 @@ def result_of(**fields: object) -> SimpleNamespace:
         ),
         ({"exception_type": "RuntimeError"}, "agent_error"),
         ({"findings": ["[WARN] agent exited non-zero after a graded run: RuntimeError: x"]}, "agent_error"),
+        # words an agent could write are not tags: only the fixed beginnings of OpenEnv's own findings count
+        (
+            {"findings": ["[WARN] other: the agent printed AgentTimeoutError and context_budget_exhausted"]},
+            "done",
+        ),
+        ({"findings": ["noise [WARN] context_budget_exhausted: x"]}, "done"),
+        (
+            {
+                "findings": [
+                    "[WARN] agent exited non-zero after a graded run: RuntimeError: AgentTimeoutError"
+                ]
+            },
+            "agent_error",
+        ),
+        ({"exception_type": "NotAnAgentTimeoutError"}, "agent_error"),
         # the timeout wins over a budget stop: the agent was cut off by the clock whatever the proxy said
         ({"exception_type": "AgentTimeoutError", "budget_stop_count": 1}, "agent_timeout"),
     ],
@@ -980,8 +998,52 @@ def test_a_slow_step_is_warned_about_and_nothing_stops() -> None:
 
 def test_the_trainer_script_logs_step_times_and_how_rollouts_ended() -> None:
     text = (ROOT / "scripts/rl/grpo_swe.py").read_text()
-    for needed in ("StepClock()", "clock.record(", "step_times.jsonl", "ended_on_counts(", "logging.warning"):
+    for needed in ("StepClock()", "log_step(", "step_limit=RUN.agent_step_limit"):
         assert needed in text, needed
-    assert (
-        "should_training_stop" in text and text.count("clock.record(") == 1
-    )  # the clock logs; it never stops a run
+    # the clock is used inside `log_step`; the callback itself only logs and never stops on it
+    assert "should_training_stop" in text and "clock.record(" not in text
+
+
+def test_a_rollout_that_used_all_its_calls_is_a_call_limit_rollout() -> None:
+    assert grpo.ended_on(result_of(n_turns=64), 64) == "call_limit"
+    assert grpo.ended_on(result_of(n_turns=70), 64) == "call_limit"
+    assert grpo.ended_on(result_of(n_turns=63), 64) == "done"
+    assert grpo.ended_on(result_of(n_turns=64)) == "done"  # no limit known: the budget stop alone decides
+    assert grpo.ended_on(result_of(n_turns=64, exception_type="AgentTimeoutError"), 64) == "agent_timeout"
+
+    class Factory(FakeFactory):
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = super().create(prompt, seed, episode_id)
+            session.result.n_turns = 40
+            return session
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "rollouts.jsonl"
+        ledger = grpo.RewardLedger(str(Path(tmp) / "S"), log_file=str(log), step_limit=40)
+        rollout(grpo.ledgered(lambda: Factory(["ok"]), ledger))
+        assert json.loads(log.read_text())["ended_on"] == "call_limit"
+
+
+def test_logging_a_step_never_stops_training(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    clock = grpo.StepClock()
+    rows = [{"status": "graded", "ended_on": "done"}, {"status": "graded", "ended_on": "context_limit"}]
+    (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with caplog.at_level("INFO"):
+        grpo.log_step(clock, str(tmp_path), 1, 140.0)
+        grpo.log_step(clock, str(tmp_path), 2, 500.0)  # more than twice the median of one: a warning
+    assert "step 2: step_s=500.0" in caplog.text and "more than 2 times the median 140 s" in caplog.text
+    assert "{'context_limit': 1, 'done': 1}" in caplog.text
+    lines = [json.loads(x) for x in (tmp_path / "step_times.jsonl").read_text().splitlines()]
+    assert [(x["step"], x["slow"]) for x in lines] == [(1, False), (2, True)]
+    assert lines[1]["ended_on"] == {"context_limit": 1, "done": 1}
+    # the write fails (the directory is gone): logged with its traceback, nothing raised
+    caplog.clear()
+    grpo.log_step(clock, str(tmp_path / "gone"), 3, 120.0)
+    assert "could not log the step time (training goes on)" in caplog.text
+    assert any(record.exc_info for record in caplog.records)
+    # and a clock that breaks does not either
+    caplog.clear()
+    grpo.log_step(None, str(tmp_path), 4, 1.0)  # type: ignore[arg-type]
+    assert "could not log the step time" in caplog.text
