@@ -240,9 +240,12 @@ with both in flight the estimate is 400k and a third waits, which is 16 rollouts
 samples), each still at most 65,536 tokens, so memory per micro-batch is unchanged. If the mean tokens per rollout rises above about 36k, GA 6
 blocks the second group too: use 8.
 
-The trainer logs `mean rollout/concurrency over the first 2 steps` once after step 2 (a warning when it is below 12), and
-`scripts/rl/concurrency_check.py $EXP/out/<name>` prints the same from `log_history.json` and exits 1 below 12. Amendment 8's rule: below 12
-with GA under 6, restart once with `GRAD_ACCUM=6`. Also watch `sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness`
+The trainer logs `mean rollouts in flight over the first 2 steps` once at the end of step 2 (a warning when it is below 12), and
+`scripts/rl/concurrency_check.py $EXP/out/<name>` prints the same after the run reached step 2 and exits 1 below 12. The number comes from
+`rollouts.jsonl`: each rollout ran from `time - wall_s` to `time`, and the mean is the summed run time of the rollouts (clipped at the end of step 2)
+divided by the time from the first start to that end. S3 gives about 3.4. TRL's `rollout/concurrency` is not used: it is a gauge read when no
+rollout is running, so it is 0.0 or absent in the logged steps. Amendment 8's rule: below 12 with GA under 6, restart once with `GRAD_ACCUM=6`.
+Also watch `sample/dropped_stale_count` (near 0) and `batch/samples_per_row`. Raising `max_staleness`
 instead also raises the lookahead, but it needs `--max-loras` of `max_staleness + 2` on the engine (the run script requires 4) and accepts samples up to that
 many versions old.
 

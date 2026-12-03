@@ -403,34 +403,40 @@ class StepClock:
         return line, warning
 
 
-CONCURRENCY_KEY = "rollout/concurrency"
 MIN_MEAN_CONCURRENCY = 12.0
-"""Amendment 8: a mean `rollout/concurrency` below this over the first two logged steps means the generator
-is not keeping two groups in flight (TRL sets the allowance after each step from that step's tokens)."""
+"""Amendment 8: a mean number of rollouts in flight below this over the first two steps means the generator is
+not keeping two groups running (TRL sets the allowance after each step from that step's tokens)."""
 RESTART_GRAD_ACCUM = 6
 
 
-def first_steps_concurrency(history: Sequence[Mapping[str, Any]], steps: int = 2) -> float | None:
-    """Mean `rollout/concurrency` of the first `steps` rows that carry it; None until there are so many."""
-    values: list[float] = []
-    for row in history:
-        try:
-            values.append(float(row[CONCURRENCY_KEY]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        if len(values) == steps:
-            return sum(values) / steps
-    return None
+def mean_in_flight(rows: Iterable[Mapping[str, Any]], end: float) -> float | None:
+    """Mean number of rollouts running between the first one's start and `end` (epoch seconds).
 
-
-def concurrency_report(history: Sequence[Mapping[str, Any]], run: Run1) -> tuple[str, bool] | None:
-    """The line to log once two steps carry `rollout/concurrency`, and whether it is below 12; else None."""
-    mean = first_steps_concurrency(history)
-    if mean is None:
+    A `rollouts.jsonl` row has `time` (when the rollout finished) and `wall_s` (how long it ran), so it ran
+    from `time - wall_s` to `time`, clipped at `end`. A rollout still running at `end` is not in the file yet
+    (the trainer's own call), so the mean is a slight under-estimate there. TRL's `rollout/concurrency` is not used: it
+    is a gauge read when no rollout is running, 0.0 or absent in S0 and S3. None when no row qualifies or the
+    window is empty.
+    """
+    spans = [
+        (float(row["time"]) - float(row["wall_s"]), float(row["time"]))
+        for row in rows
+        if row.get("wall_s") and row.get("time") and float(row["time"]) - float(row["wall_s"]) < end
+    ]
+    if not spans:
         return None
+    start = min(first for first, _ in spans)
+    if end <= start:
+        return None
+    return sum(min(last, end) - first for first, last in spans) / (end - start)
+
+
+def concurrency_report(mean: float, run: Run1) -> tuple[str, bool]:
+    """The line to log for the mean in flight over the first two steps, and whether it is below 12."""
     low = mean < MIN_MEAN_CONCURRENCY
     line = (
-        f"mean rollout/concurrency over the first 2 steps: {mean:.1f} (threshold {MIN_MEAN_CONCURRENCY:g}, "
+        f"mean rollouts in flight over the first 2 steps: {mean:.1f} "
+        f"(threshold {MIN_MEAN_CONCURRENCY:g}, "
         f"max_concurrent_rollouts {run.max_concurrent_rollouts}, "
         f"GRAD_ACCUM {run.gradient_accumulation_steps})"
     )

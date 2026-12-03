@@ -550,22 +550,52 @@ def test_grad_accum_is_a_bounded_override_that_trl_args_and_plan_json_carry() ->
     )
 
 
-def test_grad_accum_6_is_accepted_and_the_concurrency_check_reads_the_first_two_steps() -> None:
+def test_grad_accum_6_is_accepted_and_the_check_counts_rollouts_in_flight_from_their_own_times() -> None:
     assert grpo.run1_from_env({"GRAD_ACCUM": "6"})[0].gradient_accumulation_steps == 6
+    # 2 rollouts of 100 s side by side, then 1 of 100 s: 300 s of rollout in a 200 s window, 1.5 in flight
     rows = [
-        {"loss": 0.1},
-        {"rollout/concurrency": "8"},
-        {"rollout/concurrency": 10.0},
-        {"rollout/concurrency": 16},
+        {"time": 1100.0, "wall_s": 100.0},
+        {"time": 1100.0, "wall_s": 100.0},
+        {"time": 1200.0, "wall_s": 100.0},
     ]
-    assert grpo.first_steps_concurrency(rows) == 9.0  # the first two rows that carry it, strings allowed
-    assert grpo.first_steps_concurrency(rows[:2]) is None  # only one so far
-    report = grpo.concurrency_report(rows, replace(Run1(), gradient_accumulation_steps=4))
-    assert report is not None and report[1] and "GRAD_ACCUM=6" in report[0]
-    high = grpo.concurrency_report([{"rollout/concurrency": 16}, {"rollout/concurrency": 14}], Run1())
-    assert high is not None and not high[1] and "restart" not in high[0]
-    again = grpo.concurrency_report(rows, replace(Run1(), gradient_accumulation_steps=6))
-    assert again is not None and again[1] and "do not restart again" in again[0]
+    assert grpo.mean_in_flight(rows, 1200.0) == 1.5
+    assert grpo.mean_in_flight(rows, 1100.0) == 2.0  # only the two that finished by then
+    assert grpo.mean_in_flight([{"time": 1100.0}, {"wall_s": 5.0}], 1200.0) is None  # no start and end times
+    assert grpo.mean_in_flight(rows, 1000.0) is None
+    report = grpo.concurrency_report(
+        3.4, replace(Run1(), gradient_accumulation_steps=4)
+    )  # S3's measured value
+    assert report[1] and "GRAD_ACCUM=6" in report[0] and "3.4" in report[0]
+    assert (
+        not grpo.concurrency_report(14.0, Run1())[1]
+        and "restart" not in grpo.concurrency_report(14.0, Run1())[0]
+    )
+    again = grpo.concurrency_report(5.0, replace(Run1(), gradient_accumulation_steps=6))
+    assert again[1] and "do not restart again" in again[0]
+
+
+def test_the_concurrency_check_script_reads_rollouts_jsonl_and_checkpoint_2(tmp_path: Path) -> None:
+    script = ROOT / "scripts/rl/concurrency_check.py"
+    env = {"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin"}
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603
+            [sys.executable, str(script), str(tmp_path)], env=env, capture_output=True, text=True, check=False
+        )
+
+    assert run().returncode == 2  # not at step 2
+    (tmp_path / "checkpoint-2").mkdir()
+    end = (tmp_path / "checkpoint-2").stat().st_mtime
+    rows = [{"time": end - 10, "wall_s": 100.0} for _ in range(8)]  # 8 side by side for 100 s
+    (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    result = run()
+    assert (
+        result.returncode == 1 and "7.3" in result.stdout
+    )  # 800 s of rollout in a 100 s window, 10 s idle at the end
+    (tmp_path / "rollouts.jsonl").write_text(
+        "\n".join(json.dumps({"time": end - 1, "wall_s": 100.0}) for _ in range(16))
+    )
+    assert run().returncode == 0
 
 
 def test_max_concurrent_rollouts_may_only_be_lowered_and_is_recorded() -> None:
