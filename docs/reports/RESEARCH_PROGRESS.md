@@ -12,7 +12,7 @@ never committed.
 | Models served | Qwen3.8-27B `37561816e66b` with the reference Pi adapter `41396a9f14d9` as a LoRA module, vLLM 0.33.0 ROCm, one MI325X per server |
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590, 106) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (68 tasks, 5 repositories); the 349 tasks of the baseline and the first pool pass the full leak check |
-| SWE baseline | Calibration gate G0: attempt 1 (16 trials in flight) failed on load, attempt 2 (4 in flight) is running, see the log |
+| SWE baseline | Calibration gate G0: attempt 1 (16 trials in flight) failed on load, attempt 2 (4 in flight) failed on timeouts (r = 20.8 per hour); serving changed to two engines with a faster attention backend and speculative decoding (Amendment 3); attempt 3 is next, see the log |
 | Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); the GRPO pool, its screening and staging tooling are prepared; no training run that is meant to improve the model yet |
 
 ## Environment status (2026-12-02)
@@ -66,10 +66,49 @@ never committed.
 | #29 | Oracle/nop check for the OpenEnv path and `LLM_URL` for screening | `9e0b6d8` |
 | #30 | Duplicate-safe band and a resume that re-runs infra errors | `53c2de5` |
 | #31 | `agentlab analyze`: multi-condition comparison with paired bootstrap and GPU-seconds per solved task | `3449fda` |
+| #32 | Progress log: the SWE leak work, G0 attempt 1, PRs 23-31 | `ead48d7` |
+| #33 | Plan Amendment 3: two-engine serving with `ROCM_AITER_FA` and MTP 3, model-time split of timeouts, decode criterion, r per serving GPU | `08e1d96` |
 
 ## Log
 
-### 2026-12-03: SWE baseline calibration gate G0, attempt 1 failed on load, attempt 2 at 2 + 2 running
+### 2026-12-03: Plan Amendment 3 (PR #33): two-engine serving, model-time split of timeouts, decode criterion, r per serving GPU
+
+Written before S1 and before any G0 attempt on the new set-up; hypotheses, sampling, the Pi harness and its 1,800 s timeout, the selections, the success criteria and the analysis are unchanged.
+- **Serving:** two engines, one per GPU, with `--attention-backend ROCM_AITER_FA` and the model's own MTP head (`num_speculative_tokens` 3); all other flags unchanged (tuning entry below).
+  Both conditions run at the same time through the monitoring proxy with two upstreams; it keeps each client on one engine (the one with the fewest active clients), so both conditions see the same load.
+- **G0 criteria:** the timeout criterion splits by where the time went. A *model-time* timeout (model time at least 50% of the agent phase) stays at 3% of 64 (at most 1). A *tool-time* timeout (a command that
+  never returns) is agent and sandbox behaviour: it counts as an unsolved trial and has its own limit of at most 2 per condition, plus a host-load check against attempt 2. New server criterion:
+  median per-request decode speed of turns of 500 tokens or more at least **30 tok/s on each engine separately**. The other criteria are unchanged.
+- **r per serving GPU:** r = finished trials / (wall hours x serving GPUs); the cost formula, the cap of 32 GPU-hours (r of 68 or more), the cut order and the stop rule are unchanged; the budget stays at two GPUs.
+  Stated before attempt 3: the per-stream numbers suggest r of about 55 to 65 per serving GPU at 8 + 8 per engine pair, a guess and not a measurement; below 68 the cut rule applies as written.
+- **Attempt 3:** 8 + 8 trials (16 in flight over two engines), the same 64 tasks per condition; one fallback to 4 + 4 if the server criteria fail; the early stop runs inside the run wrapper (a check every minute, kill by PID).
+- **Not tested before:** MTP at 16 in flight and with very long prompts. Comparisons with the old engine (`hard-r2`, G0 attempts 1 and 2) become descriptive only; latency and cost per solved task are reported per
+  condition together with the engines' mean acceptance length (the MTP head drafts for the base model, so acceptance may be lower for the adapter).
+
+### 2026-12-03: vLLM tuning for SWE-sized trials: `ROCM_AITER_FA` with MTP 3 triples per-stream decode speed at 8 in flight
+
+- **Setup** (`perf/vllm-tune/RESULTS.md`, load generator and raw data there): the vLLM 0.33.0 ROCm image of the baseline, one MI325X, synthetic multi-turn sessions with prompts of a median 16 to 20k tokens
+  and half of the sessions on the LoRA, 150 to 240 s per cell with the first 60 s dropped. One run per cell on synthetic text: differences below about 10% are noise, and MTP acceptance on real code may differ.
+- **Median per-request decode speed (tok/s) and aggregate output (tok/s), by requests in flight:**
+
+  | Set-up | 2 | 4 | 8 | 16 |
+  |---|---|---|---|---|
+  | Old (`ROCM_AITER_UNIFIED_ATTN`) | 38.9 / 56.5 | 19.3 / 63.3 | 10.6 / 65.4 | 6.2 / 74.4 |
+  | `ROCM_AITER_FA` | 51.2 / 74.5 | 35.1 / 104.0 | 21.7 / 134.7 | 12.7 / 164.2 |
+  | FA + MTP 1 | 76.3 / 94.7 | 50.9 / 138.2 | 25.7 / 155.4 | not run |
+  | FA + MTP 2 | 92.2 / 98.3 | 59.5 / 164.8 | 32.4 / 180.8 | not run |
+  | **FA + MTP 3** | **102.6 / 99.2** | **65.1 / 169.2** | **36.3 / 191.2** | not run |
+
+  FA alone doubles the speed at 8 in flight; MTP 3 on top gives 3.4 times the old speed (36 against 11 tok/s) and 2.9 times the aggregate output. The Triton backend reached 16.6 tok/s at 8 in flight (below FA's 21.7).
+  No gain beyond noise from `--max-num-batched-tokens` (4,096 and 32,768), `--max-num-seqs 32` or `VLLM_ROCM_USE_AITER=1`; `--mamba-cache-mode`, `--max-model-len` and
+  `--gpu-memory-utilization` were not worth testing (the KV cache holds 17 times the context limit, and CUDA graphs are already full).
+- **Correctness (temperature 0, 20 prompts, base and LoRA):** FA against the old backend: 16 of 20 outputs identical, 90.6% prefix-match tokens; MTP 3 against FA: 16 of 20, 93.4% (MTP 2: 16 of 20, 85.9%).
+  The differences are single near-tie token flips late in the output, so neither change is bit-exact. Tool calls through the `qwen3_xml` parser were correct on all four set-ups. Prompts of about 91k tokens
+  work on FA, base and LoRA. MTP mean acceptance length under load: 2.7 to 3.2 at 3 draft tokens (per position about 0.75 to 0.85, 0.55 to 0.72, 0.42 to 0.63). No errors, and no LoRA, prefix-cache
+  or mamba-cache incompatibility with FA or MTP.
+- **Not checked:** quality of long real-code outputs, MTP at 16 in flight, MTP with 100k-token prompts. G0 attempt 3 is the first measurement of these on real trials.
+
+### 2026-12-03: SWE baseline calibration gate G0: attempt 1 failed on load, attempt 2 (2 + 2) failed on timeouts, r = 20.8 per hour
 
 - **What:** G0 runs the first 64 tasks of stratum A once per condition (Pi base and Pi with the reference adapter) and checks the gate criteria of
   `docs/plans/swe-baseline-eval.md` before the full baseline. Plan and numbers: `swebase/g0/G0.PLAN.md`, `swebase/g0/analysis-attempt1.txt`.
@@ -84,9 +123,23 @@ never committed.
     the queue stayed empty (0% of samples) and there were no preemptions (KV cache at most 18%). The load is compute, not memory: the 14 streams
     share the engine, so a SWE trial takes minutes per turn. The same overload as `hard-r4`.
   - Verifier phase: median about 39 s, start failures 0 of 58; the agent-to-verifier gap is about 16 s.
-- **Attempt 2, 2 + 2 in flight:** the same 64 tasks and configs, started 2026-12-03. **Result pending.** Throughput r is measured at this concurrency; the pre-registered
-  cut rule applies to it as written (predicted programme cost must not exceed the 32 GPU-hour cap, i.e. r of 68 per hour or more under Amendment 2).
-- The serving-flag investigation is underway; a third attempt on a changed serving setup would replace attempt 2's r.
+- **Attempt 2, 2 + 2 trials in flight (stopped after 2 h 44 min, 57 of 128 trials done):** failed on timeouts although the queue was empty.
+  Results: `swebase/g0/G0.PLAN.md` ("G0 attempt 2 result"), `analysis-attempt2.txt`, `timeouts-attempt2.txt`.
+  - Trials: base 28 started, 27 completed, 26 graded (6 solved); adapter 32 started, 30 completed, 30 graded (13 solved); solve counts are descriptive only. No infra or verifier-start errors.
+  - Agent timeouts: base 2 and adapter 3 against a gate of at most 1 of 64 (3%).
+  - Median trial time 659 s (base, gate 450 s) and 226 s (adapter); p95 about 1,850 s for both (gate 1,080 s). Lower bounds, as in attempt 1.
+  - Server: median 3 requests in flight, queue above 0 in 0% of 4,665 samples, no preemptions, KV cache at most 8%; request time median 5.3 s, p95 42.8 s;
+    64 tok/s in all; about 24k prompt and 275 generated tokens per request.
+  - **Throughput r = 20.8 trials per hour at 2 + 2** (57 completed in 2.745 h, a lower bound). With Amendment 2's trial counts the programme would cost
+    about **92 GPU-hours (61 after every cut of the rule) against the cap of 32**, so the pre-registered rule says stop; this is what Amendment 3 answers.
+  - **Where the time went in the five timed-out trials:** four spent the whole 1,800 s generating, 37 to 39k completion tokens in 27 to 68 calls (94 to 100% of the agent phase was model time).
+    Prefill was not the problem (first token after 0.5 to 3 s); the **decode speed per stream** was. Median decode speed of turns of 500 tokens or more fell with the load:
+    **41 tok/s with 1 request in flight, 31 with 2, 23 with 3, 20 with 4**, and 8 to 9 with 10 to 16 in flight (attempt 1). A trial that needs 37k generated tokens fits in 1,800 s
+    only above about 20 tok/s. The adapter writes much longer turns than the base (25 of 620 turns above 2,000 tokens, against 11 of 1,673), which is why it times out on long
+    generations while its median trial is the faster one.
+  - The fifth (base `dask-6660`) made 13 model calls in 52 s and then waited 1,748 s in one tool call that never returned (a multiprocessing scheduler in the sandbox; Pi has no timeout on a tool call).
+    That is agent and sandbox behaviour, not the server.
+- **Consequence:** the fix is the per-stream decode speed, which concurrency and the serving set-up decide. The serving tuning is the next entry; Amendment 3 changes the set-up and how G0 judges load.
 
 ### 2026-12-03: SWE leak work: vendored copies of the package under test, a purge bug, and every task of the baseline and the pool checked
 
