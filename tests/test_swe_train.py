@@ -1023,3 +1023,27 @@ def test_an_empty_fixed_or_hidden_file_is_not_a_leak(tmp_path: Path) -> None:
     assert any(
         "in the git database" in p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"]
     )
+
+
+def test_a_fixed_file_equal_to_another_file_of_head_is_still_a_leak_unless_renamed(tmp_path: Path) -> None:
+    leak = load("leak_check")
+    repo = tmp_path / "repo"
+    git_repo(repo)
+    (repo / "a").mkdir()
+    commit(repo, "a/one.py", "x = 1\n")
+    commit(repo, "a/two.py", "x = 2\n")
+    # the fix gives two.py the content of one.py: equal to another file of HEAD, still the leaked fixed state
+    task = tmp_path / "task"
+    (task / "solution").mkdir(parents=True)
+    (task / "tests" / "restore").mkdir(parents=True)
+    (task / "solution" / "solution.diff").write_text(
+        "diff --git a/a/two.py b/a/two.py\n--- a/a/two.py\n+++ b/a/two.py\n@@ -1 +1 @@\n-x = 2\n+x = 1\n"
+    )
+    problems = leak.check(str(task), repo=str(repo), scan=False)["problems"]
+    assert any("a/two.py is in the git database" in p for p in problems)
+    # a pure rename keeps the agent's own content: not a leak
+    (task / "solution" / "solution.diff").write_text(
+        "diff --git a/a/one.py b/a/three.py\nsimilarity index 100%\n"
+        "rename from a/one.py\nrename to a/three.py\n"
+    )
+    assert not [p for p in leak.check(str(task), repo=str(repo), scan=False)["problems"] if "database" in p]
