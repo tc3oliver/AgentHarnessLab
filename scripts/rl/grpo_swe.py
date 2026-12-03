@@ -48,6 +48,7 @@ KEY = os.environ["AGENTLAB_API_KEY"]
 # MAX_CONCURRENT_ROLLOUTS; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
 # line and written to <out>/plan.json (with the overrides).
 RUN, OVERRIDES = run1_from_env(os.environ)
+HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
     "lora_config": {"max_lora_rank": RUN.lora_rank, "max_loras": 4},
@@ -149,7 +150,7 @@ def main() -> None:
         HarborSessionFactory,
         server,
         split=split,
-        harness="pi",
+        harness=HARNESS,
         sandbox="docker",
         llm_url=os.environ["ROLLOUT_LLM_URL"],
         model=RUN.model,
@@ -174,7 +175,11 @@ def main() -> None:
     with open(
         os.path.join(out, "plan.json"), "w"
     ) as f:  # the effective plan and what differs from Run1 (S0 only)
-        json.dump({"plan": RUN.as_dict(), "overrides": OVERRIDES, "tasks": len(dataset)}, f, indent=1)
+        json.dump(
+            {"plan": RUN.as_dict(), "overrides": OVERRIDES, "tasks": len(dataset), "harness": HARNESS},
+            f,
+            indent=1,
+        )
     config = AsyncGRPOConfig(
         output_dir=out,
         vllm_server_base_url=VLLM_URL,

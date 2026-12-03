@@ -190,13 +190,20 @@ class FakeSession:
             rewards={"reward": 1.0, **flags, **({"verifier_failed": 1.0} if script == "vfail" else {})}
         )
         self._task_index = 3
+        self._harness = "opencode-v2" if script == "reject" else "pi"
+        if script == "reject":
+            self.result.error = "2 agent conversation roots (8, 5 turns): a compaction or a subagent"
+            self.result.findings = [
+                "[WARN] other",
+                "[FATAL multi_root_agent_capture] 2 agent conversation roots",
+            ]
 
     def wait_for_completion(self, timeout_s: float | None = None) -> int:
         if self.script == "raise":
             raise RuntimeError("server error")
         if self.script == "timeout":
             raise TimeoutError
-        return 3 if self.script == "exit" else 0
+        return 3 if self.script == "exit" else 1 if self.script == "reject" else 0
 
     def verify(self, transcript: list[object]) -> Outcome:
         return Outcome(None if self.script == "noreward" else 0.0 if self.script == "vfail" else 1.0)
@@ -781,3 +788,20 @@ def test_a_repeated_flag_takes_its_last_value_and_secrets_are_not_recorded() -> 
     ]
     record = grpo.serving_record(inspected([*GOOD_ARGS, "--api-key", "sk-abc"]))
     assert "sk-abc" not in json.dumps(record) and record["args"][-2:] == ["--api-key", "***"]
+
+
+def test_a_rejected_capture_leaves_its_reason_and_harness_in_the_rollout_log(tmp_path: Path) -> None:
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    factory = grpo.ledgered(lambda: FakeFactory(["reject", "ok"]), ledger)
+    rollout(factory, verify=False)  # the server refused the capture: waited, never verified
+    rollout(factory)
+    rejected, graded = [json.loads(line) for line in log.read_text().splitlines()]
+    assert (
+        rejected["status"] == "no_verify"
+        and rejected["harness"] == "opencode-v2"
+        and rejected["exit_code"] == 1
+    )
+    assert "2 agent conversation roots" in rejected["error"]
+    assert rejected["finding"].startswith("[FATAL multi_root_agent_capture]")
+    assert graded["harness"] == "pi" and "error" not in graded and "finding" not in graded

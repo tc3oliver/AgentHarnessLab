@@ -10,6 +10,6 @@ export AGENTLAB_API_KEY
 [ -n "$AGENTLAB_API_KEY" ] || { echo "AGENTLAB_API_KEY is empty (set it or AGENTLAB_API_KEY_FILE)" >&2; exit 2; }
 # OpenEnv reads the endpoint key from OPENENV_LLM_API_KEY (runner.py); without it its probe of vLLM gets a 401.
 export OPENENV_LLM_API_KEY=$AGENTLAB_API_KEY
-export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2"}'
+export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2", "opencode-v2": "2.2.7"}'
 exec "$VENV/bin/python" -I "$(dirname "$0")/serve_openenv.py" "$1" \
   --llm-url "${LLM_URL:-http://127.0.0.1:8110}/v1" --model Qwen/Qwen3.8-27B --port "${ENV_PORT:-8200}" --capture-port "${CAPTURE_PORT:-8300}" --max-output-tokens 4096
