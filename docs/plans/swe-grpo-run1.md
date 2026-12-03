@@ -5,7 +5,7 @@ Pre-registered 2026-12-02, before any run; amended the same day and six times on
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
-## Amendment 8, 2026-12-03 (during S3, before any result of it is read)
+## Amendment 8, 2026-12-03 (during S3; written after reading S3's training log to diagnose throughput, before any S3 evaluation)
 
 **Finding while S3 runs.** S3 trains, but only about 9 optimiser steps an hour, with 2-3 samples a step. The cause is in TRL
 1.19.0's async generator, not in the endpoint:
@@ -23,12 +23,22 @@ The full analysis, with TRL line references, is with the experiment files.
 **S3b, a second training run after S3 (added here, before any S3 evaluation):**
 - **Same as S3:** band (the 39 tasks of Amendment 7), hyperparameters, reward, concurrency (16), 2 h wall limit and stop
   conditions. It starts fresh from the base model.
-- **One change:** `gradient_accumulation_steps` 4 instead of 1. That makes the allowance 262,144 tokens, so two groups (16
-  rollouts) stay in flight. `max_staleness` stays at 1, so the off-policy gap is no larger than in S3.
-  - Expected: about 3 times as many trained samples per hour. Each optimiser step averages about 4 times as much data.
-  - If the first steps show fewer than 16 rollouts in flight (mean tokens per rollout above about 32k), GA goes to 5 once, and the
-    change is recorded.
-- **Purpose:** S3b is the run whose adapter goes into the final comparison as "trained". S3's adapter is evaluated on stratum A
+- **One change:** `gradient_accumulation_steps` 4 instead of 1. `max_staleness` stays at 1, so the off-policy gap is no larger
+  than in S3.
+  - **This is also an optimisation change.** The effective batch is about 4 times larger with the same learning rate (1e-5), so
+    there are fewer optimiser steps an hour, each on more data.
+  - **The allowance does not stay at 262,144 tokens.** It starts at 4 x 65,536, but after each step TRL resets it to
+    `max(max_staleness, 1)` x the tokens the last step consumed (about 220k at GA 4), and the check counts queued plus in-flight
+    tokens. Between one and two groups will be in flight, not always two.
+- **A formal check on the first two steps.** If the mean of `rollout/concurrency` is below 12, S3b is stopped and restarted once
+  with GA 6, and the change is recorded. The measured concurrency and trained samples per hour are reported.
+- **Step-counted rules:** the stop conditions (grad norm, `frac_zero_std_groups`, median duration, IS ratio) and `save_steps` keep
+  their values. Each step now holds about 4 times the data and takes longer, and with several groups per step,
+  `frac_zero_std_groups` = 1 becomes much rarer.
+- **Purpose:** S3b is the run whose adapter goes into the final comparison as "trained".
+  - **If S3b fails** (diverges, trips a stop condition, or leaves no final or last saved checkpoint), the trained arm is S3's
+    final adapter, labelled as such. This rule is fixed now, not chosen after seeing results.
+  - **If neither has a checkpoint,** the comparison is reported as "no trained result". S3's adapter is evaluated on stratum A
   only, to show what the throughput fix bought, and only if the cost prediction after S3b stays under the cap of 56 GPU-hours.
 - **Cost:** about 4 GPU-hours, as S3.
 
