@@ -33,6 +33,7 @@ def test_the_pre_registered_values() -> None:
     run = Run1()
     assert (run.lora_rank, run.lora_alpha, run.num_generations) == (32, 64, 8)
     assert run.max_context == 65536 and run.wall_limit_s == 7200
+    assert run.agent_step_limit == 64 and run.duration_stop_frac == 0.5  # plan Amendment 5
     args = run.trl_args()
     assert args["top_p"] == 1.0 and args["top_k"] == -1  # full-vocabulary sampling, as the pilot
     assert (
@@ -363,7 +364,7 @@ def test_the_factory_forwards_what_trl_uses_and_survives_pickling(tmp_path: Path
 def test_the_plan_runs_16_rollouts_and_stops_when_they_are_slow() -> None:
     run = Run1()
     assert run.max_concurrent_rollouts == 16
-    limit = run.duration_stop_frac * run.agent_timeout_sec  # 300 s
+    limit = run.duration_stop_frac * run.agent_timeout_sec  # 600 s
     slow = [step(i, **{"rollout/duration_s": limit + 1}) for i in range(3)]
     assert "median rollout duration" in (stop_reason(slow) or "")
     assert stop_reason(slow[:2]) is None  # needs the whole window

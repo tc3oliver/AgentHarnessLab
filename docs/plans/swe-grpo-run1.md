@@ -1,9 +1,29 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and three times on 2026-12-03, before any training (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and four times on 2026-12-03, before any training (Amendment 5 after S0) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 5, 2026-12-03 (after S0, before S2 and S3)
+
+S0 showed that almost every rollout reached the 40-call limit: `rollout/turns_mean` was 37.9 to 39.4 in all three steps. Screening
+and training at 40 calls would therefore work on truncated trajectories, while the evaluation (Pi, 1,800 s) has no call limit. The
+plan let S0 only lower this limit; it is raised here, before S2 and S3, so that both use the same value.
+
+- **Model calls per rollout:** 40 changes to **64** (`Run1.agent_step_limit`), and applies to screening and training alike.
+  - The agent timeout stays at 1,200 s, and the context stays at 65,536.
+  - The usable prompt is about 61.4k tokens (65,536 minus the 4,096 `max_completion_length` of a turn). Linear in turns, 64 calls
+    give a mean of about 21-43k and at most about 55k. S3 reports how many rollouts end on the context limit; if many do, 64 is too
+    many for the band.
+  - At 40 calls the mean forwarded context was 13-26k tokens (at most 33.5k), so 64 calls should fit. A rollout that reaches the
+    context limit ends like any other truncated rollout and is graded on what it did.
+- **Duration stop:** the median `rollout/duration_s` threshold changes from 0.25 to **0.5** of the agent timeout (300 s to 600 s),
+  because S0's rollouts already took 135-158 s at 40 calls.
+- **Not changed:** the reward (the verifier's verdict, also for truncated rollouts), the hyperparameters, the band rule and the
+  other stop conditions.
+- **A known risk:** one hung tool call holds its whole group until the 1,200 s timeout; in S0 it stretched step 3 to 33 min. S3 logs
+  the step time. The 2 h wall limit and the self-stop margin (1.2 times the longest step) bound the damage.
 
 ## Amendment 4, 2026-12-03 (before any training)
 
@@ -35,8 +55,8 @@ spending GPU-hours on the baseline. The stages and their gates are unchanged; on
 - **Steps 1 / 2 / 3:** loss -0.018 / -0.021 / -0.105 (finite); `sampling_logp_difference/mean` 0.0086 / 0.0063 / 0.0070 (gate 0.02, pilot about 0.007); `importance_sampling_ratio/max` 1.79 / 1.61 / 1.43 (gate 10);
   `fwd_bwd` 70 / 32 / 32 s; weight sync 1.2 to 1.8 s. The adapter was served after step 1 (`trl-policy-v3` and `v4` listed, one request with `v4` returned).
 - **Rollouts:** 56 graded of 64 (the other 8 were closed at the end), 18 solved, 1 agent timeout. Duration 135 to 158 s; model calls 39 on average with the limit at 40, so **almost every rollout reached the 40-call limit**;
-  completion 2.5 to 7.6k tokens per turn; forwarded tokens per rollout 13 to 26k on average, 33.5k at most (limits: 60k median, 250k one rollout). vLLM: 2 to 4 requests running, queue 0, KV cache at most 4%, no preemption.
-  Four of the seven groups scored had zero reward variance and gave no training sample.
+  completion 2.5 to 7.6k tokens per rollout (all turns together); forwarded tokens per rollout 13 to 26k on average, 33.5k at most (limits: 60k median, 250k one rollout). vLLM: 2 to 4 requests running, queue 0, KV cache at most 4%, no preemption.
+  Four of the seven groups scored had zero reward variance and gave no training sample (counted from `rollouts.jsonl`, 56 graded rollouts in groups of 8; `log_history` records only the trained group of each step).
 - **Memory:** 126.3 GB on the trainer GPU in the samples taken (they began after step 1, so step 1's peak is not in them; the pilot saw 132 GB at 64k).
 - **Step 3 took 33 minutes** (`step_s` 1,971 s, 1,934 s of it waiting for rollouts) because **one rollout hung in a tool call until the 1,200 s agent timeout** and its group could not be scored before it ended. In S3 a hung tool call stretches
   a step the same way; the stop condition on median rollout duration does not see it.
@@ -206,7 +226,7 @@ images; `inference_only`).
 | Rollouts | Pi 1.5.2 from the prebuilt task image, through an OpenEnv 0.14.0 server on the Docker bridge with token capture; Harbor 0.27.0 (see below) |
 | Group | `num_generations` 8 rollouts per task |
 | Sampling | temperature 1.0, `top_p` 1, `top_k` off (the trainer needs the full-vocabulary policy), thinking off, 4,096 tokens per model turn |
-| Limits per rollout | 40 model calls, 1,200 s agent time, context ≤ 65,536 tokens (vLLM `--max-model-len 65536` for S3) |
+| Limits per rollout | 64 model calls (40 before Amendment 5), 1,200 s agent time, context ≤ 65,536 tokens (vLLM `--max-model-len 65536` for S3) |
 | Optimiser | AdamW, learning rate **1e-5**, constant, grad-norm clip 1.0 (TRL default), `max_staleness` 1 |
 | Concurrency | `max_concurrent_rollouts` **16** (as the 16 in flight the stage times above assume; S0 checks that vLLM and the sandboxes keep up, see its gate) |
 | Steps | `max_steps` 40 as a ceiling; the 2 h wall limit normally ends the run first |
@@ -217,7 +237,7 @@ Reasons, with their status:
 - **Learning rate 1e-5** is a judgement, not a result: the pilot's 1e-6 is a conservative plumbing value, and 1e-5 to 5e-5 is the
   usual range for LoRA RL. It is not tuned (no budget for it). The stop conditions below catch a divergence. If the
   run diverges, a second run at 3e-6 is a new plan, not an edit of this one.
-- **Model calls per rollout: 40.** The packed rollout grows with the square of the turns, and OpenEnv warns above 250,000 trainable
+- **Model calls per rollout: 40** (raised to 64 by Amendment 5, after S0). The packed rollout grows with the square of the turns, and OpenEnv warns above 250,000 trainable
   tokens. S0 measures forwarded tokens per rollout; if the median is above 60,000 or any rollout is above 250,000, the limit
   goes down (30) before S3. S0 may only lower it, never raise it.
 - **Context 65,536:** the longest sequence the trainer was shown to fit on one GPU (pilot rung 2).
@@ -289,7 +309,7 @@ During S3 (`PlanStop` after every log and step, `training.grpo.stop_reason` and 
   after 50 rollouts (unit-tested with a fake factory);
 - more than 5% of the last 50 rollouts with `verifier_failed` (the verifier started and failed, scored 0, see docs/RL_GUIDE.md): stop, and
   look at the verifier and the infrastructure before blaming the policy;
-- median `rollout/duration_s` over the last 3 logged steps above 0.25 times the per-rollout limit (300 s of 1,200 s): the endpoint or the
+- median `rollout/duration_s` over the last 3 logged steps above 0.5 times the per-rollout limit (600 s of 1,200 s; 0.25 before Amendment 5): the endpoint or the
   sandboxes are saturated at 16 in flight;
 - **time:** `max(15 min, 1.2 times the longest step so far)` before the 2 h wall limit the run stops itself, saves `final/` and writes
   `log_history.json`, so that a step that starts at that point still ends before the wall; the container's `timeout` (SIGTERM at the limit, then
@@ -300,7 +320,7 @@ During S3 (`PlanStop` after every log and step, `training.grpo.stop_reason` and 
   The last checkpoint at the stop is kept and described as it is.
 Before S3: S0 must show a finite loss and a vLLM-served adapter after step 1, the sandbox allowlist, the stated token limits, and that 16 in flight is
 sustainable: agent timeouts at most 3% of the rollouts, `rollout/vllm_queued_requests` above 0 in no more than 10% of the logged steps, and the median
-`rollout/duration_s` below the stop threshold (a quarter of the 1,200 s limit). S0 may lower `max_concurrent_rollouts`, never raise it.
+`rollout/duration_s` below the stop threshold (half of the 1,200 s limit since Amendment 5). S0 may lower `max_concurrent_rollouts`, never raise it.
 Whether TRL's async trainer honours `should_training_stop` and `should_save` is untested until S0; the container limits cover it if it does not.
 
 ## Open points (not settled by reading code)
@@ -329,6 +349,6 @@ into the log entry.
 2. Serve vLLM on the serving GPU (AITER, `--enable-lora --max-lora-rank 32`, the monitoring proxy). Run G0 of the baseline and the egress probe.
 3. S1: both baseline configs (8 in flight each). Then, not at the same time, S2: the OpenEnv server with the staged pool
    (`serve_openenv.sh`), `MODE=screen run_grpo_swe.sh`; `training.selection band` → `selections/band.json`; check the 48-task gate.
-4. S0: stage the band (`stage`), smoke-train 3 steps, read `log_history.json`; check the 40-call limit against the measured rollout sizes.
+4. S0: stage the band (`stage`), smoke-train 3 steps, read `log_history.json`; check the call limit against the measured rollout sizes (40, raised to 64 by Amendment 5).
 5. S3: restart vLLM with `--max-model-len 65536` and `LORA_DIR`; `run_grpo_swe.sh`; watch the stop conditions.
 6. S4: restart vLLM with the S1 settings (131072 context) and the checkpoint as a LoRA module, run the baseline config for it and for the base together (8 in flight each), analyse, write the log entry.
