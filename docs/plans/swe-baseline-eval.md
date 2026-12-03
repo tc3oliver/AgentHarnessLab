@@ -59,7 +59,7 @@ the selections, the success criteria and the analysis are **unchanged**.
   and one for serving.
 
   Stated before attempt 3: the per-stream numbers above suggest r of about 55-65 per serving GPU at 8 + 8. That is a guess, not
-  the measurement. If r is below 68, the cut rule applies as written; the first cut (stratum B of S1, 1,684 trials) needs r ≥ 63, and every
+  the measurement. If r is below 68, the cut rule applies as written; the first cut (stratum B of S1; 1,684 trials left) needs r ≥ 63, and every
   cut together (1,156 trials: S1 200, S2 420, S4 536) needs r ≥ 43.
 
 - **G0 attempt 3.**
@@ -76,8 +76,9 @@ the selections, the success criteria and the analysis are **unchanged**.
   - **Tool-time timeout:** model time < 50%, e.g. a command that never returns, as in `dask-6660`. This is agent and sandbox
     behaviour that no server change can fix. It is **counted as an unsolved trial** in every analysis and listed by task. It can
     also be a load problem on the host side (16 sandboxes running test suites compete for CPU), so it has its own limit:
-    **at most 2 of the 64 trials per condition**. Each trial's tool and sandbox time is compared with the same task in
-    attempt 2 (2 + 2), and a median increase above 1.5 times is reported as host load and fails G0. A task that hangs in more
+    **at most 2 of the 64 trials per condition**. Each trial's tool and sandbox time is compared with the same task and
+    condition in attempt 2 (2 + 2). The comparison covers only tasks that finished in both attempts, and needs at least 15 such
+    tasks per condition (fewer: reported, not judged). A median ratio above 1.5 is reported as host load and fails G0. A task that hangs in more
     than half of its G0 trials is reported, but is not dropped.
   - **New server criterion:** the median per-request decode speed of turns of at least 500 generated tokens, from the monitor, is
     **≥ 30 tok/s on each engine separately**, so a slow engine cannot hide in the pooled median. At that speed the 37k-token trials of attempt 2 would need about 1,230 s of decode, inside the 1,800 s timeout.
