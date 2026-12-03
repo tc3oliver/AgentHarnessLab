@@ -9,7 +9,7 @@
 #   MODE=train first reads the engine (ENGINE_NAME, default agentlab-vllm): `docker inspect` goes, without the environment
 #   or the host mounts, to $EXP/out/OUTPUT_NAME/serving.json, and the run is refused if its arguments lack
 #   --logprobs-mode processed_logprobs, --enable-lora, --max-lora-rank 32, --max-loras 4, --max-model-len 65536 or
-#   --attention-backend ROCM_AITER_FA. TRAIN_RENDER must be idle (under 1 GB of VRAM) and not the engine's render node.
+#   --attention-backend ROCM_AITER_FA, or if it already serves a trl-policy-* adapter (restart it between runs). TRAIN_RENDER must be idle (under 1 GB of VRAM) and not the engine's render node.
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
 #   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
@@ -73,6 +73,15 @@ from agent_harness_lab.training.grpo import serving_record
 print(json.dumps(serving_record(json.load(sys.stdin)), indent=1))" > "$EXP/out/$NAME_OUT/serving.json" || { echo "cannot read the engine container '$ENGINE' (docker inspect)" >&2; exit 2; }
   PROBLEMS=$(python3 -c "import json,sys; print(*json.load(open(sys.argv[1]))['problems'], sep='\n')" "$EXP/out/$NAME_OUT/serving.json")
   [ -z "$PROBLEMS" ] || { echo "the engine does not match the plan:" >&2; echo "$PROBLEMS" >&2; exit 2; }
+  # A restarted engine holds no `trl-policy-*` adapter: TRL's first weight sync would otherwise die on "already been loaded".
+  # (ENGINE_URL defaults to LLM_URL; it exists so a test can point the check at a stand-in.)
+  STALE=$(ENGINE_URL=${ENGINE_URL:-$LLM_URL} PYTHONPATH="$SRC" python3 -c "
+import json, os, sys, urllib.request
+from agent_harness_lab.training.grpo import stale_policy_adapters
+request = urllib.request.Request(os.environ['ENGINE_URL'] + '/v1/models', headers={'Authorization': 'Bearer ' + os.environ['AGENTLAB_API_KEY']})
+with urllib.request.urlopen(request, timeout=30) as response:
+    print(*stale_policy_adapters(m['id'] for m in json.load(response)['data']))") || { echo "cannot read /v1/models of the engine" >&2; exit 2; }
+  [ -z "$STALE" ] || { echo "the engine already serves $STALE: restart it before a training run (vLLM refuses to load an adapter name twice)" >&2; exit 2; }
   ENGINE_NODES=$(python3 -c "import json,sys; print(*json.load(open(sys.argv[1]))['render_nodes'])" "$EXP/out/$NAME_OUT/serving.json")
   case " $ENGINE_NODES " in *" $TRAIN_RENDER "*) echo "TRAIN_RENDER $TRAIN_RENDER is the engine's GPU ($ENGINE_NODES)" >&2; exit 2;; esac
   bus=$(basename "$(readlink -f "/sys/class/drm/$TRAIN_RENDER/device")")

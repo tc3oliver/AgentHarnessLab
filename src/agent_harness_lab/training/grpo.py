@@ -199,6 +199,12 @@ def redact_secrets(args: Sequence[str]) -> list[str]:
     return out
 
 
+def stale_policy_adapters(models: Iterable[str]) -> list[str]:
+    """The `trl-policy-*` adapters an engine already serves. TRL publishes the policy as `trl-policy-v<N>` and
+    vLLM refuses a name it holds (`already been loaded`): a training run needs an engine with none."""
+    return sorted(m for m in models if m.startswith("trl-policy-"))
+
+
 def s3_binding_problem(environ: Mapping[str, str]) -> str | None:
     """S3 (no SMOKE) must run with the concurrency S0 decided: `S0_PLAN` names S0's `plan.json` and
     `MAX_CONCURRENT_ROLLOUTS` must equal its `max_concurrent_rollouts` (set, even when S0 kept 16)."""

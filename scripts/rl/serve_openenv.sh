@@ -10,6 +10,11 @@ export AGENTLAB_API_KEY
 [ -n "$AGENTLAB_API_KEY" ] || { echo "AGENTLAB_API_KEY is empty (set it or AGENTLAB_API_KEY_FILE)" >&2; exit 2; }
 # OpenEnv reads the endpoint key from OPENENV_LLM_API_KEY (runner.py); without it its probe of vLLM gets a 401.
 export OPENENV_LLM_API_KEY=$AGENTLAB_API_KEY
+# The server admits at most MAX_CONCURRENT_ENVS sessions at once (OpenEnv's default is 4); the rest fail at once with "rollout produced
+# no capture". It must cover the rollouts in flight (16 in S0, S2, S3): default 20 (16 plus headroom for sessions that are closing); below 16 is refused.
+MAX_CONCURRENT_ENVS=${MAX_CONCURRENT_ENVS:-20}
+[ "$MAX_CONCURRENT_ENVS" -ge 16 ] 2>/dev/null || { echo "MAX_CONCURRENT_ENVS=$MAX_CONCURRENT_ENVS: OpenEnv admits only that many rollouts; the runs put 16 in flight" >&2; exit 2; }
+export MAX_CONCURRENT_ENVS
 export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2", "opencode-v2": "2.2.7"}'
 exec "$VENV/bin/python" -I "$(dirname "$0")/serve_openenv.py" "$1" \
   --llm-url "${LLM_URL:-http://127.0.0.1:8110}/v1" --model Qwen/Qwen3.8-27B --port "${ENV_PORT:-8200}" --capture-port "${CAPTURE_PORT:-8300}" --max-output-tokens 4096
