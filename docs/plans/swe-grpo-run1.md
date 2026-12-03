@@ -23,11 +23,12 @@ The full analysis, with TRL line references, is with the experiment files.
 **Correction before S3b starts (same day, before S3b or any S3 evaluation).** S3's packed rows are only 70-80% full, so after the
 first step the reset allowance at GA 4 is about 190-210k tokens. That is about one group of about 200k, which would make GA 4 waste
 its first two steps on the check below. **S3b therefore starts at GA 6** (about 290-315k, so two groups can be in flight), with an
-effective batch about 6 times S3's. If the mean number of rollouts in flight over the first two steps is below 12, S3b is restarted
+effective batch about 6 times S3's. If the mean number of rollouts in flight over steps 2 and 3 is below 12, S3b is restarted
 once at GA 8, the cap of the override. Everything else in this amendment is unchanged, with "GA 4" read as "GA 6" and "GA 6" as
 "GA 8". **The measure:** TRL's `rollout/concurrency` key turned out to be sampled only while no rollout runs (it reads 0.0 or is
 missing in S0 and S3), so the check uses the mean number of rollouts in flight, computed from each rollout's end time and `wall_s`
-in `rollouts.jsonl` over the first two steps. On S3's first two steps that measure is 3.4, a slight undercount, which agrees with
+in `rollouts.jsonl`, over steps 2 and 3. Step 1 is left out because it runs on the initial allowance
+(GA x 65,536), which is larger than the allowance reset after each step. On S3's first two steps that measure is 3.4, a slight undercount, which agrees with
 the diagnosis above.
 
 **S3b, a second training run after S3 (added here, before any S3 evaluation):**
