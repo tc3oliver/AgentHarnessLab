@@ -83,6 +83,11 @@ def test_gpu_seconds_alone_and_shared(config: EvalConfig) -> None:
     # a run with no end counts as running until the latest end of the set (shared); alone it is unknown
     assert an.gpu_seconds([a, open_run], 1, True) == {0: pytest.approx(50.0), 1: pytest.approx(50.0)}
     assert an.gpu_seconds([open_run], 1, False)[0] is None and an.gpu_seconds([open_run], 1, True)[0] is None
+    late = make_run(config, "late", [real("y")], 250, None, status="failed")  # started after everything ended
+    assert an.gpu_seconds([a, b, late], 1, True) == {0: pytest.approx(75.0), 1: pytest.approx(125.0), 2: None}
+    assert an.analyze([a, late], shared=True).notes == [
+        "late:late has no end time and no run overlaps it: its GPU time is unknown"
+    ]
     note = an.analyze([a, open_run], shared=True).notes
     assert note == ["c:c has no end time: counted as running until the latest end of the set"]
 

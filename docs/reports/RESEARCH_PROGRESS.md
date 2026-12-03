@@ -4,14 +4,16 @@ A running log, newest first. Every result names its run directory (under
 `$AGENTLAB_EXPERIMENTS_DIR`, not in git), config and commit. Large logs, checkpoints and weights are
 never committed.
 
-## Current state (2026-11-26)
+## Current state (2026-12-03)
 
 | Area | Status |
 |---|---|
-| Evaluation | Harbor runner, prebuilt images, Git and Hugging Face dataset loaders (PR #4), devbench (30 tasks plus a 10-task hard tier), request-level performance monitoring |
-| Models served | Qwen3.8-27B `37561816e66b` with the reference Pi adapter `41396a9f14d9` as a LoRA module, vLLM 0.33.0 ROCm, one MI325X |
+| Evaluation | Harbor runner, prebuilt images, Git and Hugging Face dataset loaders, devbench (30 tasks plus a 10-task hard tier), request-level performance monitoring, sandboxes cut off from the internet by default (`inference_only`), a separate no-network verifier container per trial, a monitoring proxy that balances over several inference upstreams, `agentlab analyze` (solve rate, tokens, latency, GPU-seconds per solved task, paired bootstrap) |
+| Models served | Qwen3.8-27B `37561816e66b` with the reference Pi adapter `41396a9f14d9` as a LoRA module, vLLM 0.33.0 ROCm, one MI325X per server |
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
-| Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); no training run that is meant to improve the model yet |
+| Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590, 106) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (68 tasks, 5 repositories); the 349 tasks of the baseline and the first pool pass the full leak check |
+| SWE baseline | Calibration gate G0: attempt 1 (16 trials in flight) failed on load, attempt 2 (4 in flight) is running, see the log |
+| Training | pilot rungs 1-5 passed (kernel parity, 27B LoRA steps to 64k on one GPU, LoRA hot-load into vLLM, OpenEnv Pi rollout with token capture, three async GRPO steps); the GRPO pool, its screening and staging tooling are prepared; no training run that is meant to improve the model yet |
 
 ## Environment status (2026-12-02)
 
@@ -55,8 +57,59 @@ never committed.
 | #20 | The GRPO path grades SWE tasks in a separate verifier container (a verifier that started and failed scores 0) | `5813622` |
 | #21 | SWE-Gym and SWE-smith-py tasks made safe for RL: no answer in the image, `verify.py` hardening, exclusions, split drawn again | `dd7f6bc` |
 | #22 | Plans amended after #21: validation strata 141 / 83, pools 80 + 60; budget re-estimated at 26 GPU-hours (25.9) at most 90 trials per hour, hard cap 32 | `b0842f1` |
+| #23 | Record `hard-r4`/`hard-r5` as invalid, the load lesson, PRs 18-22 | `9b8ce96` |
+| #24 | SWE-smith repositories whose package is vendored in the image are left out of the selections; the purge matches `src/` layouts; the leak check ignores files the agent already has; `${AGENTLAB_EXPERIMENTS_DIR}` in dataset configs | `9957596` |
+| #25 | Monitoring proxy routes requests to several upstreams | `83ed47a` |
+| #26 | Internal infrastructure details removed from the public tree | `145d940` |
+| #27 | Wording of the merged-PR table | `c6ab837` |
+| #28 | Hidden test content that a tracked file has is flagged by size (256 bytes or more), small boilerplate is not | `9f3ff96` |
+| #29 | Oracle/nop check for the OpenEnv path and `LLM_URL` for screening | `9e0b6d8` |
+| #30 | Duplicate-safe band and a resume that re-runs infra errors | `53c2de5` |
+| #31 | `agentlab analyze`: multi-condition comparison with paired bootstrap and GPU-seconds per solved task | `3449fda` |
 
 ## Log
+
+### 2026-12-03: SWE baseline calibration gate G0, attempt 1 failed on load, attempt 2 at 2 + 2 running
+
+- **What:** G0 runs the first 64 tasks of stratum A once per condition (Pi base and Pi with the reference adapter) and checks the gate criteria of
+  `docs/plans/swe-baseline-eval.md` before the full baseline. Plan and numbers: `swebase/g0/G0.PLAN.md`, `swebase/g0/analysis-attempt1.txt`.
+  Egress probe in a real sandbox before launch: pass (PyPI and GitHub unreachable, only the forwarder to the endpoint answers).
+- **Attempt 1, 8 + 8 trials in flight (stopped by the lead after 75 minutes):** failed on load.
+  - Trials: base 25 completed, 24 graded (`dask__dask-6660` timed out and its verifier was cancelled by the stop); adapter 33 completed, 33 graded.
+  - Timeouts (1,800 s agent limit): 6 of 24 graded trials for base and 9 of 33 for the adapter, against a gate of 3% of 64; no infra or verifier errors.
+  - Median trial time 1,439 s (base) and 428 s (adapter), p95 about 1,900 s for both; the gate is a median of 450 s and a p95 of 1,080 s. These are
+    lower bounds: only completed trials count, and the slowest ones were cut off by the stop.
+  - Throughput: about 47 trials per hour at 16 in flight (58 completed in 1.25 h), a lower bound because trials were still running; it is below the floor of 68 per hour.
+  - Server: median 14 requests in flight, 115 tok/s generated in all (about 8 per running request), about 17k prompt tokens per request;
+    the queue stayed empty (0% of samples) and there were no preemptions (KV cache at most 18%). The load is compute, not memory: the 14 streams
+    share the engine, so a SWE trial takes minutes per turn. The same overload as `hard-r4`.
+  - Verifier phase: median about 39 s, start failures 0 of 58; the agent-to-verifier gap is about 16 s.
+- **Attempt 2, 2 + 2 in flight:** the same 64 tasks and configs, started 2026-12-03. **Result pending.** Throughput r is measured at this concurrency; the pre-registered
+  cut rule applies to it as written (predicted programme cost must not exceed the 32 GPU-hour cap, i.e. r of 68 per hour or more under Amendment 2).
+- The serving-flag investigation is underway; a third attempt on a changed serving setup would replace attempt 2's r.
+
+### 2026-12-03: SWE leak work: vendored copies of the package under test, a purge bug, and every task of the baseline and the pool checked
+
+- **Finding:** in SWE-smith-py the reference fix is the upstream code, so another copy of the package in the image gives it away. pip's `_vendor/pyparsing`
+  (versions 3.0.7 and 3.1.0, older than the repository's 3.2.1) is readable in the image, and in each of 13 of the 15 pyparsing tasks of stratum B all or at least
+  three quarters of the fixed lines appear verbatim in a vendored copy; the leak check found them, and the question was how far the same thing reaches.
+- **Class-level check** (PR #24, `configs/datasets/swe-train/vendored_copy.py`): per repository, find every copy of each top-level package of `/testbed`
+  outside it, whatever its version (a same-named directory, bytecode only, a wheel, egg or tarball member, a standard-library twin such as `tomli` and `tomllib`), and the
+  fixed lines elsewhere. **8 of 106 SWE-smith repositories are flagged** and left out of the eval and pool selections (typeguard, parso, tomli, tenacity, boltons, dataset, pygments,
+  pyparsing); SWE-Gym: 0 of 9. parso and dataset hold an `.egg` copy that the Dockerfile's delete did not reach. The exclusion list is
+  `configs/datasets/swe-train/vendored_copies.json`; selections take `--exclude-repos` and record the list.
+- **Purge bug found in review:** the Dockerfile deleted installed copies of the fixed files by the repository path only, so for `src/` layouts (13,219 built tasks: 13,194 SWE-smith,
+  25 SWE-Gym) nothing was deleted. Fixed in `prepare.py` (it matches both names). The built dataset directories keep the old Dockerfiles until the next rebuild, because rebuilding changes the
+  dataset hash. The vendored-copy check no longer trusts the purge: an installed copy is exempt only if the fixed files are gone from it. No selected task image held one.
+- **Per-task checks:** two checks ran on every task the baseline and the first pool use (A 141, B 68, SWE-Gym pool 80, SWE-smith pool 60 = 349), each with its own result, kept with the
+  experiment files: the vendored-copy check (copies of the package under test and the fixed lines elsewhere in the image; `run_vendored_check.py --selection`) found **0 of 349 flagged**,
+  and the full `leak_check` (git history, objects, hidden tests, copies by name; `run_leak_check.py`) passed **349 of 349**. Getting it clean took three fixes to `leak_check.py`: a pure rename in a patch is applied, a fixed file the agent already has is not a leak, and a hidden test whose content a tracked file has is flagged when it is
+  256 bytes or more (an expected-output file is an oracle too) and ignored when smaller (one-line boilerplate).
+- **Plan Amendment 2:** stratum B goes from 83 to 68 tasks (5 repositories; the validation split has only six, so nothing replaces pyparsing); the SWE-smith pool is 60 tasks of 60 repositories again
+  with four repositories replaced; S1 is 700 trials; the throughput floor is r of 68 per hour. Selections: eval B `e693ae89…`, SWE-smith pool `f99992fc…`; A and the SWE-Gym pool are unchanged.
+  The rule from now on: any task outside these 349 needs a vendored-copy check and a full leak check before it is used.
+- Also in this period: `agentlab analyze` (PR #31) gives the comparison of base, reference adapter and a trained adapter on solve rate, tokens, tool calls, latency and GPU-seconds
+  per solved task, and reproduces the `hard-r6` paired result (+0.270, [+0.110, +0.450], p = 0.031).
 
 ### 2026-12-02: devbench hard tier with the sandbox cut off from the internet (`hard-r3`, `hard-r4`, `hard-r5` invalid; `hard-r6`: adapter +0.27 [+0.11, +0.45])
 
