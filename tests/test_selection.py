@@ -23,11 +23,16 @@ def task_id(repo: str, n: int) -> str:
 
 @pytest.fixture
 def source(tmp_path: Path) -> tuple[DatasetConfig, SplitFile]:
+    return build_source(tmp_path)
+
+
+def build_source(tmp_path: Path, blank: frozenset[str] = frozenset()) -> tuple[DatasetConfig, SplitFile]:
     root = tmp_path / "data"
     ids: dict[str, list[str]] = {"train": [], "validation": []}
     for repo, count in REPOS.items():
         for n in range(count):
-            make_task(root, task_id(repo, n), repository=repo, body=f"{repo} {n}")
+            body = "  \n" if task_id(repo, n) in blank else f"{repo} {n}"
+            make_task(root, task_id(repo, n), repository=repo, body=body)
             ids["validation" if repo in VALIDATION else "train"].append(task_id(repo, n))
     config = DatasetConfig.model_validate(
         {"name": "toy-train", "source": {"type": "local", "path": str(root)}, "split": "train"}
@@ -511,3 +516,35 @@ def test_out_dataset_writes_the_placeholder_not_the_expanded_path(
     assert sel.main(["eval", *args, "--out", str(tmp_path / "e.json"), "--out-dataset", str(out)]) == 0
     written = out.read_text()
     assert "${AGENTLAB_TEST_TASKS}" in written and real not in written
+
+
+def test_a_pool_skips_blank_instructions_and_stage_refuses_them(tmp_path: Path) -> None:
+    blank = frozenset({task_id("acme/alpha", 0), task_id("acme/alpha", 1), task_id("Zed/Gamma", 0)})
+    config, split = build_source(tmp_path, blank)
+    assert sel.blank_instructions(config, split.train.task_ids) == blank & set(split.train.task_ids)
+    pool = sel.sample("pool", config, split, "train", seed=3, per_repo=None)
+    assert not blank & set(pool.task_ids) and pool.rule["blank_instructions_skipped"] == 2
+    assert len(pool.task_ids) == len(split.train.task_ids) - 2
+    # an evaluation keeps them (a change of a pre-registered stratum is for the plan to make), and a selection
+    # without blank tasks keeps its hash: the key is recorded only when used
+    evaluation = sel.sample("eval", config, split, "validation", seed=3, per_repo=None)
+    assert (
+        task_id("Zed/Gamma", 0) in evaluation.task_ids and "blank_instructions_skipped" not in evaluation.rule
+    )
+    clean_config, clean_split = build_source(tmp_path / "clean")
+    clean = sel.sample("pool", clean_config, clean_split, "train", seed=3, per_repo=None)
+    assert "blank_instructions_skipped" not in clean.rule
+    # stage refuses a selection that holds one, whatever drew it, and writes nothing
+    with pytest.raises(ConfigError, match=r"1 selected tasks have a blank instruction\.md"):
+        sel.stage([(config, evaluation)], tmp_path / "staged", hosts=["h"], allow_validation=True)
+    assert not (tmp_path / "staged").exists()
+    staged = sel.stage([(config, pool)], tmp_path / "staged-pool", hosts=["h"])
+    assert len(staged) == len(pool.task_ids)
+
+
+def test_a_missing_instruction_counts_as_blank(tmp_path: Path) -> None:
+    assert sel.blank_instruction(tmp_path / "none.md")
+    (tmp_path / "i.md").write_text("\n \t")
+    assert sel.blank_instruction(tmp_path / "i.md")
+    (tmp_path / "i.md").write_text("Fix it.")
+    assert not sel.blank_instruction(tmp_path / "i.md")

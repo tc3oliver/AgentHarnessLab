@@ -172,6 +172,7 @@ the list above is from reading their files.
 **Empty problem statements.** The SWE-smith source leaves `problem_statement` empty for 8,144 of the 36,590 tasks that were built; SWE-Gym has none (0 of 1,790), nor has SWE-rebench (0 of 21,336 rows, 0 of the 120 candidates). The built
 dataset directories and the split and selection hashes are **not** changed by this: the tasks stay in them, and anything that draws from them must skip a task whose `instruction.md` is blank (S2 found 13 in the SWE-smith pool, which are set aside). A rebuild
 with the corrected `prepare.py` changes the dataset's `tasks_hash`. Among the validation selections, 5 of the 68 stratum-B tasks are blank (`gweis/isodate` 2, `python-openxml/python-docx` 3); the SWE-Gym validation stratum A and the SWE-Gym pool have none.
+`selection pool` skips a task whose `instruction.md` is blank (recorded in the rule as `blank_instructions_skipped` when it applies, so other selections keep their hash), `selection stage` refuses a selection that holds one, and `selection eval` keeps them (a pre-registered stratum is changed by the plan, not by the tool).
 The SWE-smith pool selection has 13 of its 60 tasks blank (one per repository for 13 repositories).
 
 **Calibration (`configs/datasets/swe-train/calibration.json`, written by `calibrate.py` from oracle runs).** A repository is
