@@ -20,27 +20,37 @@ The full analysis, with TRL line references, is with the experiment files.
 
 **S3 is not changed.** It runs to its wall limit as pre-registered, and its result is read as such.
 
-**S3b, a second training run after S3 (added here, before any S3 evaluation):**
+**S3b, a second training run after S3** (added here, before any S3 evaluation; this text replaces an earlier GA 4 draft of the
+same day):
 - **Same as S3:** band (the 39 tasks of Amendment 7), hyperparameters, reward, concurrency (16), 2 h wall limit and stop
   conditions. It starts fresh from the base model.
-- **One change:** `gradient_accumulation_steps` 4 instead of 1. `max_staleness` stays at 1, so the off-policy gap is no larger
+- **One change:** `gradient_accumulation_steps` **6** instead of 1. `max_staleness` stays at 1, so the off-policy gap is no larger
   than in S3.
-  - **This is also an optimisation change.** The effective batch is about 4 times larger with the same learning rate (1e-5), so
+  - **The allowance after step 1.** After each step TRL resets the allowance to `max(max_staleness, 1)` x the tokens that step
+    consumed. S3's packed rows are 70-80% full, so GA 4 would give about 190-210k, about one group of about 200k. GA 6 gives about
+    290-315k, so a second group can start while the first is in flight.
+  - **This is also an optimisation change.** The effective batch is about 6 times S3's with the same learning rate (1e-5), so
     there are fewer optimiser steps an hour, each on more data.
-  - **The allowance does not stay at 262,144 tokens.** It starts at 4 x 65,536, but after each step TRL resets it to
-    `max(max_staleness, 1)` x the tokens the last step consumed (about 220k at GA 4), and the check counts queued plus in-flight
-    tokens. Between one and two groups will be in flight, not always two.
-- **A formal check on the first two steps.** If the mean of `rollout/concurrency` is below 12, S3b is stopped and restarted once
-  with GA 6, and the change is recorded. The measured concurrency and trained samples per hour are reported.
+- **A formal check on steps 2 and 3.** For each rollout, take the interval `[time - wall_s, time]` from `rollouts.jsonl`; the
+  check is the **peak** number of rollouts in flight between the end of step 1 and the end of step 3.
+  - **Below 12** means a second group never overlapped the first. S3b is then stopped and restarted once at GA 8, the cap of the
+    override, and the change is recorded. A GA 8 run is then run to
+    its end whatever its peak, and reported as it is. The check is computed when step 4 ends (or 460 s, the p90 rollout duration,
+    after step 3 if step 4 has not come), so that rollouts still running at the end of step 3 are counted.
+  - **Why not the time average.** It is pulled down by the slow tail of each group: S3's first group of 8, started together,
+    averages only 3.5 over its own span. So a threshold of 12 on the average could not be met even with full overlap.
+  - **S3 for reference:** a peak of 8 in that window, with averages of 3.4 to 5.2. The measured peak, the average and the trained
+    samples per hour are reported.
 - **Step-counted rules:** the stop conditions (grad norm, `frac_zero_std_groups`, median duration, IS ratio) and `save_steps` keep
-  their values. Each step now holds about 4 times the data and takes longer, and with several groups per step,
+  their values. Each step now holds about 6 times the data and takes longer, and with several groups per step,
   `frac_zero_std_groups` = 1 becomes much rarer.
 - **Purpose:** S3b is the run whose adapter goes into the final comparison as "trained".
   - **If S3b fails** (diverges, trips a stop condition, or leaves no final or last saved checkpoint), the trained arm is S3's
     final adapter, labelled as such. This rule is fixed now, not chosen after seeing results.
-  - **If neither has a checkpoint,** the comparison is reported as "no trained result". S3's adapter is evaluated on stratum A
-  only, to show what the throughput fix bought, and only if the cost prediction after S3b stays under the cap of 56 GPU-hours.
-- **Cost:** about 4 GPU-hours, as S3.
+  - **If neither has a checkpoint,** the comparison is reported as "no trained result".
+  - **S3's adapter** is evaluated on stratum A only, to show what the throughput fix bought, and only if the cost prediction after
+    S3b stays under the cap of 56 GPU-hours.
+- **Cost:** about 4 GPU-hours, as S3; a restart at GA 8 adds the time spent before it (about 0.5-1 GPU-hour).
 
 ## Amendment 7, 2026-12-03 (after S2, before S3)
 
