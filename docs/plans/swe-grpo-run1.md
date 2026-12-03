@@ -11,6 +11,18 @@ The project owner raised the cap from 32 to 56 GPU-hours, putting result quality
 G0 attempt 3 result, r = 41.8 per serving GPU, and a predicted 48.5 GPU-hours. S1 and S4 run without cuts. Hypothesis,
 hyperparameters, reward, band rule and stop conditions are **unchanged**. S3 stays at its 2 h wall limit.
 
+**Order of work changed (owner, 2026-12-03): training first.** The aim is to learn early whether training works, before
+spending GPU-hours on the baseline. The stages and their gates are unchanged; only their order changes.
+1. **S0 now**, as a pure mechanics smoke: trainer on one GPU, one serving engine on the other.
+   - Its 8 tasks are the first 8 of the SWE-Gym pool in selection order, not band tasks, since S2 has not run.
+   - S0 tests the trainer, the rollouts, hot-loading, the logprob gate and memory. A learning signal is not expected from it.
+2. **S2** on both engines, then **S3** on the band.
+3. **S1 and S4 together** at the end: base, reference adapter and trained adapter run at the same time on the same engines,
+   which removes the cross-run drift between S1 and S4.
+   - **Load:** about 16 trials in flight in total, so n_concurrent 5 per arm with three arms.
+   - **Configs:** the S1 configs and the S4 trained arm.
+   - **Comparisons:** H1 (adapter against base) and the S4 comparisons are then paired within one run.
+
 ## Amendment 3, 2026-12-03 (before any training)
 
 These follow from the baseline plan's Amendment 3, which changes the serving set-up. Hypothesis, hyperparameters, reward, band
