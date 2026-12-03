@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from agent_harness_lab.core.manifest import Manifest
 from agent_harness_lab.core.results import TrialResult
 from agent_harness_lab.errors import ConfigError, RunError
+from agent_harness_lab.evaluation.analysis import Analysis, Cell
 from agent_harness_lab.evaluation.compare import Comparison
 from agent_harness_lab.evaluation.metrics import summarize
 
@@ -212,6 +213,122 @@ def render_comparison(c: Comparison) -> str:
         "",
         "Ratios are candidate / base over tasks both solved. Gain in a `transfer` row is the transfer gain.",
         "p-values are per cell and not corrected for multiple comparisons.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _rate(c: Cell) -> str:
+    if c.solve_rate is None:
+        return "n/a"
+    return f"{c.solve_rate:.1%} ({_num(c.wilson_low, '.1%')}-{_num(c.wilson_high, '.1%')})"
+
+
+def render_analysis(a: Analysis) -> str:
+    """Plain text: one table per question. `n/a` means the value is unknown, never zero."""
+    gpu = (
+        f"{a.gpus} GPU" + ("s" if a.gpus != 1 else "") + (", shared over concurrent runs" if a.shared else "")
+    )
+    lines = [f"# Analysis ({a.attempts} attempts; {gpu})", ""]
+    lines += [
+        *_table(
+            ["Condition", "Run", "Status", "Trials", "Wall s", "GPU-s charged"],
+            [
+                [r.label, r.name, r.status, r.n_trials, _num(r.wall_s, ".0f"), _num(r.gpu_s, ".0f")]
+                for r in a.runs
+            ],
+        ),
+        "",
+        *_table(
+            [
+                "Condition", "Dataset", "Harness", "Graded", "Infra / verifier err",
+                "Ungraded tasks", "Timeouts",
+                "Solved", "Solve rate (Wilson 95%)", "Latency s med / p95",
+                "Input tok med", "Output tok med", "Tool calls med", "Model calls med",
+                "USD / solved", "GPU-s / solved",
+            ],
+            [
+                [
+                    c.condition, c.dataset, c.harness, c.n_graded,
+                    f"{c.n_infra_errors} / {c.n_verifier_errors}", c.n_tasks_ungraded,
+                    c.n_timeouts, c.n_solved,
+                    _rate(c),
+                    f"{_num(c.latency_median_s, '.0f')} / {_num(c.latency_p95_s, '.0f')}",
+                    _num(c.input_tokens_median, ".0f"), _num(c.output_tokens_median, ".0f"),
+                    _num(c.tool_calls_median, ".0f"), _num(c.model_calls_median, ".0f"),
+                    _num(c.cost_per_solved_usd, ".4f"), _num(c.gpu_s_per_solved, ".0f"),
+                ]
+                for c in a.cells
+            ],
+        ),
+        "",
+    ]  # fmt: skip
+    if a.pairs:
+        lines += [
+            "Paired differences (candidate minus base; per-task rate; bootstrap 10,000 resamples, seed 0):",
+            "",
+            *_table(
+                [
+                    "Base", "Candidate", "Dataset", "Repository", "Tasks (dropped)",
+                    "Ungraded base / candidate",
+                    "Base rate", "Candidate rate",
+                    "Difference", "95% CI", "Better / worse / ties", "p (sign test)",
+                ],
+                [
+                    [
+                        p.base, p.candidate, p.dataset, p.repository or "all", f"{p.n_tasks} ({p.n_dropped})",
+                        f"{p.n_ungraded_base} / {p.n_ungraded_candidate}",
+                        f"{p.base_rate:.3f}", f"{p.candidate_rate:.3f}", f"{p.mean_difference:+.3f}",
+                        f"[{p.ci_low:+.3f}, {p.ci_high:+.3f}]",
+                        f"{p.candidate_better} / {p.base_better} / {p.ties}", f"{p.sign_test_p:.3f}",
+                    ]
+                    for p in a.pairs
+                ],
+            ),
+            "",
+        ]  # fmt: skip
+    listed = [
+        f"- {p.base} vs {p.candidate}, {p.dataset}{' / ' + p.repository if p.repository else ''}: {t} ({why})"
+        for p in a.pairs
+        for t, why in p.dropped.items()
+    ] + [
+        f"- {c.condition}, {c.dataset}: task {t} has no graded trial ({why})"
+        for c in a.cells
+        for t, why in c.ungraded.items()
+    ]
+    if listed:
+        lines += [
+            "Tasks without a graded trial or left out of a pair (a valid comparison has none of the first):",
+            "",
+            *listed[:60],
+        ]
+        if len(listed) > 60:
+            lines.append(f"- ... and {len(listed) - 60} more (see the JSON)")
+        lines.append("")
+    if a.notes:
+        lines += ["Notes:", "", *[f"- {n}" for n in a.notes], ""]
+    if a.windows:
+        lines += [
+            "Monitor: completion requests started in each run window (concurrent runs on a server overlap):",
+            "",
+            *_table(
+                ["Run", "Requests", "Prompt tok", "Completion tok", "Request s med / p95", "In flight med"],
+                [
+                    [
+                        w.run, w.n_requests, w.prompt_tokens, w.completion_tokens,
+                        f"{_num(w.request_median_s)} / {_num(w.request_p95_s)}",
+                        _num(w.in_flight_median, ".0f"),
+                    ]
+                    for w in a.windows
+                ],
+            ),
+            "",
+        ]  # fmt: skip
+    lines += [
+        "Strata (datasets) are never pooled. `n/a`: a trial did not report it, or the run is still open.",
+        "A run that did not complete is shown with its status; its wall time ends where it stopped.",
+        "GPU-s / solved is the run's wall time times GPUs over solved trials (shared: split over concurrent",
+        "runs); USD / solved needs every trial to report a cost.",
         "",
     ]
     return "\n".join(lines)
