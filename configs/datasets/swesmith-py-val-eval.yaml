@@ -1,17 +1,20 @@
 name: swesmith-py-val-eval
-version: sha256:e693ae89ed05
+version: sha256:4ef9cb40b03c
 source:
   type: local
   path: "${AGENTLAB_EXPERIMENTS_DIR}/datasets/out-final/swesmith-py"
 split: validation
 license: MIT
 redistributable: false
-notes: '68 tasks of 5 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
+notes: '63 tasks of 5 repositories, chosen by agentlab.training.selection (eval, seed 20261202, rule {''per_repo'':
   15, ''max_repos'': None, ''excluded'': 385, ''unrecorded_ids_skipped'': 0, ''excluded_repositories'': [''agronholm/typeguard'',
   ''davidhalter/parso'', ''hukkin/tomli'', ''jd/tenacity'', ''mahmoud/boltons'', ''pudo/dataset'', ''pygments/pygments'',
-  ''pyparsing/pyparsing'']}); selection hash sha256:e693ae89ed05b182b38e6162cce8466ca3428f766b612ef56e3d687cf55792a5,
-  split file hash sha256:27338f7171333f6eb7971b4008b01461096a3e305f7e2d3b5a49a0ab383ac312. Part of swesmith-py-train;
-  the directory is not in git.'
+  ''pyparsing/pyparsing''], ''blank_instructions_removed'': [''gweis__isodate-17cb25eb-combine_module__1430xaom'',
+  ''gweis__isodate-17cb25eb-func_basic__u55s6a6t'', ''python-openxml__python-docx-0cf6d71f-combine_module__zropce2i'',
+  ''python-openxml__python-docx-0cf6d71f-func_basic__4eto1z41'', ''python-openxml__python-docx-0cf6d71f-func_basic__do9hvynz''],
+  ''removed_from'': ''sha256:e693ae89ed05b182b38e6162cce8466ca3428f766b612ef56e3d687cf55792a5''}); selection hash
+  sha256:4ef9cb40b03c1fa56ef2f1cddac6884cdb284cec27aaaa10a222db3de8f119b5, split file hash sha256:27338f7171333f6eb7971b4008b01461096a3e305f7e2d3b5a49a0ab383ac312.
+  Part of swesmith-py-train; the directory is not in git.'
 task_names:
 - datamade__usaddress-a42a8f0c-func_basic__nnibebxs
 - datamade__usaddress-a42a8f0c-combine_file__sjv6rfix
@@ -27,25 +30,20 @@ task_names:
 - gweis__isodate-17cb25eb-combine_module__arykhiz0
 - gweis__isodate-17cb25eb-func_basic__x2ojamlj
 - gweis__isodate-17cb25eb-func_basic__8z7497j9
-- gweis__isodate-17cb25eb-func_basic__u55s6a6t
 - gweis__isodate-17cb25eb-lm_rewrite__r6yaixnu
 - gweis__isodate-17cb25eb-func_pm_remove_cond__ge0ifatb
 - gweis__isodate-17cb25eb-func_pm_remove_cond__3q2lsszu
-- gweis__isodate-17cb25eb-combine_module__1430xaom
 - gweis__isodate-17cb25eb-combine_module__j1opopfu
 - gweis__isodate-17cb25eb-func_basic__ydtogylj
 - gweis__isodate-17cb25eb-combine_module__y86nqtvo
 - gweis__isodate-17cb25eb-combine_file__ru8x6s7s
-- python-openxml__python-docx-0cf6d71f-func_basic__4eto1z41
 - python-openxml__python-docx-0cf6d71f-func_basic__luu7ej31
 - python-openxml__python-docx-0cf6d71f-func_pm_ctrl_shuffle__mbbwkxnl
 - python-openxml__python-docx-0cf6d71f-func_pm_ctrl_shuffle__0own8xx8
 - python-openxml__python-docx-0cf6d71f-func_basic__nh3pbov7
 - python-openxml__python-docx-0cf6d71f-func_basic__b3pdz8nq
 - python-openxml__python-docx-0cf6d71f-func_pm_ctrl_shuffle__jkxyoahu
-- python-openxml__python-docx-0cf6d71f-func_basic__do9hvynz
 - python-openxml__python-docx-0cf6d71f-func_basic__pz5dezd0
-- python-openxml__python-docx-0cf6d71f-combine_module__zropce2i
 - python-openxml__python-docx-0cf6d71f-combine_file__htxprn41
 - python-openxml__python-docx-0cf6d71f-func_pm_ctrl_shuffle__nlra9e5p
 - python-openxml__python-docx-0cf6d71f-func_basic__16cc608o
@@ -81,4 +79,4 @@ task_names:
 - weaveworks__grafanalib-5c3b17ed-func_basic__j5mzihda
 - weaveworks__grafanalib-5c3b17ed-func_basic__zob0phhn
 - weaveworks__grafanalib-5c3b17ed-func_basic__kiox5g79
-tasks_hash: sha256:7593482fc71472ea7e45343de70c955d85443c3c01ca4f204dfd90efa3e3fbeb
+tasks_hash: sha256:488afd87c5a1832e5f159bfd5522c5f7ee999dfd562d38bc9df847424ad031fe

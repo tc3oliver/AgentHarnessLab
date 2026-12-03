@@ -36,7 +36,9 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 
 from agent_harness_lab.training.grpo import (
     RewardLedger,
+    StepClock,
     ledgered,
+    log_step,
     run1_from_env,
     stop_reason,
     verifier_reward,
@@ -105,6 +107,7 @@ class PlanStop(TrainerCallback):
     def __init__(self, out):
         self.out, self.started = out, time.monotonic()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
+        self.clock = StepClock()  # step time per step, and a warning for a slow one (log only, never a stop)
 
     def on_step_begin(self, args, state, control, **kwargs):
         self._step_start = time.monotonic()
@@ -133,7 +136,9 @@ class PlanStop(TrainerCallback):
 
     def on_step_end(self, args, state, control, **kwargs):
         if self._step_start is not None:
-            self.longest_step_s = max(self.longest_step_s, time.monotonic() - self._step_start)
+            step_s = time.monotonic() - self._step_start
+            self.longest_step_s = max(self.longest_step_s, step_s)
+            log_step(self.clock, self.out, state.global_step, step_s)  # never raises
         self._check(state, control)
 
 
@@ -144,7 +149,11 @@ def write_history(trainer, out):
 
 def main() -> None:
     server, split, out = sys.argv[1], sys.argv[2], sys.argv[3]
-    ledger = RewardLedger(os.path.join(out, "STOP_INFRA"), log_file=os.path.join(out, "rollouts.jsonl"))
+    ledger = RewardLedger(
+        os.path.join(out, "STOP_INFRA"),
+        log_file=os.path.join(out, "rollouts.jsonl"),
+        step_limit=RUN.agent_step_limit,
+    )
     os.makedirs(out, exist_ok=True)
     make = partial(
         HarborSessionFactory,

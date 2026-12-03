@@ -183,6 +183,25 @@ def unrecorded_ids(config: DatasetConfig, task_ids: Iterable[str]) -> frozenset[
     return frozenset(found)
 
 
+def blank_instruction(path: Path) -> bool:
+    """Whether a task's `instruction.md` is missing, unreadable or only whitespace (fail closed)."""
+    try:
+        return not path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return True
+
+
+def blank_instructions(config: DatasetConfig, task_ids: Iterable[str]) -> frozenset[str]:
+    """Tasks whose instruction is blank: the agent would get no task, and OpenEnv looks tasks up by
+    instruction text, so such tasks collide. 8,144 of the built SWE-smith-py tasks are like that
+    (`prepare.py` now leaves them out, but the built directories still hold them). Only a local source is
+    read; `stage` checks any source."""
+    if not isinstance(config.source, LocalSource):
+        return frozenset()
+    root = Path(config.source.resolved_path())
+    return frozenset(t for t in task_ids if blank_instruction(root / t / "instruction.md"))
+
+
 def sample(
     kind: Literal["eval", "pool"],
     config: DatasetConfig,
@@ -194,6 +213,7 @@ def sample(
     max_repos: int | None = None,
     exclude: frozenset[str] = frozenset(),
     include_unrecorded: bool = False,
+    include_blank: bool = False,
     exclude_repositories: Iterable[str] = (),
 ) -> Selection:
     check_split(config, split)
@@ -207,7 +227,8 @@ def sample(
     if left_out:
         exclude = exclude | {t for t in half.task_ids if repository_of(t, half.repositories) in left_out}
     skipped = frozenset() if kind == "eval" or include_unrecorded else unrecorded_ids(config, half.task_ids)
-    exclude = exclude | skipped
+    blank = frozenset() if kind == "eval" or include_blank else blank_instructions(config, half.task_ids)
+    exclude = exclude | skipped | blank
     chosen = choose(
         half.task_ids, half.repositories, seed=seed, per_repo=per_repo, max_repos=max_repos, exclude=exclude
     )
@@ -219,6 +240,8 @@ def sample(
         "excluded": len(exclude),
         "unrecorded_ids_skipped": len(skipped),
     }
+    if blank:  # recorded only when used, so selections without blank tasks keep their hash
+        rule["blank_instructions_skipped"] = len(blank)
     if left_out:  # recorded only when used, so selections without it keep their hash
         rule["excluded_repositories"] = left_out
     return _selection(kind, config, split, part, seed, rule, chosen)
@@ -358,10 +381,21 @@ def stage(
             raise ConfigError(
                 f"selection {selection.hash[:19]} is not of dataset '{config.name}' as its config pins it"
             )
+    loaded_sources = [LocalDataset().load(dataset_for(config, selection)) for config, selection in sources]
+    blank = [
+        t.task_id
+        for loaded in loaded_sources
+        for t in loaded.tasks
+        if blank_instruction(t.path / "instruction.md")
+    ]
+    if blank:
+        raise ConfigError(
+            f"{len(blank)} selected tasks have a blank instruction.md and are not staged "
+            f"(OpenEnv looks tasks up by instruction text): {', '.join(blank[:5])}"
+        )
     out.mkdir(parents=True, exist_ok=False)
     names: list[str] = []
-    for config, selection in sources:
-        loaded = LocalDataset().load(dataset_for(config, selection))
+    for (_, selection), loaded in zip(sources, loaded_sources, strict=True):
         by_id = {t.task_id: t for t in loaded.tasks}
         for task_id in selection.task_ids:
             task = by_id[task_id]
@@ -423,6 +457,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 action="store_true",
                 help="also draw tasks whose inexact test ids have no recorded nodeids (default: skip them)",
             )
+            p.add_argument(
+                "--include-blank",
+                action="store_true",
+                help="also draw tasks whose instruction.md is blank (default: skip them); reproduces a "
+                "pool drawn before that guard, such as the SWE-smith pool f99992fc",
+            )
         p.add_argument("--out", type=Path, required=True, help="selection file")
         if name == "eval":
             p.add_argument(
@@ -477,6 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_repos=args.max_repos or None,
                 exclude=exclude,
                 include_unrecorded=getattr(args, "include_unrecorded", False),
+                include_blank=getattr(args, "include_blank", False),
                 exclude_repositories=repos_out,
             )
             selection.write(args.out)

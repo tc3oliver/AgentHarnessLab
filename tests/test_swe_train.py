@@ -102,6 +102,41 @@ def test_repository_of() -> None:
     assert repository_of("getmoto/moto") == "getmoto/moto"
 
 
+def test_a_missing_or_blank_problem_statement_is_empty() -> None:
+    empty = prepare().empty_statement
+    assert empty("") and empty("   \n\t ") and empty(None) and empty(float("nan"))
+    assert not empty("Fix the bug.") and not empty("  x  ")
+
+
+def test_select_leaves_out_tasks_with_an_empty_problem_statement_and_counts_them(tmp_path: Path) -> None:
+    """Not covered in CI without pandas and pyarrow: skipped there."""
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("pyarrow")
+    module = prepare()
+    (tmp_path / "data").mkdir()
+    frame = pd.DataFrame(
+        {
+            "instance_id": ["a__x-1", "a__x-2", "a__x-3", "a__x-4", "b__y-1"],
+            "repo": ["a/x", "a/x", "a/x", "a/x", "b/y"],
+            "patch": ["diff --git a/src/x.py b/src/x.py\n--- a/src/x.py\n+++ b/src/x.py\n"] * 5,
+            "FAIL_TO_PASS": [["tests/test_x.py::t"]] * 5,
+            "PASS_TO_PASS": [[]] * 5,
+            "problem_statement": ["Fix it.", "", "  \n ", None, "Fix that too."],
+        }
+    )
+    frame.to_parquet(tmp_path / "data" / "train.parquet")
+    ids, counts = module.select(tmp_path, {"b/y": "copyleft"}, None)
+    assert ids == ["a__x-1"]
+    assert counts["excluded:empty_problem_statement"] == 3 and counts["excluded:copyleft"] == 1
+    assert counts["kept"] == 1  # an excluded repository's task is counted under its own reason only
+    with pytest.raises(SystemExit, match="problem statement is empty"):
+        module.write_task(
+            tmp_path / "out", "t", toml="", problem="  ", dockerfile="", config={}, restore={},
+            solution_name="solution.diff", solution="", solve="",
+        )  # fmt: skip
+    assert not (tmp_path / "out" / "t").exists()  # nothing is written for it
+
+
 def test_sample_takes_one_task_per_repository_deterministically() -> None:
     """Not covered in CI: pandas is not a project dependency, so this is skipped there."""
     pd = pytest.importorskip("pandas")

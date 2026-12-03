@@ -33,6 +33,7 @@ def test_the_pre_registered_values() -> None:
     run = Run1()
     assert (run.lora_rank, run.lora_alpha, run.num_generations) == (32, 64, 8)
     assert run.max_context == 65536 and run.wall_limit_s == 7200
+    assert run.agent_step_limit == 64 and run.duration_stop_frac == 0.5  # plan Amendment 5
     args = run.trl_args()
     assert args["top_p"] == 1.0 and args["top_k"] == -1  # full-vocabulary sampling, as the pilot
     assert (
@@ -363,7 +364,7 @@ def test_the_factory_forwards_what_trl_uses_and_survives_pickling(tmp_path: Path
 def test_the_plan_runs_16_rollouts_and_stops_when_they_are_slow() -> None:
     run = Run1()
     assert run.max_concurrent_rollouts == 16
-    limit = run.duration_stop_frac * run.agent_timeout_sec  # 300 s
+    limit = run.duration_stop_frac * run.agent_timeout_sec  # 600 s
     slow = [step(i, **{"rollout/duration_s": limit + 1}) for i in range(3)]
     assert "median rollout duration" in (stop_reason(slow) or "")
     assert stop_reason(slow[:2]) is None  # needs the whole window
@@ -678,6 +679,42 @@ def test_the_s0_gate_asks_the_engine_for_the_adapter_and_one_reply() -> None:
     assert "failed" in gate.check_engine(url, "k", "policy-1")[0]  # nothing listens any more
 
 
+class StubEngine:
+    """A stand-in for the engine's `/v1/models`: the run script reads it before it looks at the GPUs."""
+
+    def __init__(self, models: list[str]) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        self.models = models
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                assert (
+                    self.headers["Authorization"] == "Bearer k"
+                )  # the key goes in a header, not on a command line
+                data = json.dumps({"data": [{"id": m} for m in owner.models]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def __enter__(self) -> "StubEngine":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def s0_plan(tmp_path: Path, concurrency: int) -> str:
     path = tmp_path / f"s0-plan-{concurrency}.json"
     path.write_text(json.dumps({"plan": {"max_concurrent_rollouts": concurrency}, "overrides": {}}))
@@ -735,9 +772,9 @@ def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_
     )
     record = json.loads((tmp_path / "exp/out/name/serving.json").read_text())
     assert record["args"] == default_logprobs and "VLLM_API_KEY" not in json.dumps(record)
-    same_gpu = run_script(
-        tmp_path, {"SMOKE": "1"}, inspect_json=inspected(GOOD_ARGS, devices=("renderD128",))
-    )
+    on_trainer_gpu = inspected(GOOD_ARGS, devices=("renderD128",))
+    with StubEngine(["Qwen/Qwen3.8-27B"]) as engine:
+        same_gpu = run_script(tmp_path, {"SMOKE": "1", "ENGINE_URL": engine.url}, inspect_json=on_trainer_gpu)
     assert same_gpu.returncode == 2 and "is the engine's GPU" in same_gpu.stderr
 
 
@@ -801,3 +838,212 @@ def test_a_rejected_capture_leaves_its_reason_and_harness_in_the_rollout_log(tmp
     assert "2 agent conversation roots" in rejected["error"]
     assert rejected["finding"].startswith("[FATAL multi_root_agent_capture]")
     assert graded["harness"] == "pi" and "error" not in graded and "finding" not in graded
+
+
+def test_a_training_run_is_refused_while_the_engine_still_serves_a_policy_adapter(tmp_path: Path) -> None:
+    models = ["Qwen/Qwen3.8-27B", "pi-adapted", "trl-policy-v2", "trl-policy-v1"]
+    assert grpo.stale_policy_adapters(models) == ["trl-policy-v1", "trl-policy-v2"]
+    assert grpo.stale_policy_adapters(models[:2]) == []
+    with StubEngine([*models[:2], "trl-policy-v1"]) as engine:
+        env = {"SMOKE": "1", "ENGINE_URL": engine.url}
+        stale = run_script(tmp_path, env, inspect_json=inspected(GOOD_ARGS))
+        assert stale.returncode == 2 and "already serves trl-policy-v1" in stale.stderr
+        engine.models = models[:2]  # a restarted engine
+        fresh = run_script(tmp_path, env, inspect_json=inspected(GOOD_ARGS))
+        assert "already serves" not in fresh.stderr  # it goes on to the GPU checks
+    down = run_script(tmp_path, {"SMOKE": "1", "ENGINE_URL": engine.url}, inspect_json=inspected(GOOD_ARGS))
+    assert down.returncode == 2 and "cannot read /v1/models" in down.stderr
+
+
+def test_the_openenv_server_admits_at_least_the_rollouts_in_flight(tmp_path: Path) -> None:
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    fake = venv / "bin/python"
+    fake.write_text('#!/bin/bash\necho "MAX_CONCURRENT_ENVS=$MAX_CONCURRENT_ENVS"\n')
+    fake.chmod(0o755)
+
+    def serve(**extra: str) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": "/usr/bin:/bin", "VENV": str(venv), "AGENTLAB_API_KEY": "k", **extra}
+        return subprocess.run(  # noqa: S603
+            ["bash", str(ROOT / "scripts/rl/serve_openenv.sh"), str(tmp_path)],  # noqa: S607
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    default = serve()
+    assert (
+        default.returncode == 0 and default.stdout.strip() == "MAX_CONCURRENT_ENVS=20"
+    )  # OpenEnv's own is 4
+    assert serve(MAX_CONCURRENT_ENVS="32").stdout.strip() == "MAX_CONCURRENT_ENVS=32"
+    assert serve(MAX_CONCURRENT_ENVS="16").stdout.strip() == "MAX_CONCURRENT_ENVS=16"
+    low = serve(MAX_CONCURRENT_ENVS="4")
+    assert low.returncode == 2 and "admits only that many" in low.stderr
+    assert serve(MAX_CONCURRENT_ENVS="many").returncode == 2
+
+
+GRADED_EXIT = "[WARN] agent exited non-zero after a graded run: "
+
+
+def result_of(**fields: object) -> SimpleNamespace:
+    return SimpleNamespace(rewards={"reward": 1.0, "forbidden": 0.0, "suspicious": 0.0}, **fields)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({}, "done"),
+        ({"findings": ["[WARN] other"], "budget_stop_count": 0}, "done"),
+        ({"budget_stop_count": 1}, "call_limit"),
+        (
+            {
+                "budget_stop_count": 1,
+                "findings": ["[WARN] context_budget_exhausted: upstream returned 400: maximum"],
+            },
+            "context_limit",
+        ),
+        ({"exception_type": "AgentTimeoutError", "error": "timed out"}, "agent_timeout"),
+        (
+            {"findings": ["[WARN] agent exited non-zero after a graded run: AgentTimeoutError: timed out"]},
+            "agent_timeout",
+        ),
+        ({"exception_type": "RuntimeError"}, "agent_error"),
+        ({"findings": ["[WARN] agent exited non-zero after a graded run: RuntimeError: x"]}, "agent_error"),
+        # words an agent could write are not tags: only the fixed beginnings of OpenEnv's own findings count
+        (
+            {"findings": ["[WARN] other: the agent printed AgentTimeoutError and context_budget_exhausted"]},
+            "done",
+        ),
+        ({"findings": ["noise [WARN] context_budget_exhausted: x"]}, "done"),
+        (
+            {
+                "findings": [
+                    "[WARN] agent exited non-zero after a graded run: RuntimeError: AgentTimeoutError"
+                ]
+            },
+            "agent_error",
+        ),
+        ({"exception_type": "NotAnAgentTimeoutError"}, "agent_error"),
+        # the timeout wins over a budget stop: the agent was cut off by the clock whatever the proxy said
+        ({"exception_type": "AgentTimeoutError", "budget_stop_count": 1}, "agent_timeout"),
+    ],
+)
+def test_a_rollout_says_why_its_agent_stopped(fields: dict[str, object], expected: str) -> None:
+    assert grpo.ended_on(result_of(**fields)) == expected
+    assert expected in grpo.ENDED_ON
+
+
+def test_the_rollout_log_records_how_each_rollout_ended(tmp_path: Path) -> None:
+    class Factory:
+        model = "m"
+
+        def __init__(self, results: list[SimpleNamespace]) -> None:
+            self.results = list(results)
+
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = FakeSession("ok")
+            session.result = self.results.pop(0)
+            return session
+
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    context = result_of(
+        budget_stop_count=1, n_turns=33, wall_s=412.34, findings=["[WARN] context_budget_exhausted: x"]
+    )
+    factory = grpo.ledgered(lambda: Factory([context, result_of(n_turns=12, wall_s=80.0)]), ledger)
+    rollout(factory)
+    rollout(factory)
+    first, second = [json.loads(line) for line in log.read_text().splitlines()]
+    assert first["status"] == "graded" and first["ended_on"] == "context_limit"
+    assert (first["n_turns"], first["budget_stops"], first["wall_s"]) == (33, 1, 412.3)
+    assert (
+        second["ended_on"] == "done" and "budget_stops" not in second
+    )  # a value the result lacks is left out
+    counts = grpo.ended_on_counts(grpo.read_rows(log))
+    assert counts == {"context_limit": 1, "done": 1}
+    assert (
+        grpo.ended_on_counts([{"status": "closed"}, {"ended_on": "unknown"}]) == {}
+    )  # rows without a known reason
+
+
+def test_a_rollout_that_never_reached_verify_still_says_how_it_ended(tmp_path: Path) -> None:
+    class Factory(FakeFactory):
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = super().create(prompt, seed, episode_id)
+            session.result.budget_stop_count = 1
+            return session
+
+    log = tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), log_file=str(log))
+    factory = grpo.ledgered(lambda: Factory(["reject"]), ledger)
+    rollout(factory, verify=False)
+    row = json.loads(log.read_text())
+    assert row["status"] == "no_verify" and row["ended_on"] == "call_limit"
+
+
+def test_a_slow_step_is_warned_about_and_nothing_stops() -> None:
+    clock = grpo.StepClock()
+    line, warning = clock.record(1, 140.0)
+    assert line == "step 1: step_s=140.0" and warning is None  # nothing to compare with yet
+    line, warning = clock.record(2, 150.0)
+    assert "median_so_far=140.0" in line and warning is None
+    line, warning = clock.record(3, 1971.0)  # S0's step 3: one hung tool call
+    assert "step_s=1971.0" in line and "median_so_far=145.0" in line
+    assert warning is not None and "more than 2 times the median 145 s" in warning
+    _, warning = clock.record(4, 290.0)  # exactly twice the median of 150 (140, 150, 1971): not more
+    assert warning is None
+    assert clock.seconds == [140.0, 150.0, 1971.0, 290.0]
+
+
+def test_the_trainer_script_logs_step_times_and_how_rollouts_ended() -> None:
+    text = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    for needed in ("StepClock()", "log_step(", "step_limit=RUN.agent_step_limit"):
+        assert needed in text, needed
+    # the clock is used inside `log_step`; the callback itself only logs and never stops on it
+    assert "should_training_stop" in text and "clock.record(" not in text
+
+
+def test_a_rollout_that_used_all_its_calls_is_a_call_limit_rollout() -> None:
+    assert grpo.ended_on(result_of(n_turns=64), 64) == "call_limit"
+    assert grpo.ended_on(result_of(n_turns=70), 64) == "call_limit"
+    assert grpo.ended_on(result_of(n_turns=63), 64) == "done"
+    assert grpo.ended_on(result_of(n_turns=64)) == "done"  # no limit known: the budget stop alone decides
+    assert grpo.ended_on(result_of(n_turns=64, exception_type="AgentTimeoutError"), 64) == "agent_timeout"
+
+    class Factory(FakeFactory):
+        def create(self, prompt: object, seed: int = 0, episode_id: str = "") -> FakeSession:
+            session = super().create(prompt, seed, episode_id)
+            session.result.n_turns = 40
+            return session
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "rollouts.jsonl"
+        ledger = grpo.RewardLedger(str(Path(tmp) / "S"), log_file=str(log), step_limit=40)
+        rollout(grpo.ledgered(lambda: Factory(["ok"]), ledger))
+        assert json.loads(log.read_text())["ended_on"] == "call_limit"
+
+
+def test_logging_a_step_never_stops_training(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    clock = grpo.StepClock()
+    rows = [{"status": "graded", "ended_on": "done"}, {"status": "graded", "ended_on": "context_limit"}]
+    (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with caplog.at_level("INFO"):
+        grpo.log_step(clock, str(tmp_path), 1, 140.0)
+        grpo.log_step(clock, str(tmp_path), 2, 500.0)  # more than twice the median of one: a warning
+    assert "step 2: step_s=500.0" in caplog.text and "more than 2 times the median 140 s" in caplog.text
+    assert "{'context_limit': 1, 'done': 1}" in caplog.text
+    lines = [json.loads(x) for x in (tmp_path / "step_times.jsonl").read_text().splitlines()]
+    assert [(x["step"], x["slow"]) for x in lines] == [(1, False), (2, True)]
+    assert lines[1]["ended_on"] == {"context_limit": 1, "done": 1}
+    # the write fails (the directory is gone): logged with its traceback, nothing raised
+    caplog.clear()
+    grpo.log_step(clock, str(tmp_path / "gone"), 3, 120.0)
+    assert "could not log the step time (training goes on)" in caplog.text
+    assert any(record.exc_info for record in caplog.records)
+    # and a clock that breaks does not either
+    caplog.clear()
+    grpo.log_step(None, str(tmp_path), 4, 1.0)  # type: ignore[arg-type]
+    assert "could not log the step time" in caplog.text
