@@ -23,6 +23,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 from functools import partial
 from urllib.parse import urlsplit
@@ -37,6 +38,7 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 from agent_harness_lab.training.grpo import (
     RewardLedger,
     StepClock,
+    CONCURRENCY_DELAY_S,
     concurrency_report,
     ledgered,
     log_step,
@@ -111,6 +113,7 @@ class PlanStop(TrainerCallback):
         self.out, self.started = out, time.monotonic()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
         self.step_ends = {}  # step -> epoch end time, for the in-flight check
+        self.concurrency_reported, self._concurrency_lock = False, threading.Lock()
         self.clock = StepClock()  # step time per step, and a warning for a slow one (log only, never a stop)
 
     def on_step_begin(self, args, state, control, **kwargs):
@@ -138,10 +141,18 @@ class PlanStop(TrainerCallback):
     def on_log(self, args, state, control, logs=None, **kwargs):
         self._check(state, control)
 
-    def _report_concurrency(self, step_ends):
-        """Amendment 8's check, once, at the end of step 3: from `rollouts.jsonl`, never raises."""
+    def _report_concurrency(self):
+        """Amendment 8's check, once: the peak in flight between the end of step 1 and the end of step 3, read from
+        `rollouts.jsonl` late enough (step 4 ends, or 460 s after step 3) to count the rollouts that were still
+        running at the end of step 3. Never raises."""
+        with self._concurrency_lock:
+            if self.concurrency_reported or 1 not in self.step_ends or 3 not in self.step_ends:
+                return
+            self.concurrency_reported = True
         try:
-            found = in_flight(read_rows(os.path.join(self.out, "rollouts.jsonl")), step_ends[1], step_ends[3])
+            found = in_flight(
+                read_rows(os.path.join(self.out, "rollouts.jsonl")), self.step_ends[1], self.step_ends[3]
+            )
             if found is None:
                 logging.warning(
                     "no rollout with a start and end time between steps 1 and 3 in rollouts.jsonl"
@@ -156,10 +167,14 @@ class PlanStop(TrainerCallback):
         if self._step_start is not None:
             step_s = time.monotonic() - self._step_start
             self.longest_step_s = max(self.longest_step_s, step_s)
-            log_step(self.clock, self.out, state.global_step, step_s)  # never raises
-            self.step_ends[state.global_step] = time.time()
-            if state.global_step == 3 and 1 in self.step_ends:
-                self._report_concurrency(self.step_ends)
+            self.step_ends[state.global_step] = end_time = time.time()
+            log_step(self.clock, self.out, state.global_step, step_s, end_time)  # never raises
+            if state.global_step == 3:
+                timer = threading.Timer(CONCURRENCY_DELAY_S, self._report_concurrency)
+                timer.daemon = True
+                timer.start()
+            elif state.global_step == 4:
+                self._report_concurrency()
         self._check(state, control)
 
 

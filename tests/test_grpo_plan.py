@@ -586,10 +586,14 @@ def test_the_concurrency_check_script_reads_the_plan_step_times_and_rollouts(tmp
     assert run().returncode == 2  # no plan.json: never falls back to GA 1
     plan = replace(Run1(), gradient_accumulation_steps=6).as_dict()
     (tmp_path / "plan.json").write_text(json.dumps({"plan": plan, "overrides": {}}))
-    (tmp_path / "step_times.jsonl").write_text(json.dumps({"step": 1, "time": 1000.0}) + "\n")
+    (tmp_path / "step_times.jsonl").write_text(json.dumps({"step": 1, "end_time": 1000.0}) + "\n")
     (tmp_path / "rollouts.jsonl").write_text("")
     assert run().returncode == 2  # not at step 3
-    steps = [{"step": 1, "time": 1000.0}, {"step": 2, "time": 1100.0}, {"step": 3, "time": 1200.0}]
+    steps = [
+        {"step": 1, "end_time": 1000.0},
+        {"step": 2, "end_time": 1100.0},
+        {"step": 3, "end_time": 1200.0},
+    ]
     (tmp_path / "step_times.jsonl").write_text("\n".join(json.dumps(r) for r in steps) + "\n")
     few = [{"time": 1150.0, "wall_s": 100.0} for _ in range(8)]
     (tmp_path / "rollouts.jsonl").write_text("\n".join(json.dumps(r) for r in few) + "\n")
@@ -1117,12 +1121,16 @@ def test_logging_a_step_never_stops_training(tmp_path: Path, caplog: pytest.LogC
     (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     with caplog.at_level("INFO"):
         grpo.log_step(clock, str(tmp_path), 1, 140.0)
-        grpo.log_step(clock, str(tmp_path), 2, 500.0)  # more than twice the median of one: a warning
+        grpo.log_step(
+            clock, str(tmp_path), 2, 500.0, end_time=1234.56
+        )  # more than twice the median of one: a warning
     assert "step 2: step_s=500.0" in caplog.text and "more than 2 times the median 140 s" in caplog.text
     assert "{'context_limit': 1, 'done': 1}" in caplog.text
     lines = [json.loads(x) for x in (tmp_path / "step_times.jsonl").read_text().splitlines()]
     assert [(x["step"], x["slow"]) for x in lines] == [(1, False), (2, True)]
     assert lines[1]["ended_on"] == {"context_limit": 1, "done": 1}
+    assert lines[1]["end_time"] == 1234.6 and lines[0]["end_time"] > 1e9  # epoch seconds, the check's window
+    assert grpo.CONCURRENCY_DELAY_S == 460.0
     # the write fails (the directory is gone): logged with its traceback, nothing raised
     caplog.clear()
     grpo.log_step(clock, str(tmp_path / "gone"), 3, 120.0)

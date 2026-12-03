@@ -408,6 +408,9 @@ MIN_PEAK_IN_FLIGHT = 12
 reach this, or the generator is not keeping two groups running (TRL sets the allowance after each step from
 that step's tokens, and step 1 runs on the larger initial allowance, so it is left out)."""
 RESTART_GRAD_ACCUM = 8
+CONCURRENCY_DELAY_S = 460.0
+"""The check reads `rollouts.jsonl` when step 4 ends or this long after step 3 ends, whichever comes first: a
+rollout is logged when it finishes, so the ones running at the end of step 3 need time to be counted."""
 
 
 def in_flight(rows: Iterable[Mapping[str, Any]], start: float, end: float) -> tuple[int, float] | None:
@@ -453,10 +456,11 @@ def concurrency_report(peak: int, mean: float, run: Run1) -> tuple[str, bool]:
     return line, low
 
 
-def log_step(clock: StepClock, out: str, step: int, step_s: float) -> None:
+def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: float | None = None) -> None:
     """Log step N's time, the median so far, a warning for a slow step and how the rollouts so far ended
-    (from `rollouts.jsonl`), and append a line to `step_times.jsonl`. Whatever goes wrong here (a full disk,
-    a cut-short file) is logged and swallowed: this is bookkeeping and must never stop a training run."""
+    (from `rollouts.jsonl`), and append a line to `step_times.jsonl` with the step's `end_time` (epoch seconds).
+    Whatever goes wrong here (a full disk, a cut-short file) is logged and swallowed: this is bookkeeping and
+    must never stop a training run."""
     try:
         line, warning = clock.record(step, step_s)
         logging.info("%s", line)
@@ -469,7 +473,7 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float) -> None:
         logging.info("step %s: rollouts so far ended on %s", step, ended or "no recorded reason yet")
         row = {
             "step": step,
-            "time": round(time.time(), 1),
+            "end_time": round(end_time or time.time(), 1),
             "step_s": round(step_s, 1),
             "slow": bool(warning),
             "ended_on": ended,
