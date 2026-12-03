@@ -62,6 +62,12 @@ class Run1:
     """Rollouts in flight at once: the 16 that the plan's throughput and the shared GPU allow (S0 checks
     timeouts and the vLLM queue at this value). What one optimiser step consumes is TRL's business (the
     pilot's steps took 51 to 68 rollouts of 15 to 30 groups); step time is measured in the smoke stage."""
+    gradient_accumulation_steps: int = 1
+    """Micro-batches (each a packed row of up to `max_context` tokens) per optimiser step. It also sets how
+    far the generator may run ahead of the trainer: TRL's token allowance is
+    `max(max_staleness, 1) * this * max_context` (`docs/RL_GUIDE.md`, "Why S3 ran one group at a time").
+    The pre-registered 1 keeps one group (8 rollouts of about 25k tokens) in flight; 4 lets two groups, the
+    16 `max_concurrent_rollouts`, run. `GRAD_ACCUM` overrides it, 1 to 8."""
     max_steps: int = 40
     """A ceiling: the wall limit normally ends the run first."""
     learning_rate: float = 1e-5
@@ -89,7 +95,7 @@ class Run1:
         """Keyword arguments of `AsyncGRPOConfig` (TRL 1.19.0), apart from paths and the endpoint."""
         return {
             "per_device_train_batch_size": 1,
-            "gradient_accumulation_steps": 1,
+            "gradient_accumulation_steps": self.gradient_accumulation_steps,
             "num_generations": self.num_generations,
             "max_completion_length": self.max_completion_length,
             "max_steps": self.max_steps,
@@ -129,16 +135,20 @@ SMOKE_OVERRIDES = {
     "max_steps": "MAX_STEPS",
     "wall_limit_s": "LIMIT",
     "max_concurrent_rollouts": "MAX_CONCURRENT_ROLLOUTS",
+    "gradient_accumulation_steps": "GRAD_ACCUM",
 }
 """The only fields S0 may change, and the environment variables that carry them. `max_concurrent_rollouts` may
 only be lowered (S0 decides how many rollouts one engine carries; S3 uses that value, see the plan)."""
 LOWER_ONLY = frozenset({"max_concurrent_rollouts"})
 """Overrides that may be set outside the S0 smoke (S3 repeats S0's decision) and may never exceed the plan."""
+BOUNDED = {"gradient_accumulation_steps": (1, 8)}
+"""Overrides with an allowed range (inclusive). `GRAD_ACCUM` is also accepted outside the smoke: a run that
+sets it records it in `plan.json` (`plan.gradient_accumulation_steps`, `overrides`)."""
 
 
 def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
-    """Run1 with the S0 overrides (shortened `max_steps` and `wall_limit_s`, lowered
-    `max_concurrent_rollouts`) and the values that differ from it.
+    """Run1 with the overrides (shortened `max_steps` and `wall_limit_s`, lowered `max_concurrent_rollouts`,
+    `gradient_accumulation_steps` set to 1 to 8) and the values that differ from it.
 
     A variable that is unset, empty or equal to the plan's value changes nothing. The returned dict is what
     was overridden; `run_grpo_swe.sh` refuses it unless `SMOKE=1`, except `max_concurrent_rollouts`, which S3
@@ -151,6 +161,9 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
         raw = environ.get(name)
         if raw:
             value = int(raw)
+            if field in BOUNDED and not BOUNDED[field][0] <= value <= BOUNDED[field][1]:
+                low, high = BOUNDED[field]
+                raise ValueError(f"{name} must be from {low} to {high}, got {value}")
             if value <= 0:
                 raise ValueError(f"{name} must be positive, got {value}")
             if field in LOWER_ONLY and value > getattr(default, field):

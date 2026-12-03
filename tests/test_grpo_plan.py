@@ -132,6 +132,7 @@ def test_the_shell_scripts_parse_and_keep_the_pilot_safeguards(script: str) -> N
             "mem_info_vram_used",
             "TRAIN_RENDER",
             "MAX_CONCURRENT_ROLLOUTS",
+            "-e GRAD_ACCUM",
         ):
             assert needed in text, needed
 
@@ -529,6 +530,26 @@ def test_results_files_tolerate_a_cut_short_last_line(
         grpo.read_rows(path)
 
 
+def test_grad_accum_is_a_bounded_override_that_trl_args_and_plan_json_carry() -> None:
+    assert (
+        Run1().gradient_accumulation_steps == 1 and Run1().trl_args()["gradient_accumulation_steps"] == 1
+    )  # S3's value
+    plan, overrides = grpo.run1_from_env({"GRAD_ACCUM": "4"})
+    assert overrides == {"gradient_accumulation_steps": 4} and plan.gradient_accumulation_steps == 4
+    assert plan.trl_args()["gradient_accumulation_steps"] == 4
+    assert plan.as_dict()["gradient_accumulation_steps"] == 4  # what plan.json holds
+    assert grpo.run1_from_env({"GRAD_ACCUM": "1"}) == (Run1(), {})  # the plan's own value is no override
+    assert grpo.run1_from_env({"GRAD_ACCUM": "8"})[0].gradient_accumulation_steps == 8
+    for bad in ("0", "9", "-1"):
+        with pytest.raises(ValueError, match="from 1 to 8"):
+            grpo.run1_from_env({"GRAD_ACCUM": bad})
+    both, overrides = grpo.run1_from_env({"GRAD_ACCUM": "4", "MAX_CONCURRENT_ROLLOUTS": "8"})
+    assert (
+        set(overrides) == {"gradient_accumulation_steps", "max_concurrent_rollouts"}
+        and both.max_concurrent_rollouts == 8
+    )
+
+
 def test_max_concurrent_rollouts_may_only_be_lowered_and_is_recorded() -> None:
     plan, overrides = grpo.run1_from_env({"MAX_CONCURRENT_ROLLOUTS": "10"})
     assert overrides == {"max_concurrent_rollouts": 10} and plan.max_concurrent_rollouts == 10
@@ -758,6 +779,14 @@ def test_the_run_script_refuses_overrides_and_an_engine_that_does_not_match_the_
     refused = run_script(tmp_path, {"MAX_STEPS": "3"})
     assert refused.returncode == 2 and "SMOKE=1 MAX_STEPS=3 LIMIT=10800" in refused.stderr
     assert run_script(tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "17"}).returncode == 2  # never raised
+    assert run_script(tmp_path, {"GRAD_ACCUM": "9"}).returncode == 2  # 1 to 8 only
+    # GRAD_ACCUM needs no SMOKE=1 either (S3b): it gets as far as the engine
+    ga = run_script(
+        tmp_path,
+        {"GRAD_ACCUM": "4", "MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)},
+        inspect_json=[],
+    )
+    assert ga.returncode == 2 and "cannot read the engine" in ga.stderr
     # lowering concurrency needs no SMOKE=1 (S3 repeats S0's decision): it gets as far as the engine
     no_engine = run_script(
         tmp_path, {"MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)}, inspect_json=[]

@@ -47,7 +47,7 @@ from agent_harness_lab.training.grpo import (
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
 # S0 (the 3-step smoke, docs/plans/swe-grpo-run1.md) shortens the run with MAX_STEPS and LIMIT (wall limit in seconds) and may lower
-# MAX_CONCURRENT_ROLLOUTS; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
+# MAX_CONCURRENT_ROLLOUTS; GRAD_ACCUM (1 to 8) sets the micro-batches per step and the generator's token lead; S3 uses the pre-registered values and the concurrency S0 decided. What is used is printed in the "plan"
 # line and written to <out>/plan.json (with the overrides).
 RUN, OVERRIDES = run1_from_env(os.environ)
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
