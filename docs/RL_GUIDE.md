@@ -127,7 +127,7 @@ The screening (`MODE=screen run_grpo_swe.sh`) is the base policy only, so it nee
 all OpenEnv traffic comes from the OpenEnv server's one address, so sticky routing would send the whole screening to one engine. Instead run
 one OpenEnv server per engine and split the pool in two halves by hash order:
 
-- `ENV_PORT` / `CAPTURE_PORT` (defaults 8200 / 8300) give the second server its own ports (8201 / 8301), `LLM_URL` points each server and
+- `MAX_CONCURRENT_ENVS` (default 20, refused below 16) is how many rollouts an OpenEnv server admits at once; OpenEnv's own default is 4, and with it 16 rollouts in flight fail at once with "rollout produced no capture". `ENV_PORT` / `CAPTURE_PORT` (defaults 8200 / 8300) give the second server its own ports (8201 / 8301), `LLM_URL` points each server and
   its screener at its own engine, and each half has its own staged directory, so overlays and per-rollout task copies do not collide.
   Subnet leases are host-wide file locks, so two servers draw /28s from `trial_subnets` without clashing (16 in flight per engine need 32 /28s each).
 - Each screener writes its own file (`out/screen-s2-a.jsonl`, `-b`); `training.selection band --results` takes both.
@@ -204,7 +204,7 @@ an adapter or the logprob gate fails with MTP, serve without the `--speculative-
 `/adapters/<name>`, which vLLM sees at the same path.
 
 Repeated flags follow argparse: the last one wins (`serve_vllm_rocm.sh` sets `--max-model-len 131072`, the command above appends 65536), and the engine check reads the last. Before training, `run_grpo_swe.sh` reads the engine (`ENGINE_NAME`, default `agentlab-vllm`) with `docker inspect`, writes its image, entrypoint, arguments and render
-nodes (not its environment or mounts; the value of any flag with `key` or `token` in its name is hidden) to `$EXP/out/<name>/serving.json`, and refuses the run if the arguments lack the flags above or `--enable-lora`. It also refuses a
+nodes (not its environment or mounts; the value of any flag with `key` or `token` in its name is hidden) to `$EXP/out/<name>/serving.json`, and refuses the run if the arguments lack the flags above or `--enable-lora`. It also refuses an engine that already serves a `trl-policy-*` adapter (restart the engine between runs: vLLM does not load a name twice) and a
 `TRAIN_RENDER` that holds 1 GB of VRAM or more, or that is the engine's GPU. `MAX_CONCURRENT_ROLLOUTS=<n>` lowers the rollouts in flight (default 16, never raised); S0 decides `n`,
 which goes to `plan.json` with the other overrides. An S3 run (no `SMOKE=1`) must set `S0_PLAN=<S0's plan.json>` and the same `n` in `MAX_CONCURRENT_ROLLOUTS` (even when S0 kept 16, so it is set on purpose); the script refuses it otherwise.
 
