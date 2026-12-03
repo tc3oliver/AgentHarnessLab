@@ -52,8 +52,8 @@ spending GPU-hours on the baseline. The stages and their gates are unchanged; on
 - **Steps 1 / 2 / 3:** loss -0.018 / -0.021 / -0.105 (finite); `sampling_logp_difference/mean` 0.0086 / 0.0063 / 0.0070 (gate 0.02, pilot about 0.007); `importance_sampling_ratio/max` 1.79 / 1.61 / 1.43 (gate 10);
   `fwd_bwd` 70 / 32 / 32 s; weight sync 1.2 to 1.8 s. The adapter was served after step 1 (`trl-policy-v3` and `v4` listed, one request with `v4` returned).
 - **Rollouts:** 56 graded of 64 (the other 8 were closed at the end), 18 solved, 1 agent timeout. Duration 135 to 158 s; model calls 39 on average with the limit at 40, so **almost every rollout reached the 40-call limit**;
-  completion 2.5 to 7.6k tokens per turn; forwarded tokens per rollout 13 to 26k on average, 33.5k at most (limits: 60k median, 250k one rollout). vLLM: 2 to 4 requests running, queue 0, KV cache at most 4%, no preemption.
-  Four of the seven groups scored had zero reward variance and gave no training sample.
+  completion 2.5 to 7.6k tokens per rollout (all turns together); forwarded tokens per rollout 13 to 26k on average, 33.5k at most (limits: 60k median, 250k one rollout). vLLM: 2 to 4 requests running, queue 0, KV cache at most 4%, no preemption.
+  Four of the seven groups scored had zero reward variance and gave no training sample (counted from `rollouts.jsonl`, 56 graded rollouts in groups of 8; `log_history` records only the trained group of each step).
 - **Memory:** 126.3 GB on the trainer GPU in the samples taken (they began after step 1, so step 1's peak is not in them; the pilot saw 132 GB at 64k).
 - **Step 3 took 33 minutes** (`step_s` 1,971 s, 1,934 s of it waiting for rollouts) because **one rollout hung in a tool call until the 1,200 s agent timeout** and its group could not be scored before it ended. In S3 a hung tool call stretches
   a step the same way; the stop condition on median rollout duration does not see it.
