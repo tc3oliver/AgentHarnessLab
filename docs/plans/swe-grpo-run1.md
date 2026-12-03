@@ -1,9 +1,31 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and four times on 2026-12-03, before any training (Amendment 5 after S0) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day and five times on 2026-12-03, before any training (Amendment 5 after S0, Amendment 7 after S2) (see the Amendments below). Status: **planned, not run**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 7, 2026-12-03 (after S2, before S3)
+
+**S2 result.** 127 pool tasks, 3 attempts each, at 64 model calls:
+- 381 rollouts, of which 380 were graded and 1 was an infra error.
+- Solved 39.9% (SWE-Gym half) and 26.1% (SWE-smith half).
+- Median duration 216-262 s, p90 about 460 s.
+- **Band: 21 of 80 SWE-Gym tasks and 18 of 47 SWE-smith tasks, 39 in all, below the floor of 48.** The pre-registered next step
+  is to extend the pool once and screen the extension.
+
+**Decision (lead, under the owner's standing direction of 2026-12-03 to get training results early and put result quality ahead of
+schedule rules):** S3 starts **now on the 39-task band**, and the pool extension runs in parallel without the GPUs.
+- **Why the floor can give way:** the floor of 48 exists so that a 2 h run does not go over the same tasks too often. With 39
+  tasks, each task comes round about 25% more often. That is a smaller risk than spending another 1.5-2 h of screening before any
+  training. The extension's images also come from a shared registry whose anonymous pull quota was exhausted earlier today, so its
+  timing is uncertain.
+- **The extension still runs:** `extend_pool.py` draw and check run in parallel, at low pull rate and without GPUs. Its screening
+  and any band tasks it adds are for a second training run or a continuation; S3 itself is not changed while it runs.
+- **Not changed:** hypotheses, hyperparameters, reward, the band rule (solved at least once, not every time, in at least 3 graded
+  attempts), the S0-fixed concurrency (16), the 2 h wall limit and every stop condition.
+- **How the result is read:** S3's comparisons against base and the reference adapter are unchanged. The report states that the
+  band had 39 tasks, below the planned 48.
 
 ## Amendment 5, 2026-12-03 (after S0, before S2 and S3)
 
