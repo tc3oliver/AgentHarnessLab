@@ -31,3 +31,11 @@ def test_opencode_v2_unchanged_for_reproduction() -> None:
 @pytest.mark.parametrize("name", sorted(p.name for p in CONFIGS.glob("pi*.yaml")))
 def test_pi_configs_load(name: str) -> None:
     assert agent(name, PiHarness)["kwargs"]["version"]
+
+
+def test_pi_reference_8192_passes_max_output_tokens_to_harbors_pi() -> None:
+    kwargs = agent("pi-reference-8192.yaml", PiHarness)["kwargs"]
+    assert kwargs == {"version": "1.5.2", "max_output_tokens": 8192, "max_turns": 100}
+    assert (
+        "max_output_tokens" not in agent("pi-reference.yaml", PiHarness)["kwargs"]
+    )  # the reference is unchanged
