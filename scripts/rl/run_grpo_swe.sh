@@ -70,6 +70,7 @@ if [ "$MODE" = screen ]; then
   DEVICE=(); SCRIPT=screen_swe.py; CONC=${CONCURRENCY:-16}
   [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the GPU more than the baseline plan allows" >&2; exit 2; }
   ARGS=("$ENV_URL" "$STAGED" "/adapters/$NAME_OUT.jsonl" "${ATTEMPTS:-3}" "$CONC")
+  [ -z "${SCREEN_PURPOSE:-}" ] || ARGS=(--purpose "$SCREEN_PURPOSE" "${ARGS[@]}")   # train: the training seam settings, as a band screen for training needs
   [ -z "${SCREEN_HARNESS:-}" ] || ARGS=(--harness "$SCREEN_HARNESS" "${ARGS[@]}")   # screen another harness (opencode-v2); Pi is the default
 else
   DEVICE=(--device /dev/kfd --device "/dev/dri/${TRAIN_RENDER:?render node of the trainer GPU}" --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)")

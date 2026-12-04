@@ -975,6 +975,7 @@ def screening_row(
     harness: str | None = None,
     agent_timeout_sec: float | None = None,
     agent_step_limit: int | None = None,
+    purpose: str | None = None,
 ) -> dict[str, Any]:
     """One results.jsonl row of a screening rollout.
 
@@ -983,8 +984,8 @@ def screening_row(
     without a verdict is an infrastructure error, never a failure: the policy is not blamed for a sandbox that
     did not start. The exit code and the verifier's flags (`forbidden`, `suspicious`, `verifier_failed`) are
     kept as their own columns. `engine` (the endpoint that served the rollout) and `duration_s` (the rollout's
-    wall time) are there so that two engines can be compared. `harness` and the agent limits used
-    (`agent_timeout_sec`, `agent_step_limit`) are added only when given.
+    wall time) are there so that two engines can be compared. `harness`, the agent limits used
+    (`agent_timeout_sec`, `agent_step_limit`) and a non-default `purpose` (`train`) are added only when given.
     """
     outcome = "infra_error" if reward is None else ("solved" if float(reward) >= 1.0 else "failed")
     return {
@@ -999,6 +1000,7 @@ def screening_row(
         **({"harness": harness} if harness is not None else {}),
         **({"agent_timeout_sec": agent_timeout_sec} if agent_timeout_sec is not None else {}),
         **({"agent_step_limit": agent_step_limit} if agent_step_limit is not None else {}),
+        **({"purpose": purpose} if purpose is not None else {}),
     }
 
 

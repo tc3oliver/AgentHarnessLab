@@ -310,3 +310,19 @@ def screen_options(
         timeouts.get(harness, run.agent_timeout_sec),
         steps.get(harness, run.agent_step_limit),
     )
+
+
+def screen_purpose(argv: Sequence[str]) -> tuple[list[str], str]:
+    """`--purpose eval|train` of `screen_swe.py` and the arguments without it. `eval` (the default) is a plain
+    evaluation rollout; `train` runs it as the trainer's: the harness's training seam settings (OpenCode v2:
+    session title and compaction off, the deny policy), the training sampling and capture, and a rollout
+    whose capture is refused is not ok. A screen that looks for the training band uses `train`."""
+    args = list(argv)
+    if "--purpose" not in args:
+        return args, "eval"
+    at = args.index("--purpose")
+    if at + 1 >= len(args) or args[at + 1] not in ("eval", "train"):
+        raise ValueError("--purpose needs eval or train")
+    purpose = args[at + 1]
+    del args[at : at + 2]
+    return args, purpose

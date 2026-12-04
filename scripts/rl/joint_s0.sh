@@ -5,6 +5,9 @@
 #   Needs the environment of run_grpo_swe.sh (EXP, MODEL_DIR, OPENENV_ENVS_DIR, TRAIN_RENDER, AGENTLAB_API_KEY[_FILE]), plus
 #   PI_ENV_PORT (8200) and OC_ENV_PORT (8201): `ENV_PORT=<p> CAPTURE_PORT=<c> serve_openenv.sh <staged>` for Pi, and the same with
 #   ENABLE_OPENCODE_V2=1 for OpenCode (two staged dirs, two servers: a staged task has one image).
+#   Start BOTH servers with the same output budget as S3c trains at: `PI_MAX_OUTPUT_TOKENS=8192` in their environment (the server's --max-output-tokens, and
+#   Pi's maxTokens in the sandbox; the OpenCode server needs it for the cap). OpenCode's session title, compaction and file watcher are set by its seam
+#   (`agent_env` and the training config of ENABLE_OPENCODE_V2=1): nothing to set here.
 #   Init: the base model by default; INIT_ADAPTER=<adapter dir> starts from it (needs the INIT_ADAPTER support of run_grpo_swe.sh).
 #   Proposals, change them with the variables: OC_TIMEOUT_SEC=1800, OC_STEP_LIMIT=64, SHARES="pi=1 opencode-v2=1", MAX_CONCURRENT_ROLLOUTS
 #   (S0 decides it; lowered only). OpenCode's agent timeout is 1.5 times Pi's: its devbench trials took 137 to 955 s (docs/COMPATIBILITY.md)

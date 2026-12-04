@@ -399,3 +399,42 @@ def test_the_run_script_passes_screen_harness_to_the_screener(tmp_path: Path) ->
     )
     plain = run_script(tmp_path, {"MODE": "screen"})
     assert "--harness" not in plain.stderr
+
+
+def test_screen_purpose_defaults_to_eval_and_takes_train() -> None:
+    pos = ["http://s", "/staged", "out.jsonl", "3", "8"]
+    assert joint.screen_purpose(pos) == (pos, "eval")
+    assert joint.screen_purpose(["--purpose", "train", *pos]) == (pos, "train")
+    assert joint.screen_purpose([*pos[:2], "--purpose", "eval", *pos[2:]]) == (pos, "eval")
+    for bad in (["--purpose"], ["--purpose", "other"]):
+        with pytest.raises(ValueError, match="--purpose"):
+            joint.screen_purpose([*bad, *pos])
+    both = ["--harness", "opencode-v2", "--purpose", "train", *pos]  # the two flags in any order
+    assert joint.screen_options(joint.screen_purpose(both)[0], {}, Run1())[:2] == (pos, "opencode-v2")
+
+
+def test_a_train_purpose_screen_says_so_in_its_rows_and_runs_the_training_seam() -> None:
+    import ast
+
+    from conftest import ROOT
+
+    assert "purpose" not in grpo.screening_row("t", 1, 0, 1.0)
+    assert grpo.screening_row("t", 1, 0, 1.0, purpose="train")["purpose"] == "train"
+    source = (ROOT / "scripts/rl/screen_swe.py").read_text()
+    (partial,) = [
+        n
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "partial"
+    ]
+    purpose = next(k.value for k in partial.keywords if k.arg == "purpose")
+    assert isinstance(purpose, ast.Name) and purpose.id == "purpose"  # not the literal "eval"
+    assert '{"sampling": sampling} if purpose == "train" else {"eval_sampling": sampling}' in source
+
+
+def test_the_run_script_passes_screen_purpose(tmp_path: Path) -> None:
+    from test_grpo_plan import run_script
+
+    out = run_script(tmp_path, {"MODE": "screen", "SCREEN_PURPOSE": "train", "SCREEN_HARNESS": "opencode-v2"})
+    flat = out.stderr.replace("\\\n", " ")
+    assert "--purpose train" in flat and "--harness opencode-v2" in flat
+    assert "--purpose" not in run_script(tmp_path, {"MODE": "screen"}).stderr
