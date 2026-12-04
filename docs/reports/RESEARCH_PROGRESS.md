@@ -110,13 +110,13 @@ never committed.
 - **Spent:** about 8.0 h of wall time on two GPUs (16 GPU-h). That is under the 31.5 GPU-h predicted, because the
   rate was about 82 trials per GPU-hour (1,317 / 16), against r = 41.8.
 - **Next:** S3c, GRPO initialised from the reference adapter, with a band screened under the reference policy
-  (Amendment 10). The per-rollout overhead outside the agent is measured first.
+  (Amendment 10). The per-rollout overhead outside the agent was measured: 5-7 s (see the correction below).
 
 ### 2026-12-03: S3b stopped on the duration rule (Amendment 9, PR #52)
 
 - S3b (gradient accumulation 6) reached two groups in flight (peak 16). It stopped itself after 5 steps, when the median
   `rollout/duration_s` hit 614 s against the 600 s limit. The agent's own median wall time was 256 s, so an estimated
-  350 s per rollout went outside the agent. That is a window mean minus a median, not a measurement.
+  350 s per rollout went outside the agent. That is a window mean minus a median, not a measurement. **Correction (2026-12-04):** it was an artefact of the gauge (a mean over log windows that held only stragglers); the measured overhead is 5-7 s a rollout, so S3b's stop was probably false (its data stand). S3c stops on the agent's own time (Amendment 10).
 - By the Amendment 8 fallback, S3 is the trained arm and S3b is an extra, descriptive arm. PR #53 records dispatch,
   overhead and teardown times per rollout, so that the next run can split that time.
 

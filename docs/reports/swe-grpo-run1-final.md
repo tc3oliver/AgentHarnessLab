@@ -90,6 +90,7 @@ screened under the reference policy. The reasons:
 - Its rollouts are about a third of the length, so a step costs far less.
 - The comparison that matters is now reference against reference plus RL.
 
-The overhead of each rollout outside the agent (estimated at about 350 s in S3b, from a window mean minus a median, so
-not a measurement) is being measured first, because at reference
-rollout lengths it would dominate.
+The overhead of each rollout outside the agent was estimated at about 350 s in S3b, from a window mean minus a median.
+**Correction:** that was an artefact of the gauge (a mean over log windows that held only stragglers), not a measurement.
+The measured overhead is 5-7 s a rollout (group 0 of S3b: dispatch to result was `wall_s` plus 5-7 s), so S3b's duration
+stop was probably false; its data stand as reported. S3c reads the agent's own time instead (Amendment 10).

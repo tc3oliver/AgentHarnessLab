@@ -7,6 +7,7 @@ docs/plans/swe-grpo-run1.md.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -88,8 +89,10 @@ class Run1:
     margin grows to 1.2 times the longest step seen, so a step that starts at the limit still ends in time."""
     duration_stop_frac: float = 0.5
     duration_window: int = 3
-    """Stop when the median of `rollout/duration_s` over the last `duration_window` logged steps is above this
-    fraction of `agent_timeout_sec`: rollouts that long mean the endpoint or the sandboxes are saturated."""
+    """Stop when the median agent `wall_s` of the last `duration_window * num_generations` logged
+    rollouts is above `duration_stop_frac` of `agent_timeout_sec` (`harness_duration_reason`, from S0c on;
+    before, the median of TRL's `rollout/duration_s` over the last `duration_window` logged steps): rollouts
+    that long mean the endpoint or the sandboxes are saturated."""
 
     def trl_args(self) -> dict[str, Any]:
         """Keyword arguments of `AsyncGRPOConfig` (TRL 1.19.0), apart from paths and the endpoint."""
@@ -212,15 +215,61 @@ def redact_secrets(args: Sequence[str]) -> list[str]:
     return out
 
 
+def init_adapter_from_env(environ: Mapping[str, str]) -> str | None:
+    """The directory of the LoRA the run starts from (`INIT_ADAPTER`, the path inside the trainer
+    container), or None for a fresh LoRA. S3c starts from the reference Pi adapter, not from zero."""
+    return environ.get("INIT_ADAPTER") or None
+
+
+def init_adapter_problems(config: Mapping[str, Any], run: Run1 | None = None) -> list[str]:
+    """Why an adapter's `adapter_config.json` cannot be the trainer's starting point: the trainer's LoRA
+    is built from `Run1` (rank, alpha, the seven projections), vLLM serves with `--max-lora-rank` of that
+    rank, and the weights are copied tensor by tensor, so every setting that changes the tensors or how they
+    are applied has to be the same."""
+    run = run or Run1()
+    problems: list[str] = []
+    if config.get("peft_type") != "LORA":
+        problems.append(f"peft_type is {config.get('peft_type')!r}, not LORA")
+    if config.get("r") != run.lora_rank:
+        problems.append(f"rank {config.get('r')} differs from the plan's {run.lora_rank}")
+    if config.get("lora_alpha") != run.lora_alpha:
+        problems.append(f"lora_alpha {config.get('lora_alpha')} differs from the plan's {run.lora_alpha}")
+    targets = config.get("target_modules")
+    if not isinstance(targets, list) or sorted(targets) != sorted(run.lora_targets):
+        problems.append(f"target_modules {targets} differ from the plan's {sorted(run.lora_targets)}")
+    for key in ("rank_pattern", "alpha_pattern"):
+        if config.get(key):
+            problems.append(f"{key} is set: the plan has one rank and one alpha")
+    for key in ("use_dora", "use_rslora", "lora_bias"):
+        if config.get(key):
+            problems.append(f"{key} is on: the trainer's LoRA has it off")
+    if config.get("bias") not in (None, "none"):
+        problems.append(f"bias is {config.get('bias')!r}, not 'none'")
+    if config.get("modules_to_save"):
+        problems.append("modules_to_save is set: those weights do not ride in a LoRA sync")
+    return problems
+
+
 def stale_policy_adapters(models: Iterable[str]) -> list[str]:
     """The `trl-policy-*` adapters an engine already serves. TRL publishes the policy as `trl-policy-v<N>` and
     vLLM refuses a name it holds (`already been loaded`): a training run needs an engine with none."""
     return sorted(m for m in models if m.startswith("trl-policy-"))
 
 
+def adapter_sha1(directory: str | Path) -> str:
+    """sha1 of a LoRA directory's `adapter_model.safetensors` (recorded in `plan.json`)."""
+    digest = hashlib.sha1(usedforsecurity=False)
+    with (Path(directory) / "adapter_model.safetensors").open("rb") as file:
+        for block in iter(lambda: file.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def s3_binding_problem(environ: Mapping[str, str]) -> str | None:
-    """S3 (no SMOKE) must run with the concurrency S0 decided: `S0_PLAN` names S0's `plan.json` and
-    `MAX_CONCURRENT_ROLLOUTS` must equal its `max_concurrent_rollouts` (set, even when S0 kept 16)."""
+    """S3 (no SMOKE) must run with what S0 decided: `S0_PLAN` names S0's `plan.json`;
+    `MAX_CONCURRENT_ROLLOUTS` must equal its `max_concurrent_rollouts` (set, even when S0 kept 16), and
+    `INIT_ADAPTER` (S3c) must be the adapter S0 started from: the sha1 of its weights equals
+    `init_adapter.sha1` of the plan (both unset is S3's)."""
     path = environ.get("S0_PLAN")
     if not path:
         return (
@@ -235,6 +284,44 @@ def s3_binding_problem(environ: Mapping[str, str]) -> str | None:
         return f"MAX_CONCURRENT_ROLLOUTS must be set to {decided}, the value S0 decided (S0_PLAN)"
     if int(raw) != decided:
         return f"MAX_CONCURRENT_ROLLOUTS is {raw}, S0 decided {decided} (S0_PLAN)"
+    return _init_adapter_binding_problem(environ, path)
+
+
+S3C_MAX_WALL_LIMIT_S = 21600
+"""The wall limit S3c may set (6 h, Amendment 10); other runs keep the plan's, S0 may only shorten it."""
+
+
+def s3c_active(environ: Mapping[str, str]) -> bool:
+    """The S3c binding holds: `INIT_ADAPTER` is set, S0's plan names an init adapter, and the sha1 of the
+    weights is that one (`s3_binding_problem` finds nothing)."""
+    return bool(environ.get("INIT_ADAPTER")) and s3_binding_problem(environ) is None
+
+
+def wall_limit_problem(environ: Mapping[str, str]) -> str | None:
+    """`LIMIT` above `S3C_MAX_WALL_LIMIT_S` is refused when the S3c binding holds (the caller has refused a
+    changed limit when it does not)."""
+    raw = environ.get("LIMIT")
+    if raw and int(raw) > S3C_MAX_WALL_LIMIT_S:
+        return f"LIMIT {raw} is above the {S3C_MAX_WALL_LIMIT_S} s (6 h) that S3c may use"
+    return None
+
+
+def _init_adapter_binding_problem(environ: Mapping[str, str], s0_plan: str) -> str | None:
+    init = json.loads(Path(s0_plan).read_text(encoding="utf-8")).get("init_adapter")
+    wanted = init.get("sha1") if isinstance(init, dict) else None
+    directory = environ.get("INIT_ADAPTER")
+    if not wanted and not directory:
+        return None
+    if not wanted:
+        return f"INIT_ADAPTER is set but S0_PLAN {s0_plan} started from a fresh LoRA (no init_adapter.sha1)"
+    if not directory:
+        return f"S0 started from an init adapter (sha1 {wanted}): INIT_ADAPTER must be set to it"
+    try:
+        actual = adapter_sha1(directory)
+    except OSError as error:
+        return f"cannot read the weights of INIT_ADAPTER {directory}: {error}"
+    if actual != wanted:
+        return f"INIT_ADAPTER {directory} has sha1 {actual}, S0 started from {wanted} (S0_PLAN)"
     return None
 
 
@@ -287,13 +374,15 @@ def stop_reason(
     elapsed_s: float | None = None,
     run: Run1 | None = None,
     longest_step_s: float = 0.0,
+    check_duration: bool = True,
 ) -> str | None:
     """The first stop condition of the plan that the run meets, else None.
 
     Checked after every logged step by the trainer script. The keys are those of TRL 1.19.0's log history
     (pilot `log_history.json`); a missing key is not evidence of a problem. `elapsed_s` is the time since the
     trainer started: past `Run1.soft_limit_for(longest_step_s)` the run is told to stop, save and write its
-    log.
+    log. The trainer script passes `check_duration=False` and checks the duration on the agent's own time
+    instead (`harness_duration_reason`, Amendment 10): TRL's `rollout/duration_s` is a tail measure.
     """
     plan = run or Run1()
     if elapsed_s is not None and elapsed_s >= plan.soft_limit_for(longest_step_s):
@@ -318,7 +407,7 @@ def stop_reason(
         h["rollout/duration_s"] for h in steps if isinstance(h.get("rollout/duration_s"), (int, float))
     ]
     limit = plan.duration_stop_frac * plan.agent_timeout_sec
-    if len(durations) >= plan.duration_window:
+    if check_duration and len(durations) >= plan.duration_window:
         median = statistics.median(durations[-plan.duration_window :])
         if median > limit:
             return (
@@ -835,3 +924,34 @@ def screening_row(
         **({"engine": engine} if engine is not None else {}),
         **({"duration_s": round(duration_s, 1)} if duration_s is not None else {}),
     }
+
+
+def harness_duration_reason(
+    rows: Iterable[Mapping[str, Any]],
+    timeouts: Mapping[str, float],
+    run: Run1 | None = None,
+) -> str | None:
+    """The duration stop on the agent's own time (Amendment 10), per harness (a Pi-only run has one).
+
+    For each harness in `timeouts` (its agent timeout), the median `wall_s` of its last
+    `duration_window * num_generations` logged rollouts (three groups: about the last 3 steps' worth)
+    above `duration_stop_frac` of its timeout stops the run. None until a harness has that many.
+    """
+    plan = run or Run1()
+    size = plan.duration_window * plan.num_generations
+    rows = list(rows)
+    for name, timeout in timeouts.items():
+        walls = [
+            float(r["wall_s"])
+            for r in rows
+            if r.get("harness") == name and isinstance(r.get("wall_s"), (int, float))
+        ]
+        if len(walls) >= size:
+            median = statistics.median(walls[-size:])
+            if median > plan.duration_stop_frac * timeout:
+                return (
+                    f"{name}: median rollout duration {median:.0f} s over its last {size} rollouts is above "
+                    f"{plan.duration_stop_frac:g} of its {timeout:.0f} s limit: "
+                    "endpoint or sandboxes saturated"
+                )
+    return None

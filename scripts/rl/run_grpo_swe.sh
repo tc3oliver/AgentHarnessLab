@@ -12,6 +12,9 @@
 #   or the host mounts, to $EXP/out/OUTPUT_NAME/serving.json, and the run is refused if its arguments lack
 #   --logprobs-mode processed_logprobs, --enable-lora, --max-lora-rank 32, --max-loras 4, --max-model-len 65536 or
 #   --attention-backend ROCM_AITER_FA, or if it already serves a trl-policy-* adapter (restart it between runs). TRAIN_RENDER must be idle (under 1 GB of VRAM) and not the engine's render node.
+#   S3c: INIT_ADAPTER=<host directory of a LoRA> starts GRPO from that adapter (the reference Pi adapter) instead of a fresh one; it is mounted
+#   read-only at /init-adapter, checked against the plan (rank 32, alpha 64, the seven projections), loaded into the trainable adapter before step 1,
+#   and written to plan.json (path and sha1 of the weights). The engine then serves the same weights at step 0 as trl-policy-v1 (TRL's cold sync).
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
 #   GPU, e.g. renderD128; not needed for MODE=screen). Use GPUs nothing else is running on.
@@ -34,14 +37,20 @@ export AGENTLAB_API_KEY
 # host watchdog that stops the container LIMIT+300 s after launch.
 if [ "$MODE" != screen ]; then
   OVERRIDES=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import run1_from_env; print(*run1_from_env(os.environ)[1])") || exit 2
+  # S3c (Amendment 10) may set LIMIT up to 6 h without SMOKE=1, but only when its S0c binding holds (INIT_ADAPTER's sha1 = S0_PLAN's)
+  S3C=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import s3c_active; print(int(s3c_active(os.environ)))") || exit 2
   for o in $OVERRIDES; do
-    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
+    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || { [ "$o" = wall_limit_s ] && [ "$S3C" = 1 ]; } || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
   done
   if [ "${SMOKE:-}" != 1 ]; then   # S3: the concurrency S0 decided, from S0's plan.json
     PYTHONPATH="$SRC" python3 -c "
 import os, sys
 from agent_harness_lab.training.grpo import s3_binding_problem
 sys.exit(s3_binding_problem(os.environ))" || exit 2
+    [ "$S3C" != 1 ] || PYTHONPATH="$SRC" python3 -c "
+import os, sys
+from agent_harness_lab.training.grpo import wall_limit_problem
+sys.exit(wall_limit_problem(os.environ))" || exit 2
   fi
   LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 else
@@ -66,6 +75,12 @@ else
   SCRIPT=grpo_swe.py; ARGS=("$ENV_URL" "$STAGED" "/adapters/$NAME_OUT")
 fi
 mkdir -p "$EXP/out"
+INIT=()
+if [ -n "${INIT_ADAPTER:-}" ]; then
+  [ "$MODE" = train ] || { echo "INIT_ADAPTER is for MODE=train" >&2; exit 2; }
+  [ -f "$INIT_ADAPTER/adapter_config.json" ] && [ -r "$INIT_ADAPTER/adapter_model.safetensors" ] || { echo "INIT_ADAPTER $INIT_ADAPTER is not a readable LoRA directory" >&2; exit 2; }
+  INIT=(-v "$(cd "$INIT_ADAPTER" && pwd)":/init-adapter:ro -e INIT_ADAPTER=/init-adapter)
+fi
 if [ "$MODE" != screen ]; then
   ENGINE=${ENGINE_NAME:-agentlab-vllm}
   mkdir -p "$EXP/out/$NAME_OUT"
@@ -96,9 +111,9 @@ fi
 # enforce (moving vLLM to an internal network is not done).
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
-  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e SCREEN_MODEL -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
-  -v "$OPENENV_ENVS_DIR":/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
+  "${INIT[@]}" -v "$OPENENV_ENVS_DIR":/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
   --entrypoint timeout agentlab-trainer:trl1.19.0-openenv0.14.0 -s TERM -k 60 "$LIMIT" python3 -s "/work/$SCRIPT" "${ARGS[@]}"

@@ -1,6 +1,7 @@
 import ast
 import inspect
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, replace
@@ -1257,3 +1258,167 @@ def test_two_closes_write_the_row_once(tmp_path: Path) -> None:
     for thread in threads:
         thread.join()
     assert len(log.read_text().splitlines()) == 1
+
+
+def test_init_adapter_is_read_from_the_environment_and_checked_against_the_plan() -> None:
+    assert grpo.init_adapter_from_env({}) is None
+    assert grpo.init_adapter_from_env({"INIT_ADAPTER": ""}) is None
+    assert grpo.init_adapter_from_env({"INIT_ADAPTER": "/init-adapter"}) == "/init-adapter"
+    # the reference Pi adapter's own adapter_config.json (rank 32, alpha 64, seven projections) is accepted
+    reference = {
+        "peft_type": "LORA",
+        "r": 32,
+        "lora_alpha": 64,
+        "bias": "none",
+        "use_dora": False,
+        "use_rslora": False,
+        "lora_bias": False,
+        "rank_pattern": {},
+        "alpha_pattern": {},
+        "modules_to_save": None,
+        "target_modules": ["k_proj", "o_proj", "gate_proj", "v_proj", "up_proj", "down_proj", "q_proj"],
+    }
+    assert grpo.init_adapter_problems(reference) == []
+    for change in (
+        {"r": 16}, {"lora_alpha": 32}, {"use_dora": True}, {"use_rslora": True}, {"lora_bias": True},
+        {"bias": "all"}, {"rank_pattern": {"q_proj": 8}}, {"modules_to_save": ["lm_head"]},
+        {"target_modules": ["q_proj", "v_proj"]}, {"peft_type": "IA3"},
+    ):  # fmt: skip
+        assert grpo.init_adapter_problems({**reference, **change}), change
+
+
+def init_adapter_dir(tmp_path: Path, name: str, weights: bytes) -> Path:
+    directory = tmp_path / name
+    directory.mkdir()
+    (directory / "adapter_model.safetensors").write_bytes(weights)
+    (directory / "adapter_config.json").write_text("{}")
+    return directory
+
+
+def bound_plan(tmp_path: Path, init: object, name: str = "plan.json") -> str:
+    path = tmp_path / name
+    path.write_text(
+        json.dumps({"plan": {"max_concurrent_rollouts": 16}, "overrides": {}, "init_adapter": init})
+    )
+    return str(path)
+
+
+def test_s3c_must_start_from_the_adapter_s0c_started_from(tmp_path: Path) -> None:
+    weights = init_adapter_dir(tmp_path, "ref", b"reference weights")
+    other = init_adapter_dir(tmp_path, "other", b"other weights")
+    sha = grpo.adapter_sha1(weights)
+    assert sha == __import__("hashlib").sha1(b"reference weights").hexdigest()
+    plan = bound_plan(tmp_path, {"path": "/init-adapter", "sha1": sha})
+    env = {"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16"}
+    assert grpo.s3_binding_problem({**env, "INIT_ADAPTER": str(weights)}) is None  # match
+    assert "has sha1" in (grpo.s3_binding_problem({**env, "INIT_ADAPTER": str(other)}) or "")  # mismatch
+    assert "INIT_ADAPTER must be set" in (grpo.s3_binding_problem(env) or "")  # unset
+    assert "cannot read the weights" in (
+        grpo.s3_binding_problem({**env, "INIT_ADAPTER": str(tmp_path / "missing")}) or ""
+    )
+    # S3 as before: an S0 from a fresh LoRA (no init_adapter): INIT_ADAPTER unset is fine, set is refused
+    for fresh in (None, {}):
+        fresh_plan = bound_plan(tmp_path, fresh, "fresh.json")
+        assert grpo.s3_binding_problem({"S0_PLAN": fresh_plan, "MAX_CONCURRENT_ROLLOUTS": "16"}) is None
+        assert "fresh LoRA" in (
+            grpo.s3_binding_problem(
+                {"S0_PLAN": fresh_plan, "MAX_CONCURRENT_ROLLOUTS": "16", "INIT_ADAPTER": str(weights)}
+            )
+            or ""
+        )
+
+
+def test_the_run_script_refuses_a_bad_init_adapter_and_screen_mode_with_one(tmp_path: Path) -> None:
+    weights = init_adapter_dir(tmp_path, "ref", b"w")
+    screen = run_script(tmp_path, {"MODE": "screen", "INIT_ADAPTER": str(weights)})
+    assert screen.returncode == 2 and "INIT_ADAPTER is for MODE=train" in screen.stderr
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    no_files = run_script(tmp_path, {"SMOKE": "1", "INIT_ADAPTER": str(empty)})
+    assert no_files.returncode == 2 and "not a readable LoRA directory" in no_files.stderr
+    (weights / "adapter_model.safetensors").chmod(0)
+    try:
+        unreadable = run_script(tmp_path, {"SMOKE": "1", "INIT_ADAPTER": str(weights)})
+        if os.access(
+            weights / "adapter_model.safetensors", os.R_OK
+        ):  # running as root: chmod does not hide it
+            pytest.skip("files are readable whatever their mode")
+        assert unreadable.returncode == 2 and "not a readable LoRA directory" in unreadable.stderr
+    finally:
+        (weights / "adapter_model.safetensors").chmod(0o644)
+    missing = run_script(tmp_path, {"SMOKE": "1", "INIT_ADAPTER": str(tmp_path / "nope")})
+    assert missing.returncode == 2 and "not a readable LoRA directory" in missing.stderr
+
+
+def test_screen_model_reaches_the_screening_session_and_the_container() -> None:
+    source = (ROOT / "scripts/rl/screen_swe.py").read_text()
+    tree = ast.parse(source)
+    (assign,) = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.Assign) and [t.id for t in n.targets if isinstance(t, ast.Name)] == ["MODEL"]
+    ]
+    expression = compile(ast.Expression(assign.value), "screen_swe.py", "eval")
+    run = Run1()
+    for environ, expected in (
+        ({}, run.model),
+        ({"SCREEN_MODEL": ""}, run.model),
+        ({"SCREEN_MODEL": "pi-adapted"}, "pi-adapted"),
+    ):
+        assert eval(expression, {"os": SimpleNamespace(environ=environ), "RUN": run}) == expected  # noqa: S307
+    calls = [
+        n for n in ast.walk(tree) if isinstance(n, ast.Call) and any(k.arg == "harness" for k in n.keywords)
+    ]
+    assert calls and all(
+        isinstance(k.value, ast.Name) and k.value.id == "MODEL"
+        for c in calls
+        for k in c.keywords
+        if k.arg == "model"
+    )
+    assert "-e SCREEN_MODEL" in (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()
+
+
+def test_the_duration_stop_reads_the_agents_own_time_for_a_pi_only_run() -> None:
+    run = Run1()
+    size = run.duration_window * run.num_generations
+    slow_overhead = [{"harness": "pi", "wall_s": 100.0, "overhead_s": 400.0}] * size  # TRL's gauge would trip
+    assert grpo.harness_duration_reason(slow_overhead, {"pi": run.agent_timeout_sec}, run) is None
+    slow_agent = [{"harness": "pi", "wall_s": 700.0}] * size
+    assert "pi:" in (grpo.harness_duration_reason(slow_agent, {"pi": run.agent_timeout_sec}, run) or "")
+    assert grpo.harness_duration_reason(slow_agent[:-1], {"pi": run.agent_timeout_sec}, run) is None
+    history = [{"step": i, "loss": 0.1, "rollout/duration_s": 614.0} for i in range(3)]
+    assert "duration" in (stop_reason(history) or "") and stop_reason(history, check_duration=False) is None
+
+
+def test_the_s0_gate_reads_the_median_turns_of_the_first_step(tmp_path: Path) -> None:
+    gate = load_script("s0_gate")
+    assert gate.step1_median_turns(tmp_path) is None  # nothing logged yet
+    (tmp_path / "step_times.jsonl").write_text(json.dumps({"step": 1, "end_time": 100.0}) + "\n")
+    rows = [{"time": t, "n_turns": n} for t, n in ((50.0, 14), (60.0, 18), (90.0, 16), (150.0, 80))]
+    (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert gate.step1_median_turns(tmp_path) == 16.0  # the row after step 1 does not count
+    assert gate.WARN_MEDIAN_TURNS == 40
+
+
+def test_s3c_may_set_a_six_hour_limit_only_with_its_s0c_binding(tmp_path: Path) -> None:
+    weights = init_adapter_dir(tmp_path, "ref", b"reference weights")
+    plan = bound_plan(tmp_path, {"path": "/init-adapter", "sha1": grpo.adapter_sha1(weights)})
+    bound = {"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16", "INIT_ADAPTER": str(weights)}
+    assert grpo.s3c_active(bound) and grpo.wall_limit_problem({**bound, "LIMIT": "21600"}) is None
+    assert "6 h" in (grpo.wall_limit_problem({**bound, "LIMIT": "21601"}) or "")
+    other = init_adapter_dir(tmp_path, "other", b"other weights")
+    assert not grpo.s3c_active({**bound, "INIT_ADAPTER": str(other)})  # sha1 differs
+    assert not grpo.s3c_active({"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16"})  # INIT_ADAPTER unset
+    assert not grpo.s3c_active({})
+    # in the script: bound, 6 h reaches the engine; 6 h + 1 s is refused; unbound, a changed limit is refused
+    reached = run_script(tmp_path, {**bound, "LIMIT": "21600"}, inspect_json=[])
+    assert reached.returncode == 2 and "cannot read the engine" in reached.stderr
+    capped = run_script(tmp_path, {**bound, "LIMIT": "21601"})
+    assert capped.returncode == 2 and "6 h" in capped.stderr
+    unbound = run_script(tmp_path, {"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16", "LIMIT": "21600"})
+    assert unbound.returncode == 2 and "differs from Run1" in unbound.stderr
+    wrong = run_script(tmp_path, {**bound, "INIT_ADAPTER": str(other), "LIMIT": "21600"})
+    assert wrong.returncode == 2 and "differs from Run1" in wrong.stderr
+    # the default limit and the S0 smoke are unchanged
+    assert grpo.run1_from_env({"LIMIT": "21600"})[0].wall_limit_s == 21600
+    assert grpo.Run1().wall_limit_s == 7200

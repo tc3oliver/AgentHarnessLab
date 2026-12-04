@@ -6,6 +6,7 @@ splits. Writes results.jsonl rows (`task_id`, `attempt`, `outcome`, `reward`) th
 reads. A rollout the server could not grade is `infra_error` and does not count.
 
 Rows carry `engine` (ROLLOUT_LLM_URL) and `duration_s`. Resuming skips graded (task, attempt) pairs and runs `infra_error` pairs again.
+Environment: SCREEN_MODEL (the served model or LoRA module to screen, default the base model).
 Usage: screen_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
 """
 
@@ -22,6 +23,9 @@ from harbor_env.harness import HarborSessionFactory
 
 RUN = Run1()
 ENGINE = os.environ["ROLLOUT_LLM_URL"]
+MODEL = (
+    os.environ.get("SCREEN_MODEL") or RUN.model
+)  # S3c screens the reference policy: SCREEN_MODEL=pi-adapted (a module the engine serves)
 
 
 def main() -> None:
@@ -39,7 +43,7 @@ def main() -> None:
         harness="pi",
         sandbox="docker",
         llm_url=os.environ["ROLLOUT_LLM_URL"],
-        model=RUN.model,
+        model=MODEL,
         api_key=os.environ["AGENTLAB_API_KEY"],
         agent_timeout_sec=RUN.agent_timeout_sec,
         agent_step_limit=RUN.agent_step_limit,
