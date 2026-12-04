@@ -36,6 +36,38 @@ def deny_policies() -> list[dict[str, str]]:
     return [{"action": "tool.use", "resource": f"{tool}:*", "effect": "deny"} for tool in DENIED_TOOLS]
 
 
+AGENT_ENV = {"OPENCODE_DISABLE_FILEWATCHER": "1", "OPENCODE_FILEWATCHER_DISABLE": "1"}
+"""OpenCode's file watcher uses inotify, and the limit on inotify instances (`fs.inotify.max_user_instances`,
+128) is per host user: the root of every container counts against one budget. On a busy host other containers
+use it up, and 2.2.7 does not fail when `inotify_init` is refused: its server child starts and says nothing,
+the agent makes no model call and runs into its timeout. Measured: with every free instance held elsewhere,
+`opencode run --standalone` never got past "cli starting"; with either variable set it started normally. Both
+names are in the 2.2.7 binary; setting both costs nothing."""
+
+COMPACTION_OFF = {"auto": False, "prune": False}
+"""OpenCode compacts a long conversation by replacing its history with a summary, which makes a second
+conversation root that cannot be trained as one thread. 2.2.7's config has `compaction.auto` and
+`compaction.prune` (read from the binary's config parser); both off, a conversation that outgrows the
+engine's context fails there instead of being rewritten."""
+
+
+TITLE_OFF = {"title": {"disable": True}}
+"""Without it OpenCode asks the model for a session title before the first agent turn: a second, tool-less
+conversation root (OpenEnv keeps it out of the training turns) that costs one model call of the rollout's
+budget. `agent.title.disable` in 2.2.7's config removes the request (checked against a scripted endpoint: the
+first request is then the agent's)."""
+
+
+def training_config() -> dict[str, Any]:
+    return {
+        "opencode_config": {
+            "policies": deny_policies(),
+            "compaction": dict(COMPACTION_OFF),
+            "agent": {k: dict(v) for k, v in TITLE_OFF.items()},
+        }
+    }
+
+
 def provider_block(provider: str, base_url: str, session: str, model: str) -> dict[str, Any]:
     """OpenCode's provider block for the capture proxy.
 
@@ -66,11 +98,11 @@ def make_seam(seam_cls: Callable[..., Any], provider: str) -> Any:
         dialect="openai_chat",
         model_fmt=provider + "/{model}",
         env={},
+        agent_env=dict(AGENT_ENV),
         kwargs=lambda base_url, session, model: provider_block(provider, base_url, session, model),
-        training_kwargs={"opencode_config": {"policies": deny_policies()}},
+        training_kwargs=training_config(),
         status="untested",
-        notes="Added by scripts/rl/serve_openenv.py: OpenEnv 0.14.0 has no seam for OpenCode v2. "
-        "Not yet run on a real rollout.",
+        notes="Added by scripts/rl/serve_openenv.py: OpenEnv 0.14.0 has no seam for OpenCode v2.",
     )
 
 
@@ -123,6 +155,20 @@ class Result(Protocol):
 
 def agent_roots(result: Result) -> list[Any]:
     return [c for c in result.conversations if c.role == "agent"]
+
+
+def fatal_means_not_ok(result: Result) -> bool:
+    """A `[FATAL` finding makes the rollout unusable: its exit code must not be 0.
+
+    OpenEnv does this for the findings it raises itself. Exit code 0 with a fatal finding would reach TRL as
+    a rollout that claims to be usable; its capture check then raises and stops the whole rollout worker. So
+    this is applied to every rollout the server returns. Returns True if it had to change something.
+    """
+    if result.ok and any(str(f).startswith("[FATAL") for f in result.findings):
+        result.ok = False
+        result.error = result.error or next(str(f) for f in result.findings if str(f).startswith("[FATAL"))
+        return True
+    return False
 
 
 def reject_multi_root(result: Result, harness: str) -> str | None:
