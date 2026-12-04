@@ -18,6 +18,7 @@ examples/smoke_tasks; the reward is the verifier alone; hyperparameters are `age
 Usage: grpo_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUTPUT_DIR
 """
 
+import contextlib
 import json
 import logging
 import os
@@ -40,9 +41,11 @@ from agent_harness_lab.training.grpo import (
     StepClock,
     CONCURRENCY_DELAY_S,
     concurrency_report,
+    harness_duration_reason,
     ledgered,
     log_step,
     in_flight,
+    adapter_sha1,
     init_adapter_from_env,
     init_adapter_problems,
     read_rows,
@@ -133,8 +136,17 @@ class PlanStop(TrainerCallback):
         if os.path.exists(infra):
             reason = open(infra).read().strip()
         reason = reason or stop_reason(
-            state.log_history, time.monotonic() - self.started, run=RUN, longest_step_s=self.longest_step_s
+            state.log_history,
+            time.monotonic() - self.started,
+            run=RUN,
+            longest_step_s=self.longest_step_s,
+            check_duration=False,  # replaced by the agent's own time, below (Amendment 10)
         )
+        if reason is None:
+            with contextlib.suppress(OSError, ValueError):  # no rollouts logged yet
+                reason = harness_duration_reason(
+                    read_rows(os.path.join(self.out, "rollouts.jsonl")), {HARNESS: RUN.agent_timeout_sec}, RUN
+                )
         if reason:
             self.stopped = True
             logging.error("stop condition: %s", reason)
@@ -183,16 +195,6 @@ class PlanStop(TrainerCallback):
             elif state.global_step == 4:
                 self._report_concurrency()
         self._check(state, control)
-
-
-def init_adapter_sha1(path):
-    import hashlib
-
-    digest = hashlib.sha1(usedforsecurity=False)
-    with open(os.path.join(path, "adapter_model.safetensors"), "rb") as f:
-        for block in iter(lambda: f.read(1 << 24), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_init_adapter(trainer, path):
@@ -284,7 +286,7 @@ def main() -> None:
                 "tasks": len(dataset),
                 "harness": HARNESS,
                 "init_adapter": (
-                    {"path": INIT_ADAPTER, "sha1": init_adapter_sha1(INIT_ADAPTER)} if INIT_ADAPTER else None
+                    {"path": INIT_ADAPTER, "sha1": adapter_sha1(INIT_ADAPTER)} if INIT_ADAPTER else None
                 ),
             },
             f,

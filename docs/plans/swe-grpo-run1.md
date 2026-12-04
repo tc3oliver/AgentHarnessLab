@@ -7,15 +7,16 @@ Pre-registered 2026-12-02, before any run; amended the same day and eight times 
 
 ## Amendment 10, 2026-12-03 (after the final evaluation, before S3c)
 
-**What the final evaluation found** (the final run, 3 arms in one run on SWE-Gym stratum A, 141 tasks x 2 attempts, plus stratum B):
-- **H1 holds:** the reference Pi adapter against base on SWE-Gym +8.5 pp, 95% CI [+2.1, +14.9], p = 0.015, at about a third of the tool calls
+**What the final evaluation found** (the final run on SWE-Gym stratum A, 141 tasks x 2 attempts, pair A with 4 arms (base, reference, S3, and S3b as a descriptive extra), plus stratum B with 3):
+- **H1 holds:** the reference Pi adapter against base on SWE-Gym +8.5 pp, 95% CI [+2.1, +14.9], p = 0.015, at about a fifth of the tool calls
   (median 16 against 79).
-- **S3 and S3b did not move the policy:** S3 against base -3.9 pp, CI [-9.6, +1.8]; S3b -2.8 pp. Both behave like base (about 80 tool calls
+- **S3 and S3b show no measurable change in solve rate or median behaviour:** S3 against base -3.9 pp, CI [-9.6, +1.8] (a regression of up to about 10 points is not excluded, nor is a small gain); S3b -2.8 pp. Both behave like base (about 80 tool calls
   a trial). Nineteen steps (S3) and five (S3b) of a fresh LoRA at learning rate 1e-5 left the policy where base is.
 
 **S3c, a third training run.** Same GRPO, but it **starts from the reference Pi adapter** instead of from a fresh LoRA, and it is judged against that adapter.
 - **Hypothesis.** S3c solves more of SWE-Gym stratum A than the reference adapter. **Primary:** S3c minus reference on A, paired by task,
-  paired bootstrap (10,000 resamples, seed 0), the lower bound of the 95% CI above 0. **Guardrail:** stratum B (63 tasks, 1 attempt): S3c minus
+  paired bootstrap (10,000 resamples, seed 0). **Success threshold (pre-registered):** the difference is at least +5 pp and the 95% CI excludes 0
+  (lower bound above 0). **Cost guard:** median input tokens per trial and GPU-seconds per solved task each within +20% of the reference. **Guardrail:** stratum B (63 tasks, 1 attempt): S3c minus
   reference with a CI entirely below -0.05 is a regression. S3c against base is reported too. **Baseline = the reference adapter.** Not primary: tool calls, tokens, latency.
 - **The start.** `INIT_ADAPTER` (`run_grpo_swe.sh`; `grpo_swe.py`) copies the reference adapter's tensors (`harness-hub/Qwen3.8-27B-pi-adapted`,
   revision `41396a9f14d9c1a1bf5bee4fb89e9dddadaeae7e`, rank 32, alpha 64, the seven projections) into the trainer's trainable LoRA before step 1.
@@ -29,17 +30,32 @@ Pre-registered 2026-12-02, before any run; amended the same day and eight times 
   The cheapest valid screen is the **same screen with the reference policy** (`screen_swe.py` with `SCREEN_MODEL=pi-adapted`, an eval-mode engine on each GPU with the module mounted, 3 attempts, 16 in flight per
   engine, 64 model calls, the same band rule: solved at least once and not every time in at least 3 graded attempts):
   - **Tasks:** the 127 pool tasks of S2 (80 SWE-Gym, 47 SWE-smith with a problem statement) plus the SWE-Gym extension tasks that passed the vendored-copy and leak checks
-    (50 of the 54 checked before the disk guard stopped that check; staged by `extend_pool.py stage`). The SWE-smith extension is not checked and is left out. The leak gate is unchanged: no eval task, no vendored copy of a fix.
+    (50 of the 54 checked before the a guard stopped that check; staged by `extend_pool.py stage`). The SWE-smith extension is not checked and is left out. The leak gate is unchanged: no eval task, no vendored copy of a fix.
   - **Cost:** about 530 rollouts. The reference's rollouts are about 3 times shorter than base's (median 82 s against 226 s), so it is about 0.5 h of wall time on two GPUs, about 1.5 GPU-hours with the engine start.
   - **Floor and reading:** the band should have at least 48 tasks. If it does not, S3c still runs on what the screen gives (Amendment 7's reasoning applies and the count is reported); it is not extended again.
     The band is written to `plan`'s band note with the selection hashes.
 - **Throughput settings.** `gradient_accumulation_steps` 6, `max_concurrent_rollouts` 16 (two groups in flight), the other values of S3 (learning rate 1e-5, reward, 8 rollouts a group, 64 calls, 2 h wall limit).
-  S3b showed two groups in flight is reached with GA 6 (peak 16).
-- **Stop conditions: those of S3**, including the median `rollout/duration_s` over 3 steps above 0.5 x the agent timeout (600 s). S3b tripped it at 614 s with an agent time of about 256 s,
-  the rest outside the agent (about 350 s: sandbox start, verifier or waiting for a slot; examined separately). The reference's agent time is about a third of base's, so the expected value is about 100 s plus that overhead,
-  well inside 600 s. If it trips anyway, S3c stops and is reported, and the rule is not changed.
+  S3b showed two groups in flight is reached with GA 6 (peak 16). **GA is at least 6.** The GPU-time tables (`${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/analysis/s3-gpu-time.md`) show why:
+  the S3 trainer was busy 9% of the time with 33% of samples dropped as stale, and S3b's 4%; the trainer waits for rollouts, so a larger GA costs little.
+- **Stop conditions: those of S3, with one change to the duration stop.** S3c stops when the median agent `wall_s` (from `rollouts.jsonl`) over the last 24 rollouts (3 groups of 8, about 3 steps) is above 0.5 x the agent
+  timeout (600 s); TRL's `rollout/duration_s` is no longer used. **Why:** the S3b stop at 614 s was read as about 350 s of overhead outside the agent. The follow-up found that the gauge was a mean over log
+  windows that held only stragglers (the rollouts that finished in those windows were the slow ones), and that the real overhead is 5-7 s a rollout; S3b's stop was therefore probably false, and S3b's data stand as reported.
+  The overhead (`overhead_s` plus `close_s` in `rollouts.jsonl`) is logged for every rollout and is not a stop. If the agent-time rule trips, S3c stops and is reported, and the rule is not changed again.
+  The other stop conditions (non-finite loss, `grad_norm`, importance ratio, groups all equal, wall limit) are those of S3.
+- **Which adapter is evaluated.** Always S3c's `final/`.
+  - A run that ends on the wall limit or on the duration stop is still evaluated as the primary arm, labelled with the step at which it stopped.
+  - A run that ends on a stability stop (logp gap, importance ratio, `grad_norm`, non-finite loss) has no primary evaluation; the last checkpoint before the violation is descriptive only.
+  - There is no minimum step count. The planned `max_steps` (40, the plan's ceiling) is stated here; the wall limit normally ends the run first.
+- **Dev set and order of evaluation.** About 40 SWE-Gym tasks that are not in the band and not in stratum A or B; the reference's screen rate is preferably strictly between 0 and 1 (the reference screen of the extension,
+  `screen-s2ref-ext-*`, is a source). The leak gate has passed and the list is frozen by its hash: `sha256:<to be filled when the list is frozen>` (list produced by proxy-impl, before S3c starts).
+  1. Diagnostics and a checkpoint curve on the dev set only: three intermediate checkpoints and `final/`, 1 attempt each.
+  2. Stratum A is evaluated if the final checkpoint's dev solve rate is at least the reference's, or the curve is rising. It runs once, for the final reference against S3c (and base). Nothing is re-tuned on A or B.
+- **Behavioural secondary (not primary).** From `taxonomy.py` (`${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/final/analysis/taxonomy/`): the share of trials that ran tests before stopping, and the share of "stopped, right files, target fails".
+  **Drift guard:** median model calls above 32, or a call-limit share of failed trials above 20%, is reported as drift.
 - **Evaluation protocol: the final run's.** Three arms at the same time on both engines, base, reference (`pi-adapted`) and S3c (module `s3c`, `--max-loras 2`), stratum A 141 x 2 and stratum B 63 x 1, n_concurrent 5 per arm,
   the same `guard_s1.py` stop rule (this time with the extra-check timeout fix of the final run), compared with `compare.sh` (pairs base:reference, base:s3c, reference:s3c).
+- **Budget for S3c.** 12 GPU-hours of training, about 7 GPU-hours for the dev-set curve, and the stratum A/B evaluation (about 12.6 below). Run ID: `s3c`. These replace the "training about 4.2" below.
+  The total is then about 27.3 + 1.5 + 1.5 + 12 + 7 + 12.6 = **about 61.9 GPU-hours, above the cap of 56**: the project owner decides before launch what is cut (the dev curve, or stratum B), as for the evaluation below.
 - **Cost.** Spent on S0-S3b and the final run, G0 not counted (Amendment 9's convention): S0 1.7, S2 3.8, S3 3.7, S3b about 2.1 (it stopped after about 1 h), the final run 16.0 (8.0 h on two GPUs, against 31.5 predicted at r = 41.8: the three adapter arms are shorter than base) = **about 27.3 GPU-hours**.
   S3c adds: S0c gate about 1.5, screening about 1.5, training about 4.2, evaluation about 12.6 (1,035 trials at the final run's measured 82 trials per GPU-hour; 24.8 at the old r = 41.8) = **about 19.8, a total of about 47.1 against the cap of 56**.
   With the old rate for the evaluation it would be 59.3: the evaluation therefore starts only if the prediction after S3c, from the measured rate, is below the cap; if not, the project owner decides before launch (stratum B can be dropped for all three arms and reported as not run).

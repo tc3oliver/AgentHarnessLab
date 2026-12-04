@@ -1,6 +1,7 @@
 import ast
 import inspect
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, replace
@@ -1284,3 +1285,106 @@ def test_init_adapter_is_read_from_the_environment_and_checked_against_the_plan(
         {"target_modules": ["q_proj", "v_proj"]}, {"peft_type": "IA3"},
     ):  # fmt: skip
         assert grpo.init_adapter_problems({**reference, **change}), change
+
+
+def init_adapter_dir(tmp_path: Path, name: str, weights: bytes) -> Path:
+    directory = tmp_path / name
+    directory.mkdir()
+    (directory / "adapter_model.safetensors").write_bytes(weights)
+    (directory / "adapter_config.json").write_text("{}")
+    return directory
+
+
+def bound_plan(tmp_path: Path, init: object, name: str = "plan.json") -> str:
+    path = tmp_path / name
+    path.write_text(
+        json.dumps({"plan": {"max_concurrent_rollouts": 16}, "overrides": {}, "init_adapter": init})
+    )
+    return str(path)
+
+
+def test_s3c_must_start_from_the_adapter_s0c_started_from(tmp_path: Path) -> None:
+    weights = init_adapter_dir(tmp_path, "ref", b"reference weights")
+    other = init_adapter_dir(tmp_path, "other", b"other weights")
+    sha = grpo.adapter_sha1(weights)
+    assert sha == __import__("hashlib").sha1(b"reference weights").hexdigest()
+    plan = bound_plan(tmp_path, {"path": "/init-adapter", "sha1": sha})
+    env = {"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16"}
+    assert grpo.s3_binding_problem({**env, "INIT_ADAPTER": str(weights)}) is None  # match
+    assert "has sha1" in (grpo.s3_binding_problem({**env, "INIT_ADAPTER": str(other)}) or "")  # mismatch
+    assert "INIT_ADAPTER must be set" in (grpo.s3_binding_problem(env) or "")  # unset
+    assert "cannot read the weights" in (
+        grpo.s3_binding_problem({**env, "INIT_ADAPTER": str(tmp_path / "missing")}) or ""
+    )
+    # S3 as before: an S0 from a fresh LoRA (no init_adapter): INIT_ADAPTER unset is fine, set is refused
+    for fresh in (None, {}):
+        fresh_plan = bound_plan(tmp_path, fresh, "fresh.json")
+        assert grpo.s3_binding_problem({"S0_PLAN": fresh_plan, "MAX_CONCURRENT_ROLLOUTS": "16"}) is None
+        assert "fresh LoRA" in (
+            grpo.s3_binding_problem(
+                {"S0_PLAN": fresh_plan, "MAX_CONCURRENT_ROLLOUTS": "16", "INIT_ADAPTER": str(weights)}
+            )
+            or ""
+        )
+
+
+def test_the_run_script_refuses_a_bad_init_adapter_and_screen_mode_with_one(tmp_path: Path) -> None:
+    weights = init_adapter_dir(tmp_path, "ref", b"w")
+    screen = run_script(tmp_path, {"MODE": "screen", "INIT_ADAPTER": str(weights)})
+    assert screen.returncode == 2 and "INIT_ADAPTER is for MODE=train" in screen.stderr
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    no_files = run_script(tmp_path, {"SMOKE": "1", "INIT_ADAPTER": str(empty)})
+    assert no_files.returncode == 2 and "not a readable LoRA directory" in no_files.stderr
+    (weights / "adapter_model.safetensors").chmod(0)
+    try:
+        unreadable = run_script(tmp_path, {"SMOKE": "1", "INIT_ADAPTER": str(weights)})
+        if os.access(
+            weights / "adapter_model.safetensors", os.R_OK
+        ):  # running as root: chmod does not hide it
+            pytest.skip("files are readable whatever their mode")
+        assert unreadable.returncode == 2 and "not a readable LoRA directory" in unreadable.stderr
+    finally:
+        (weights / "adapter_model.safetensors").chmod(0o644)
+    missing = run_script(tmp_path, {"SMOKE": "1", "INIT_ADAPTER": str(tmp_path / "nope")})
+    assert missing.returncode == 2 and "not a readable LoRA directory" in missing.stderr
+
+
+def test_screen_model_reaches_the_screening_session_and_the_container() -> None:
+    source = (ROOT / "scripts/rl/screen_swe.py").read_text()
+    tree = ast.parse(source)
+    (assign,) = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.Assign) and [t.id for t in n.targets if isinstance(t, ast.Name)] == ["MODEL"]
+    ]
+    expression = compile(ast.Expression(assign.value), "screen_swe.py", "eval")
+    run = Run1()
+    for environ, expected in (
+        ({}, run.model),
+        ({"SCREEN_MODEL": ""}, run.model),
+        ({"SCREEN_MODEL": "pi-adapted"}, "pi-adapted"),
+    ):
+        assert eval(expression, {"os": SimpleNamespace(environ=environ), "RUN": run}) == expected  # noqa: S307
+    calls = [
+        n for n in ast.walk(tree) if isinstance(n, ast.Call) and any(k.arg == "harness" for k in n.keywords)
+    ]
+    assert calls and all(
+        isinstance(k.value, ast.Name) and k.value.id == "MODEL"
+        for c in calls
+        for k in c.keywords
+        if k.arg == "model"
+    )
+    assert "-e SCREEN_MODEL" in (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()
+
+
+def test_the_duration_stop_reads_the_agents_own_time_for_a_pi_only_run() -> None:
+    run = Run1()
+    size = run.duration_window * run.num_generations
+    slow_overhead = [{"harness": "pi", "wall_s": 100.0, "overhead_s": 400.0}] * size  # TRL's gauge would trip
+    assert grpo.harness_duration_reason(slow_overhead, {"pi": run.agent_timeout_sec}, run) is None
+    slow_agent = [{"harness": "pi", "wall_s": 700.0}] * size
+    assert "pi:" in (grpo.harness_duration_reason(slow_agent, {"pi": run.agent_timeout_sec}, run) or "")
+    assert grpo.harness_duration_reason(slow_agent[:-1], {"pi": run.agent_timeout_sec}, run) is None
+    history = [{"step": i, "loss": 0.1, "rollout/duration_s": 614.0} for i in range(3)]
+    assert "duration" in (stop_reason(history) or "") and stop_reason(history, check_duration=False) is None
