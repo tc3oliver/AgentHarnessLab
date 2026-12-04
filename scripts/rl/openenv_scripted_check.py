@@ -27,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
+from agent_harness_lab.training.grpo import ended_on
 from agent_harness_lab.training.scripted_endpoint import KEY, MODEL, ScriptedCaptureEndpoint
 
 ap = argparse.ArgumentParser()
@@ -97,6 +98,8 @@ def evidence(session, code: int, endpoint_rows: list[dict]) -> dict:
         "n_trainable_tokens": getattr(result, "n_trainable_tokens", None),
         "findings": list(result.findings),
         "wall_s": getattr(result, "wall_s", None),
+        "budget_stop_count": getattr(result, "budget_stop_count", None),
+        "ended_on": ended_on(result, ns.step_limit),
         "endpoint_calls": len(endpoint_rows),
         "endpoint_agent_calls": sum(r["kind"] == "agent" for r in endpoint_rows),
         "endpoint_toolless_calls": sum(r["kind"] == "toolless" for r in endpoint_rows),

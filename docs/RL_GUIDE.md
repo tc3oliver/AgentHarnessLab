@@ -121,7 +121,7 @@ through the OpenEnv path), rollouts with `purpose=train`. Findings of that run:
   harness).
 - **Compaction and title are switched off when training** (`compaction.auto` and `.prune` false; `agent.title.disable`): one conversation root, and the
   title request no longer costs a model call. Evaluation (`purpose=eval`) keeps them.
-- **Scope of the evidence.** All of this ran against a scripted endpoint, not a real engine: the 8 of 8 starts, and the compaction switch, which was checked on a scripted conversation with a small model context (with `compaction.auto` on, a summary request starts a second root and the rollout fails; off, one root over 10 turns). Compaction off has **not** been verified with a long conversation on a real engine.
+- **Scope of the evidence.** All of this ran against a scripted endpoint, not a real engine. The 8 of 8 starts; the call limit (scenario `loop`, step limit 3: the proxy refuses call 4 and OpenCode ends cleanly in about a minute, exit 0, `ok`, one agent root, `budget_stop_count` 1, `ended_on` `call_limit`, no findings, 4 of 4 rollouts); and the compaction switch, on a scripted conversation with a small model context (with `compaction.auto` on, a summary request starts a second root and the rollout fails; off, one root over 10 turns). Compaction off has **not** been verified with a long conversation on a real engine. `openenv_scripted_check.py` records `ended_on` and `budget_stop_count` of each rollout in its evidence file.
 
 
 
