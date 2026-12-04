@@ -187,9 +187,21 @@ PROXY_HOST = "ahl-inference-fwd"
 """Name of the forwarder in a trial's network; the only host an `inference_only` sandbox may reach."""
 
 
+STOP_GRACE = "1s"
+"""How long Docker waits after SIGTERM before it kills a sandbox's `main` container. Harbor starts it as
+`sh -c "sleep infinity"`: `sh` is PID 1 and ignores SIGTERM, so with Docker's default of 10 s every sandbox
+(and every separate verifier container) took 10 s to stop, 20 s per rollout, on the critical path of a trial.
+Nothing in the container needs a graceful stop: the trial's results are read before it is stopped, and the
+container is removed with it. This changes when a container stops and nothing else."""
+
+MAIN_STOP_SERVICE = f"  main:\n    stop_grace_period: {STOP_GRACE}\n"
+"""The compose stanza that sets it, indented as a child of `services:`."""
+
+
 def overlay(subnet: Network | None, upstream: tuple[ipaddress.IPv4Address, int] | None = None) -> str:
     """The only things a trial gets from us: an address range for its default network and, when the
-    model endpoint is an address on the host, a forwarder for that one port.
+    model endpoint is an address on the host, a forwarder for that one port. A trial that gets either also
+    gets the shorter stop of its `main` container (`STOP_GRACE`); with neither the overlay stays empty.
 
     The sandbox's allowlist names the forwarder, not the host: the sidecar filters by address, so
     allowing the host would open every port on it. The forwarder is the sidecar's own image (already
@@ -198,11 +210,12 @@ def overlay(subnet: Network | None, upstream: tuple[ipaddress.IPv4Address, int] 
     outside the sidecar's namespace (`networks` is explicit, so Harbor does not move it there) and
     nothing in the sandbox can change what it forwards.
     """
-    text = ""
+    if subnet is None and upstream is None:
+        return ""
+    text = "services:\n" + MAIN_STOP_SERVICE
     if upstream is not None:
         host, port = upstream
         text += (
-            "services:\n"
             f"  {PROXY_HOST}:\n"
             "    image: ${EGRESS_CONTROL_SIDECAR_IMAGE_NAME}\n"
             '    entrypoint: ["/bin/gost"]\n'
@@ -218,6 +231,15 @@ def overlay(subnet: Network | None, upstream: tuple[ipaddress.IPv4Address, int] 
     if subnet is not None:
         text += f"networks:\n  default:\n    ipam:\n      config:\n        - subnet: {subnet}\n"
     return text
+
+
+def with_main_stop(compose: str) -> str:
+    """A staged task's compose file with the shorter stop of `main` added (`STOP_GRACE`), for the copy a
+    separate verifier container reads: Harbor builds that container from the task's own compose file, not
+    from the job's overlay. A file that already has a top-level `services:` is returned unchanged."""
+    if any(line.startswith("services:") for line in compose.splitlines()):
+        return compose
+    return compose.rstrip("\n") + "\nservices:\n" + MAIN_STOP_SERVICE
 
 
 def write_overlay(path: Path, text: str) -> None:
