@@ -37,6 +37,9 @@ def main() -> None:
         args, harness, timeout_sec, step_limit = screen_options(sys.argv[1:], os.environ, RUN)
     except ValueError as exc:
         sys.exit(str(exc))
+    limits = (  # a harness given: the rows say which limits were used; Pi rows keep their shape
+        {"agent_timeout_sec": timeout_sec, "agent_step_limit": step_limit} if harness else {}
+    )
     server, split, out, attempts, workers = args[0], args[1], args[2], int(args[3]), int(args[4])
     factory = partial(
         HarborSessionFactory,
@@ -84,6 +87,7 @@ def main() -> None:
                     engine=ENGINE,
                     duration_s=time.monotonic() - started,
                     harness=harness,
+                    **limits,
                 )
             finally:
                 session.close()
@@ -98,6 +102,7 @@ def main() -> None:
                 engine=ENGINE,
                 duration_s=time.monotonic() - started,
                 harness=harness,
+                **limits,
             )
 
     jobs = [

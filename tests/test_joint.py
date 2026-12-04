@@ -347,6 +347,20 @@ def test_screen_options_default_to_pi_and_read_the_harness_limits() -> None:
         run.agent_timeout_sec,
         run.agent_step_limit,
     )  # Pi: not named
+    pi_env = {"HARNESS_AGENT_TIMEOUT_SEC": "pi=5", "HARNESS_AGENT_STEP_LIMIT": "pi=3"}
+    assert joint.screen_options(pos, pi_env, run) == (  # leftovers are ignored without --harness
+        pos,
+        None,
+        run.agent_timeout_sec,
+        run.agent_step_limit,
+    )
+    assert joint.screen_options(["--harness", "pi", *pos], pi_env, run)[1:] == ("pi", 5.0, 3)
+    for var, value in (
+        ("HARNESS_AGENT_TIMEOUT_SEC", "opencode-v2=0"),
+        ("HARNESS_AGENT_STEP_LIMIT", "opencode-v2=-1"),
+    ):
+        with pytest.raises(ValueError, match="positive"):
+            joint.screen_options(["--harness", "opencode-v2", *pos], {var: value}, run)
     for bad in (["--harness"], ["--harness", "--x"], ["--harness", "bad name"]):
         with pytest.raises(ValueError):
             joint.screen_options([*bad, *pos], {}, run)
@@ -355,6 +369,11 @@ def test_screen_options_default_to_pi_and_read_the_harness_limits() -> None:
 def test_screening_rows_record_the_harness_only_when_one_is_given() -> None:
     assert "harness" not in grpo.screening_row("t", 1, 0, 1.0)
     assert grpo.screening_row("t", 1, 0, 1.0, harness="opencode-v2")["harness"] == "opencode-v2"
+    used = grpo.screening_row(
+        "t", 1, 0, 1.0, harness="opencode-v2", agent_timeout_sec=1800.0, agent_step_limit=64
+    )
+    assert (used["agent_timeout_sec"], used["agent_step_limit"]) == (1800.0, 64)
+    assert "agent_timeout_sec" not in grpo.screening_row("t", 1, 0, 1.0)
 
 
 def test_screen_swe_passes_the_harness_to_the_rows_and_the_session() -> None:

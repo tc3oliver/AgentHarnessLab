@@ -297,7 +297,16 @@ def screen_options(
         del args[at : at + 2]
         if not TAG.match(f"[harness:{harness}]\n"):
             raise ValueError(f"{harness!r} is not a harness name")
-    name = harness or "pi"
+    if harness is None:  # the Pi default reads no HARNESS_*: a leftover variable cannot change it
+        return args, None, run.agent_timeout_sec, run.agent_step_limit
     timeouts = parse_map(environ.get("HARNESS_AGENT_TIMEOUT_SEC"), float, "HARNESS_AGENT_TIMEOUT_SEC")
     steps = parse_map(environ.get("HARNESS_AGENT_STEP_LIMIT"), int, "HARNESS_AGENT_STEP_LIMIT")
-    return args, harness, timeouts.get(name, run.agent_timeout_sec), steps.get(name, run.agent_step_limit)
+    for what, values in (("HARNESS_AGENT_TIMEOUT_SEC", timeouts), ("HARNESS_AGENT_STEP_LIMIT", steps)):
+        if any(v <= 0 for v in values.values()):
+            raise ValueError(f"{what}: values must be positive")
+    return (
+        args,
+        harness,
+        timeouts.get(harness, run.agent_timeout_sec),
+        steps.get(harness, run.agent_step_limit),
+    )
