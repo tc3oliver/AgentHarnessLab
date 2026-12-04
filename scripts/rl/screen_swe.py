@@ -42,7 +42,12 @@ def main() -> None:
     limits = (  # a harness given: the rows say which limits were used; Pi rows keep their shape
         {"agent_timeout_sec": timeout_sec, "agent_step_limit": step_limit} if harness else {}
     ) | ({"purpose": purpose} if purpose != "eval" else {})  # a train-purpose screen says so in every row
+    # Every field explicit: the model's generation_config.json has top_k 20 and top_p 0.95, which vLLM fills in when a request omits them. A train-purpose
+    # screen sends exactly what the trainer's session does (TRL's `training_sampling`: no omitted field, repetition_penalty 1.0); the eval override takes three fields.
     sampling = {"temperature": RUN.temperature, "top_p": 1.0, "top_k": -1}
+    if purpose == "train":
+        sampling["repetition_penalty"] = 1.0
+        limits = {**limits, "sampling": sampling}  # the row says what was sent
     server, split, out, attempts, workers = args[0], args[1], args[2], int(args[3]), int(args[4])
     factory = partial(
         HarborSessionFactory,
@@ -81,6 +86,15 @@ def main() -> None:
                 reward = session.verify([]).env_reward
                 rewards = getattr(session.result, "rewards", None) or {}
                 flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
+                # A train-purpose rollout whose capture the trainer would refuse (a FATAL finding) is dropped there: say so, exit 1 alone cannot tell it from a timeout
+                refused = next(
+                    (
+                        str(f)
+                        for f in getattr(session.result, "findings", None) or []
+                        if str(f).startswith("[FATAL")
+                    ),
+                    None,
+                )
                 return screening_row(
                     task_id,
                     attempt,
@@ -90,6 +104,7 @@ def main() -> None:
                     engine=ENGINE,
                     duration_s=time.monotonic() - started,
                     harness=harness,
+                    capture_refused=refused if purpose == "train" else None,
                     **limits,
                 )
             finally:

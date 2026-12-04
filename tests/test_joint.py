@@ -438,3 +438,37 @@ def test_the_run_script_passes_screen_purpose(tmp_path: Path) -> None:
     flat = out.stderr.replace("\\\n", " ")
     assert "--purpose train" in flat and "--harness opencode-v2" in flat
     assert "--purpose" not in run_script(tmp_path, {"MODE": "screen"}).stderr
+
+
+def test_a_train_screen_records_the_sampling_it_sends_and_a_refused_capture() -> None:
+    row = grpo.screening_row(
+        "t",
+        1,
+        1,
+        0.0,
+        purpose="train",
+        sampling={"temperature": 1.0, "repetition_penalty": 1.0},
+        capture_refused="[FATAL no_turns] x",
+    )
+    assert (
+        row["sampling"] == {"temperature": 1.0, "repetition_penalty": 1.0}
+        and row["capture_refused"] == "[FATAL no_turns] x"
+    )
+    plain = grpo.screening_row("t", 1, 0, 1.0)
+    assert "sampling" not in plain and "capture_refused" not in plain
+    assert "capture_refused" not in grpo.screening_row("t", 1, 0, 1.0, capture_refused=None)
+    import ast
+
+    from conftest import ROOT
+
+    source = (ROOT / "scripts/rl/screen_swe.py").read_text()
+    tree = ast.parse(source)
+    assign = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "sampling"
+    )
+    fields = {k.value for k in assign.value.keys}  # type: ignore[attr-defined]
+    assert fields == {"temperature", "top_p", "top_k"}  # the eval override's three fields, all explicit
+    assert 'sampling["repetition_penalty"] = 1.0' in source  # a train screen adds TRL's fourth
+    assert 'startswith("[FATAL")' in source

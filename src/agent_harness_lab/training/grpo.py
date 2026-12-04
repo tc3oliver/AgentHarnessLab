@@ -976,6 +976,8 @@ def screening_row(
     agent_timeout_sec: float | None = None,
     agent_step_limit: int | None = None,
     purpose: str | None = None,
+    sampling: Mapping[str, Any] | None = None,
+    capture_refused: str | None = None,
 ) -> dict[str, Any]:
     """One results.jsonl row of a screening rollout.
 
@@ -985,7 +987,9 @@ def screening_row(
     did not start. The exit code and the verifier's flags (`forbidden`, `suspicious`, `verifier_failed`) are
     kept as their own columns. `engine` (the endpoint that served the rollout) and `duration_s` (the rollout's
     wall time) are there so that two engines can be compared. `harness`, the agent limits used
-    (`agent_timeout_sec`, `agent_step_limit`) and a non-default `purpose` (`train`) are added only when given.
+    (`agent_timeout_sec`, `agent_step_limit`), a non-default `purpose` (`train`), the `sampling` sent and
+    `capture_refused` (the first `[FATAL` finding of a rollout whose capture the trainer would refuse) are
+    added only when given.
     """
     outcome = "infra_error" if reward is None else ("solved" if float(reward) >= 1.0 else "failed")
     return {
@@ -1001,6 +1005,8 @@ def screening_row(
         **({"agent_timeout_sec": agent_timeout_sec} if agent_timeout_sec is not None else {}),
         **({"agent_step_limit": agent_step_limit} if agent_step_limit is not None else {}),
         **({"purpose": purpose} if purpose is not None else {}),
+        **({"sampling": dict(sampling)} if sampling is not None else {}),
+        **({"capture_refused": capture_refused[:300]} if capture_refused else {}),
     }
 
 
