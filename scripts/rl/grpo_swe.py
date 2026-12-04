@@ -26,6 +26,7 @@ import signal
 import sys
 import threading
 import time
+from dataclasses import asdict
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -39,9 +40,9 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 from agent_harness_lab.training.grpo import (
     RewardLedger,
     StepClock,
+    harness_duration_reason,
     CONCURRENCY_DELAY_S,
     concurrency_report,
-    harness_duration_reason,
     ledgered,
     log_step,
     in_flight,
@@ -53,6 +54,14 @@ from agent_harness_lab.training.grpo import (
     stop_reason,
     verifier_reward,
 )  # stdlib only: mounted source
+from agent_harness_lab.training.joint import (
+    DURATION_RULE,
+    harness_report,
+    interleave,
+    joint_specs,
+    kept_tasks,
+    routing_factory,
+)
 
 VLLM_URL = os.environ["VLLM_URL"]
 KEY = os.environ["AGENTLAB_API_KEY"]
@@ -117,8 +126,10 @@ class PlanStop(TrainerCallback):
     and the log are written, before the container's `timeout` fires).
     """
 
-    def __init__(self, out):
-        self.out, self.started = out, time.monotonic()
+    def __init__(self, out, specs=None):
+        # specs: the harnesses of a joint run; None keeps the Pi-only checks
+        self.out, self.specs = out, specs
+        self.started, self.started_epoch = time.monotonic(), time.time()
         self.longest_step_s, self._step_start, self.stopped = 0.0, None, False
         self.step_ends = {}  # step -> epoch end time, for the in-flight check
         self.concurrency_reported, self._concurrency_lock = False, threading.Lock()
@@ -143,9 +154,14 @@ class PlanStop(TrainerCallback):
             check_duration=False,  # replaced by the agent's own time, below (Amendment 10)
         )
         if reason is None:
+            timeouts = (
+                {s.name: s.agent_timeout_sec for s in self.specs}
+                if self.specs
+                else {HARNESS: RUN.agent_timeout_sec}
+            )
             with contextlib.suppress(OSError, ValueError):  # no rollouts logged yet
                 reason = harness_duration_reason(
-                    read_rows(os.path.join(self.out, "rollouts.jsonl")), {HARNESS: RUN.agent_timeout_sec}, RUN
+                    read_rows(os.path.join(self.out, "rollouts.jsonl")), timeouts, RUN
                 )
         if reason:
             self.stopped = True
@@ -157,6 +173,24 @@ class PlanStop(TrainerCallback):
 
     def on_log(self, args, state, control, logs=None, **kwargs):
         self._check(state, control)
+
+    def _report_harnesses(self, step, end_time):
+        """Samples and trainable tokens per harness logged since the previous step ended (and their share),
+        to the log and `harness_steps.jsonl`. Bookkeeping: never raises."""
+        try:
+            since = self.step_ends.get(step - 1, self.started_epoch)
+            report = harness_report(read_rows(os.path.join(self.out, "rollouts.jsonl")), since, end_time)
+            samples = sum(v["samples"] for v in report.values()) or 1
+            tokens = sum(v["tokens"] for v in report.values()) or 1
+            for entry in report.values():
+                entry["sample_share"] = round(entry["samples"] / samples, 3)
+                entry["token_share"] = round(entry["tokens"] / tokens, 3)
+            logging.info("step %s: per harness %s", step, report)
+            with open(os.path.join(self.out, "harness_steps.jsonl"), "a", encoding="utf-8") as f:
+                row = {"step": step, "end_time": round(end_time, 1), "harnesses": report}
+                f.write(json.dumps(row) + "\n")
+        except Exception:
+            logging.exception("step %s: could not report per harness (training goes on)", step)
 
     def _report_concurrency(self):
         """Amendment 8's check, once: the peak in flight between the end of step 1 and the end of step 3, read from
@@ -188,6 +222,8 @@ class PlanStop(TrainerCallback):
             self.longest_step_s = max(self.longest_step_s, step_s)
             self.step_ends[state.global_step] = end_time = time.time()
             log_step(self.clock, self.out, state.global_step, step_s, end_time)  # never raises
+            if self.specs:
+                self._report_harnesses(state.global_step, end_time)
             if state.global_step == 3:
                 timer = threading.Timer(CONCURRENCY_DELAY_S, self._report_concurrency)
                 timer.daemon = True
@@ -244,36 +280,56 @@ def write_history(trainer, out):
 
 def main() -> None:
     server, split, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    # JOINT_HARNESSES set: one run over Pi and the other harnesses, see `agent_harness_lab.training.joint`.
+    specs = joint_specs(os.environ, RUN, server, split, HARNESS)
     ledger = RewardLedger(
         os.path.join(out, "STOP_INFRA"),
         log_file=os.path.join(out, "rollouts.jsonl"),
         step_limit=RUN.agent_step_limit,
+        **(
+            {
+                "harness_windows": {s.name: s.window for s in specs},
+                "step_limits": {s.name: s.agent_step_limit for s in specs},
+            }
+            if specs
+            else {}
+        ),
     )
     os.makedirs(out, exist_ok=True)
-    make = partial(
-        HarborSessionFactory,
-        server,
-        split=split,
-        harness=HARNESS,
+    common = dict(  # noqa: C408
         sandbox="docker",
         llm_url=os.environ["ROLLOUT_LLM_URL"],
         model=RUN.model,
         api_key=KEY,
-        agent_timeout_sec=RUN.agent_timeout_sec,
-        agent_step_limit=RUN.agent_step_limit,
         reward_key="reward",
         sampling={"temperature": RUN.temperature, "top_p": 1.0, "top_k": -1},
         purpose="train",
     )
+    if specs:
+        make = partial(routing_factory, specs, HarborSessionFactory, **common)
+    else:
+        make = partial(
+            HarborSessionFactory,
+            server,
+            split=split,
+            harness=HARNESS,
+            agent_timeout_sec=RUN.agent_timeout_sec,
+            agent_step_limit=RUN.agent_step_limit,
+            **common,
+        )
     # Every rollout outcome, including a sandbox that never started, reaches the ledger: TRL skips the reward
     # function for those. Picklable: TRL builds the factory again in its rollout worker.
     factory = partial(ledgered, make, ledger)
     meta = make()
     try:
-        dataset = Dataset.from_list(meta.prompt_rows())
+        if specs:
+            dataset = Dataset.from_list(interleave(meta.prompt_rows(), {s.name: s.share for s in specs}))
+        else:
+            dataset = Dataset.from_list(meta.prompt_rows())
     finally:
-        if meta._env is not None:
-            meta._env.close()
+        for factory_ in meta.factories.values() if specs else [meta]:
+            if factory_._env is not None:
+                factory_._env.close()
     print(json.dumps({"tasks": len(dataset), "output": out, "plan": RUN.as_dict()}), flush=True)
     os.makedirs(out, exist_ok=True)
     with open(
@@ -288,7 +344,16 @@ def main() -> None:
                 "init_adapter": (
                     {"path": INIT_ADAPTER, "sha1": adapter_sha1(INIT_ADAPTER)} if INIT_ADAPTER else None
                 ),
-            },
+            }
+            | (
+                {
+                    "harnesses": [asdict(s) for s in specs],
+                    "duration_rule": DURATION_RULE,
+                    "kept_tasks": kept_tasks(dataset),
+                }
+                if specs
+                else {}
+            ),
             f,
             indent=1,
         )
@@ -304,7 +369,7 @@ def main() -> None:
         train_dataset=dataset,
         processing_class=AutoTokenizer.from_pretrained("/model"),
         rollout_reward_fn=verifier_reward,
-        callbacks=[PlanStop(out)],
+        callbacks=[PlanStop(out, specs)],
         # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
         # vision tower, whose modules vLLM rejects.
         peft_config=LoraConfig(

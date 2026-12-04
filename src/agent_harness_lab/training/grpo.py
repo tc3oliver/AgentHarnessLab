@@ -7,6 +7,7 @@ docs/plans/swe-grpo-run1.md.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -573,6 +574,15 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
         logging.exception("step %s: could not log the step time (training goes on)", step)
 
 
+@dataclass(frozen=True)
+class StopWindow:
+    """The no-verdict and verifier-failed stop windows of one harness (`RewardLedger`)."""
+
+    window: int = 50
+    limit: float = 0.2
+    failed_limit: float = 0.05
+
+
 class RewardLedger:
     """Counts rollouts without a verdict (sandbox or verifier failure) and stops the run when there are many.
 
@@ -582,6 +592,10 @@ class RewardLedger:
     process, so a stop condition found here is written to `stop_file`, which the trainer's callback looks for.
     More than `limit` of the last `window` rollouts without a verdict stops the run: a run that mostly fails
     to    grade is not training on anything.
+
+    A joint run (several harnesses) gives `harness_windows`: each named harness then has its own window and
+    limits, and a slow or crashing harness can neither trip nor hide behind another's numbers. `step_limits`
+    is the model-call limit per harness. Without them (a Pi-only run) nothing changes.
     """
 
     def __init__(
@@ -592,7 +606,14 @@ class RewardLedger:
         failed_limit: float = 0.05,
         log_file: str | None = None,
         step_limit: int | None = None,
+        harness_windows: Mapping[str, StopWindow] | None = None,
+        step_limits: Mapping[str, int] | None = None,
     ) -> None:
+        self.harness_windows = dict(harness_windows or {})
+        self.step_limits = dict(step_limits or {})
+        self.by_harness: dict[str, tuple[deque[bool], deque[bool]]] = {
+            name: (deque(maxlen=w.window), deque(maxlen=w.window)) for name, w in self.harness_windows.items()
+        }
         self.stop_file, self.window, self.limit = stop_file, window, limit
         self.step_limit = (
             step_limit  # model calls per rollout: `ended_on` calls a rollout that used them all `call_limit`
@@ -609,17 +630,33 @@ class RewardLedger:
         self.__dict__.update(state)
         self._lock = threading.Lock()
 
-    def record(self, verdict: bool, verifier_failed: bool = False) -> None:
-        """One rollout. `verifier_failed`: a verifier that started and crashed (scored 0, so a verdict)."""
+    def step_limit_for(self, harness: str | None) -> int | None:
+        return self.step_limits.get(harness or "", self.step_limit)
+
+    def record(self, verdict: bool, verifier_failed: bool = False, harness: str | None = None) -> None:
+        """One rollout. `verifier_failed`: a verifier that started and crashed (scored 0, so a verdict).
+        `harness`: counted in that harness's window when the ledger has one for it, else in the global one."""
         with self._lock:
-            self.recent.append(not verdict)
-            self.failed.append(verifier_failed)
-            missing, crashed = sum(self.recent), sum(self.failed)
-            if len(self.recent) == self.window and missing / self.window > self.limit:
-                self._stop(f"{missing} of the last {self.window} rollouts had no verdict\n")
-            elif len(self.failed) == self.window and crashed / self.window > self.failed_limit:
+            if harness in self.by_harness:
+                spec = self.harness_windows[harness]
+                recent, failed = self.by_harness[harness]
+                window, limit, failed_limit, where = (
+                    spec.window,
+                    spec.limit,
+                    spec.failed_limit,
+                    f" ({harness})",
+                )
+            else:
+                recent, failed = self.recent, self.failed
+                window, limit, failed_limit, where = self.window, self.limit, self.failed_limit, ""
+            recent.append(not verdict)
+            failed.append(verifier_failed)
+            missing, crashed = sum(recent), sum(failed)
+            if len(recent) == window and missing / window > limit:
+                self._stop(f"{missing} of the last {window} rollouts{where} had no verdict\n")
+            elif len(failed) == window and crashed / window > failed_limit:
                 self._stop(
-                    f"{crashed} of the last {self.window} rollouts had a verifier that started and failed "
+                    f"{crashed} of the last {window} rollouts{where} had a verifier that started and failed "
                     "(scored 0): a verifier or infrastructure problem as much as a policy that breaks it\n"
                 )
 
@@ -668,7 +705,11 @@ class LedgeredSession:
                 return False
             self._recorded = True
         if verdict is not None:
-            self._ledger.record(verdict, verifier_failed=bool(row.get("verifier_failed")))
+            self._ledger.record(
+                verdict,
+                verifier_failed=bool(row.get("verifier_failed")),
+                harness=getattr(self._session, "_harness", None),
+            )
         self._row = {
             "status": status,
             "task_index": getattr(self._session, "_task_index", None),
@@ -713,7 +754,13 @@ class LedgeredSession:
         result = getattr(self._session, "result", None)
         if result is None:
             return {}
-        row: dict[str, Any] = {"ended_on": ended_on(result, self._ledger.step_limit)}
+        harness = getattr(self._session, "_harness", None)
+        row: dict[str, Any] = {"ended_on": ended_on(result, self._ledger.step_limit_for(harness))}
+        tokens = getattr(result, "n_trainable_tokens", None)
+        if self._ledger.harness_windows and isinstance(
+            tokens, int
+        ):  # joint runs only: the token share per harness
+            row["tokens"] = tokens
         for key, name in (
             ("n_turns", "n_turns"),
             ("budget_stop_count", "budget_stops"),
@@ -729,15 +776,25 @@ class LedgeredSession:
         reward = getattr(result, "env_reward", None)
         # Only what the server read from the verifier's reward file, nothing from the agent's transcript.
         rewards = getattr(getattr(self._session, "result", None), "rewards", None) or {}
+        ending = self._ending()
+        # Joint runs: a rollout whose agent never reached the model (0 trainable tokens) is not a
+        # sample, whatever the verifier said about the untouched task. It counts in its harness's
+        # no-verdict window, so a dead harness trips its own stop, and its reward is None, so that
+        # TRL leaves it out of the group's mean and std. `tokens` is only recorded in joint runs:
+        # a Pi-only run is unchanged.
+        no_model = ending.get("tokens") == 0 and reward is not None
         self._finish(
-            "graded" if reward is not None else "no_reward",
-            reward is not None,
+            "no_model_calls" if no_model else "graded" if reward is not None else "no_reward",
+            reward is not None and not no_model,
             reward=reward,
             forbidden=rewards.get("forbidden"),
             suspicious=rewards.get("suspicious"),
             verifier_failed=bool(rewards.get("verifier_failed")),
-            **self._ending(),
+            **ending,
         )
+        if no_model:  # TRL turns a None reward into NaN: left out of the group's mean and std, advantage 0
+            result = copy.copy(result)
+            result.env_reward = None
         return result
 
     def close(self) -> None:
@@ -798,10 +855,22 @@ class LedgeredFactory:
         try:
             session = self._factory.create(*args, **kwargs)
         except Exception as exc:
-            self._ledger.record(False)
-            self._ledger.log({"status": "create_failed", "error": type(exc).__name__})
+            harness = self._harness_of(*args[:1], **{k: v for k, v in kwargs.items() if k == "task"})
+            self._ledger.record(False, harness=harness)
+            self._ledger.log(
+                {"status": "create_failed", "error": type(exc).__name__}
+                | ({"harness": harness} if self._ledger.harness_windows else {})
+            )
             raise
         return LedgeredSession(session, self._ledger, dispatched)
+
+    def _harness_of(self, *task: Any, **kw: Any) -> str | None:
+        """The harness a task would run on, when the factory routes (`joint.RoutingFactory.harness_for`)."""
+        route = getattr(self._factory, "harness_for", None)
+        try:
+            return route(*task, **kw) if route else None
+        except Exception:
+            return None
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__") or name in {"_factory", "_ledger"}:
@@ -903,6 +972,7 @@ def screening_row(
     *,
     engine: str | None = None,
     duration_s: float | None = None,
+    harness: str | None = None,
 ) -> dict[str, Any]:
     """One results.jsonl row of a screening rollout.
 
@@ -911,7 +981,7 @@ def screening_row(
     without a verdict is an infrastructure error, never a failure: the policy is not blamed for a sandbox that
     did not start. The exit code and the verifier's flags (`forbidden`, `suspicious`, `verifier_failed`) are
     kept as their own columns. `engine` (the endpoint that served the rollout) and `duration_s` (the rollout's
-    wall time) are there so that two engines can be compared.
+    wall time) are there so that two engines can be compared. `harness` is added only when given.
     """
     outcome = "infra_error" if reward is None else ("solved" if float(reward) >= 1.0 else "failed")
     return {
@@ -923,6 +993,7 @@ def screening_row(
         **(flags or {}),
         **({"engine": engine} if engine is not None else {}),
         **({"duration_s": round(duration_s, 1)} if duration_s is not None else {}),
+        **({"harness": harness} if harness is not None else {}),
     }
 
 
