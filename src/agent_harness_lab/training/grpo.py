@@ -140,12 +140,13 @@ SMOKE_OVERRIDES = {
     "wall_limit_s": "LIMIT",
     "max_concurrent_rollouts": "MAX_CONCURRENT_ROLLOUTS",
     "gradient_accumulation_steps": "GRAD_ACCUM",
+    "max_completion_length": "MAX_COMPLETION_LENGTH",
 }
 """The only fields S0 may change, and the environment variables that carry them. `max_concurrent_rollouts` may
 only be lowered (S0 decides how many rollouts one engine carries; S3 uses that value, see the plan)."""
 LOWER_ONLY = frozenset({"max_concurrent_rollouts"})
 """Overrides that may be set outside the S0 smoke (S3 repeats S0's decision) and may never exceed the plan."""
-BOUNDED = {"gradient_accumulation_steps": (1, 8)}
+BOUNDED = {"gradient_accumulation_steps": (1, 8), "max_completion_length": (4096, 16384)}
 """Overrides with an allowed range (inclusive). `GRAD_ACCUM` is also accepted outside the smoke: a run that
 sets it records it in `plan.json` (`plan.gradient_accumulation_steps`, `overrides`)."""
 

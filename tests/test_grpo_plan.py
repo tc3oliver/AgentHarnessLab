@@ -1422,3 +1422,13 @@ def test_s3c_may_set_a_six_hour_limit_only_with_its_s0c_binding(tmp_path: Path) 
     # the default limit and the S0 smoke are unchanged
     assert grpo.run1_from_env({"LIMIT": "21600"})[0].wall_limit_s == 21600
     assert grpo.Run1().wall_limit_s == 7200
+
+
+def test_max_completion_length_is_an_override_with_a_range() -> None:
+    plan, overrides = grpo.run1_from_env({"MAX_COMPLETION_LENGTH": "8192"})
+    assert plan.max_completion_length == 8192 and overrides == {"max_completion_length": 8192}
+    assert plan.trl_args()["max_completion_length"] == 8192
+    assert grpo.run1_from_env({"MAX_COMPLETION_LENGTH": "4096"}) == (Run1(), {})
+    for bad in ("2048", "32768", "-1"):
+        with pytest.raises(ValueError):
+            grpo.run1_from_env({"MAX_COMPLETION_LENGTH": bad})
