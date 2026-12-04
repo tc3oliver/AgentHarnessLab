@@ -17,6 +17,7 @@ class FakeSeam:
     dialect: str
     model_fmt: str = "{model}"
     env: dict[str, str] = field(default_factory=dict)
+    agent_env: dict[str, str] = field(default_factory=dict)
     kwargs: Any = None
     import_path: str | None = None
     training_kwargs: dict[str, Any] = field(default_factory=dict)
@@ -43,7 +44,13 @@ def test_the_training_policy_denies_delegation_questions_and_web() -> None:
 
 def test_the_seam_points_the_agent_at_the_capture_proxy_under_a_provider_that_is_not_openai() -> None:
     seam = oc.make_seam(FakeSeam, "intercepted")
-    assert seam.name == "opencode-v2" and seam.dialect == "openai_chat" and seam.env == {}
+    assert seam.name == "opencode-v2" and seam.dialect == "openai_chat"
+    # No inotify: the variables reach the agent in the sandbox (`agent_env`), not the server environment.
+    assert seam.agent_env == {
+        "OPENCODE_DISABLE_FILEWATCHER": "1",
+        "OPENCODE_FILEWATCHER_DISABLE": "1",
+    }
+    assert seam.env == {}
     assert seam.model_fmt.format(model="Qwen/Qwen3.8-27B") == "intercepted/Qwen/Qwen3.8-27B"
     block = seam.kwargs("http://172.17.0.1:8300", "session-1", "Qwen/Qwen3.8-27B")["opencode_config"][
         "provider"
@@ -55,7 +62,16 @@ def test_the_seam_points_the_agent_at_the_capture_proxy_under_a_provider_that_is
         "timeout": 600_000,
     }
     assert "Qwen/Qwen3.8-27B" in block["intercepted"]["models"]
-    assert seam.training_kwargs == {"opencode_config": {"policies": oc.deny_policies()}}
+    assert seam.training_kwargs == {
+        "opencode_config": {
+            "policies": oc.deny_policies(),
+            "compaction": {
+                "auto": False,
+                "prune": False,
+            },  # a compaction would start a second conversation root
+            "agent": {"title": {"disable": True}},  # and so would the title request
+        }
+    }
     assert seam.status == "untested"  # not claimed to work until a real rollout has run
 
 
@@ -143,3 +159,42 @@ def test_with_openenv_installed_the_real_models_refuse_to_train_a_rejected_rollo
     assert kwargs["opencode_config"]["provider"] == kwargs1["opencode_config"]["provider"]
     assert kwargs["opencode_config"]["policies"] == oc.deny_policies()
     assert "policies" not in kwargs1["opencode_config"]  # v1 uses `tools` instead
+
+
+def test_a_fatal_finding_never_leaves_a_rollout_ok() -> None:
+    fatal = result(conversation("agent", 1))
+    fatal.findings.append("[FATAL] no_turns: the intercept saw no model calls")
+    assert oc.fatal_means_not_ok(fatal) is True and fatal.ok is False and "no_turns" in (fatal.error or "")
+    warned = result(conversation("agent", 1))
+    warned.findings.append("[WARN] multiple_roots: 2 roots across 3 turns")
+    assert oc.fatal_means_not_ok(warned) is False and warned.ok is True  # a warning does not
+    failed = result(conversation("agent", 1), ok=False)
+    failed.findings.append("[FATAL] x")
+    failed.error = "already failed"
+    assert oc.fatal_means_not_ok(failed) is False and failed.error == "already failed"
+
+
+def test_the_server_applies_the_fatal_check_to_every_harness_not_only_opencode() -> None:
+    import ast
+    from pathlib import Path
+
+    # a Pi result is judged like any other: unchanged without a FATAL, not ok with one
+    pi = result(conversation("agent", 2))
+    assert oc.fatal_means_not_ok(pi) is False and pi.ok is True and pi.error is None
+    pi.findings.append("[FATAL] turn_mismatch: per-call completion tokens differ")
+    assert oc.fatal_means_not_ok(pi) is True and pi.ok is False and "turn_mismatch" in (pi.error or "")
+    # and serve_openenv.py calls it for every rollout: not under a condition on the harness
+    source = (Path(__file__).resolve().parents[1] / "scripts/rl/serve_openenv.py").read_text()
+    tree = ast.parse(source)
+    wrapper = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_rollout"
+    )
+    calls = [
+        n
+        for n in ast.walk(wrapper)
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "fatal_means_not_ok"
+    ]
+    assert len(calls) == 1
+    # no `if` on the harness encloses the call (the multi-root check is a separate, harness-checked function)
+    enclosing = [n for n in ast.walk(wrapper) if isinstance(n, ast.If) and calls[0] in list(ast.walk(n))]
+    assert all("harness" not in ast.dump(n.test) for n in enclosing)

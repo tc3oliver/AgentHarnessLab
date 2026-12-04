@@ -107,7 +107,23 @@ real ones, and runs each staged task with Harbor's `oracle` (solve.sh) or `nop` 
 nop reward 0, with `verifier_failed` and `forbidden` 0 and no exception (a broken verifier scores 0 and must not pass as a nop). It needs no GPU and no model
 endpoint. The staged directory is copied to `OUT/staged` first and never modified; the script adds `solution/` to the copy.
 
-### OpenCode v2 rollouts (code only, not yet run on a model)
+### OpenCode v2 rollouts (run end to end against a scripted endpoint, not yet on a model)
+
+**Measured with a scripted vLLM-shaped endpoint (`training/scripted_endpoint.py`, driven by `scripts/rl/openenv_scripted_check.py`; no GPU):** the real
+`serve_openenv.py`, 12 prebuilt OpenCode 2.2.7 images of S3 band tasks (leak and vendored-copy gates 12/12; oracle 12/12 reward 1, nop 12/12 reward 0
+through the OpenEnv path), rollouts with `purpose=train`. Findings of that run:
+
+- **The 0-call hang.** Some of the first OpenCode rollouts made no model call and ran into the agent timeout (`opencode.log`: one `cli starting` line and nothing
+  after it). When the host refuses new inotify instances, OpenCode 2.2.7 hangs at start instead of failing, because its file watcher needs one. Fix: the seam
+  disables the file watcher in the agent's environment (`OPENCODE_DISABLE_FILEWATCHER=1` and `OPENCODE_FILEWATCHER_DISABLE=1` as `agent_env`; `env` would set them in the
+  server process). In the real path: control (no variable) 0 of 8 rollouts started, with the variables and the title switch below 8 of 8, with 1 agent root, 0 auxiliary
+  roots, 2 turns each, token ids and logprobs aligned, exit code 0, no findings. A fatal finding can no longer come with exit code 0 (`fatal_means_not_ok`, applied to every
+  harness).
+- **Compaction and title are switched off when training** (`compaction.auto` and `.prune` false; `agent.title.disable`): one conversation root, and the
+  title request no longer costs a model call. Evaluation (`purpose=eval`) keeps them.
+- **Scope of the evidence.** All of this ran against a scripted endpoint, not a real engine. The 8 of 8 starts; the call limit (scenario `loop`, step limit 3: the proxy refuses call 4 and OpenCode ends cleanly in about a minute, exit 0, `ok`, one agent root, `budget_stop_count` 1, `ended_on` `call_limit`, no findings, 4 of 4 rollouts); and the compaction switch, on a scripted conversation with a small model context (with `compaction.auto` on, a summary request starts a second root and the rollout fails; off, one root over 10 turns). Compaction off has **not** been verified with a long conversation on a real engine. `openenv_scripted_check.py` records `ended_on` and `budget_stop_count` of each rollout in its evidence file.
+
+
 
 OpenEnv 0.14.0 has a seam for OpenCode v1 only. `serve_openenv.py` registers `opencode-v2` (`training/opencode_v2.py`) **only when `ENABLE_OPENCODE_V2=1`** is set, replaces any seam of that name that a later OpenEnv ships (the deny policy must win) and logs at startup which seam serves `pi`, `opencode` and `opencode-v2`: the same provider block as v1 under a provider that is not
 named `openai`, and, when training, hard-deny policies for `task`, `question`, `webfetch` and `websearch` (v1's `tools` switch does not exist in v2; the tool ids were read from the
@@ -117,7 +133,7 @@ server yet, and one staged task has one harness image, so stage OpenCode tasks w
 **Capture check.** OpenEnv keeps auxiliary calls (session titles) out of the training turns. A train rollout of an OpenCode harness whose *agent* turns come from more than one conversation
 root (a compaction replaces the history by a summary, or a subagent runs) is marked unusable by `reject_multi_root`: a `[FATAL multi_root_agent_capture]` finding and `ok=False`. The existing path
 then drops it: `wait_for_completion` returns 1, `to_training_trace` refuses a capture with fatal findings, and the trainer scores the rollout as unscorable, never as 0. The Pi path is not
-touched. A rejected rollout is a lost sample (the group baseline excludes it); the server log says why. Compaction cannot be switched off from here (its option was not found), so the rate of
+touched. A rejected rollout is a lost sample (the group baseline excludes it); the server log says why. Compaction is switched off when training (`compaction.auto` and `prune` false), so a rejection should be rare; the rate of
 rejections is the thing to read in the first real rollouts: a rejected rollout's row in `rollouts.jsonl` has `status: no_verify`, the `harness`, the server's `error` and the `[FATAL ...]` `finding`, so a `STOP_INFRA` caused by them can be diagnosed. `plan.json` of a training run records the `harness`.
 
 **Two cautions.** The deny policy sits in the seam's `training_kwargs` only, so it applies when a rollout asks for training. A screening of OpenCode (`purpose=eval`) would run without it: put the policy into `kwargs` too before any OpenCode screening. And the OpenEnv test of `tests/test_opencode_v2.py` needs the OpenEnv venv, which CI does not have: it is skipped there and has to be run by hand (the repository venv and the OpenEnv venv do not mix; run the test file with the OpenEnv venv's Python and a stand-in for `pytest.importorskip` and `pytest.raises`, or install `pytest` into a copy of that venv).

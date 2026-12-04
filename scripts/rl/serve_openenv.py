@@ -76,7 +76,7 @@ from agent_harness_lab.evaluation import networks
 from agent_harness_lab.training.openenv_net import NOT_VERIFIED, TrialNetworks, zero_failed_verifier
 from agent_harness_lab.training.opencode_v2 import describe as describe_seam
 from agent_harness_lab.training.opencode_v2 import register as register_opencode_v2
-from agent_harness_lab.training.opencode_v2 import reject_multi_root
+from agent_harness_lab.training.opencode_v2 import fatal_means_not_ok, reject_multi_root
 
 # Next to the staged tasks, so that a rollout's copy of a task is made of hard links (same file system).
 STAGED = Path(sys.argv[1]).resolve()
@@ -158,6 +158,8 @@ async def run_rollout(*args, **kwargs):
     """OpenEnv's rollout, then the OpenCode capture check: a train rollout whose agent turns come from several roots is marked unusable (`opencode_v2.reject_multi_root`)."""
     result = await _run_rollout(*args, **kwargs)
     reject_multi_root(result, kwargs.get("harness", ""))
+    if fatal_means_not_ok(result):
+        _log.warning("a rollout with a fatal finding was ok: marked not ok (%s)", result.error)
     return result
 
 
