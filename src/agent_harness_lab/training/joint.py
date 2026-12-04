@@ -278,3 +278,35 @@ def harness_report(
             entry["tokens"] += row["tokens"]
             entry["no_model_calls"] += row["tokens"] == 0
     return out
+
+
+def screen_options(
+    argv: Sequence[str], environ: Mapping[str, str], run: Run1
+) -> tuple[list[str], str | None, float, int]:
+    """`screen_swe.py`'s command line: the positional arguments, the `--harness NAME` given (None: the Pi
+    default, whose rows keep their shape), and the agent timeout and step limit for that harness. The limits
+    are `Run1`'s unless `HARNESS_AGENT_TIMEOUT_SEC` / `HARNESS_AGENT_STEP_LIMIT` (`name=value` lists, as for a
+    joint run) name the harness."""
+    args = list(argv)
+    harness = None
+    if "--harness" in args:
+        at = args.index("--harness")
+        if at + 1 >= len(args) or args[at + 1].startswith("-"):
+            raise ValueError("--harness needs a name")
+        harness = args[at + 1]
+        del args[at : at + 2]
+        if not TAG.match(f"[harness:{harness}]\n"):
+            raise ValueError(f"{harness!r} is not a harness name")
+    if harness is None:  # the Pi default reads no HARNESS_*: a leftover variable cannot change it
+        return args, None, run.agent_timeout_sec, run.agent_step_limit
+    timeouts = parse_map(environ.get("HARNESS_AGENT_TIMEOUT_SEC"), float, "HARNESS_AGENT_TIMEOUT_SEC")
+    steps = parse_map(environ.get("HARNESS_AGENT_STEP_LIMIT"), int, "HARNESS_AGENT_STEP_LIMIT")
+    for what, values in (("HARNESS_AGENT_TIMEOUT_SEC", timeouts), ("HARNESS_AGENT_STEP_LIMIT", steps)):
+        if any(v <= 0 for v in values.values()):
+            raise ValueError(f"{what}: values must be positive")
+    return (
+        args,
+        harness,
+        timeouts.get(harness, run.agent_timeout_sec),
+        steps.get(harness, run.agent_step_limit),
+    )

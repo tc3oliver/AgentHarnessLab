@@ -7,7 +7,10 @@ reads. A rollout the server could not grade is `infra_error` and does not count.
 
 Rows carry `engine` (ROLLOUT_LLM_URL) and `duration_s`. Resuming skips graded (task, attempt) pairs and runs `infra_error` pairs again.
 Environment: SCREEN_MODEL (the served model or LoRA module to screen, default the base model).
-Usage: screen_swe.py OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
+`--harness NAME` (default Pi) screens another harness, for example `opencode-v2` against an OpenEnv server and a staged directory of that
+harness; its rows then carry `harness`, and its agent timeout and step limit come from `HARNESS_AGENT_TIMEOUT_SEC` /
+`HARNESS_AGENT_STEP_LIMIT` (`name=value`) if they name it. Pi rows are unchanged.
+Usage: screen_swe.py [--harness NAME] OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
 """
 
 import json
@@ -19,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 from agent_harness_lab.training.grpo import Run1, drop_partial_tail, graded_pairs, read_rows, screening_row
+from agent_harness_lab.training.joint import screen_options
 from harbor_env.harness import HarborSessionFactory
 
 RUN = Run1()
@@ -29,24 +33,25 @@ MODEL = (
 
 
 def main() -> None:
-    server, split, out, attempts, workers = (
-        sys.argv[1],
-        sys.argv[2],
-        sys.argv[3],
-        int(sys.argv[4]),
-        int(sys.argv[5]),
+    try:
+        args, harness, timeout_sec, step_limit = screen_options(sys.argv[1:], os.environ, RUN)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    limits = (  # a harness given: the rows say which limits were used; Pi rows keep their shape
+        {"agent_timeout_sec": timeout_sec, "agent_step_limit": step_limit} if harness else {}
     )
+    server, split, out, attempts, workers = args[0], args[1], args[2], int(args[3]), int(args[4])
     factory = partial(
         HarborSessionFactory,
         server,
         split=split,
-        harness="pi",
+        harness=harness or "pi",
         sandbox="docker",
         llm_url=os.environ["ROLLOUT_LLM_URL"],
         model=MODEL,
         api_key=os.environ["AGENTLAB_API_KEY"],
-        agent_timeout_sec=RUN.agent_timeout_sec,
-        agent_step_limit=RUN.agent_step_limit,
+        agent_timeout_sec=timeout_sec,
+        agent_step_limit=step_limit,
         reward_key="reward",
         purpose="eval",
         eval_sampling={"temperature": RUN.temperature, "top_p": 1.0, "top_k": -1},
@@ -81,13 +86,23 @@ def main() -> None:
                     flags,
                     engine=ENGINE,
                     duration_s=time.monotonic() - started,
+                    harness=harness,
+                    **limits,
                 )
             finally:
                 session.close()
         except Exception as exc:  # one task must not kill the screener: no verdict is an infra_error row
             error = {"error": f"{type(exc).__name__}: {exc}"[:200]}
             return screening_row(
-                task_id, attempt, 1, None, error, engine=ENGINE, duration_s=time.monotonic() - started
+                task_id,
+                attempt,
+                1,
+                None,
+                error,
+                engine=ENGINE,
+                duration_s=time.monotonic() - started,
+                harness=harness,
+                **limits,
             )
 
     jobs = [
