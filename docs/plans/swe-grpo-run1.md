@@ -23,7 +23,7 @@ Pre-registered 2026-12-02, before any run; amended the same day and nine times o
 - The earlier note that the final evaluation's Pi also ran at 4096 was wrong: the 4096 exists only on the OpenEnv path.
 
 **Beyond the pre-registered restart.** Amendment 10 allowed one infrastructure restart. The 2 further attempts are the lead's decision under the project owner's standing directions (result quality ahead of the budget, GPU use and merges within scope authorised), recorded here, not re-derived.
-**Cost, honestly (G0 not counted):** spent before S3c's preparation 27.3 GPU-hours; the preparation (gate, screen) about 8.9; S3c attempt 1 about 1.5, attempt 2 about 1.9, attempt 3 about 6.2 (04:21-07:30Z on two GPUs; the plan allowed 12) = **about 45.8**. Still to come: the dev curve about 7 and the stratum A/B evaluation about 12.6 = **about 65.4 against the cap of 70, a headroom of about 4.6 GPU-hours**.
+**Cost, honestly (G0 not counted):** spent before S3c's preparation 27.3 GPU-hours; the preparation (gate, screen) about 8.9; S3c attempt 1 about 1.5, attempt 2 about 1.9, attempt 3 about 6.2 (04:21-07:30Z on two GPUs; the plan allowed 12) = **about 45.8**. Still to come: the dev curve about 7 and the stratum A/B evaluation about 12.6 = **about 65.4 against the cap of 70, a headroom of about 4.6 GPU-hours** (Amendment 10's headroom of about 2.2, computed before S3c ran with the planned 12 GPU-hours of training, is superseded by this total, which uses S3c's actual 9.6).
 If the dev gate says go, the evaluation runs as planned; a further S3c attempt would exceed the headroom and is the project owner's decision before it is launched.
 
 ## Amendment 10, 2026-12-03 (after the final evaluation, before S3c)
