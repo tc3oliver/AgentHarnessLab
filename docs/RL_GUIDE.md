@@ -113,17 +113,15 @@ endpoint. The staged directory is copied to `OUT/staged` first and never modifie
 `serve_openenv.py`, 12 prebuilt OpenCode 2.2.7 images of S3 band tasks (leak and vendored-copy gates 12/12; oracle 12/12 reward 1, nop 12/12 reward 0
 through the OpenEnv path), rollouts with `purpose=train`. Findings of that run:
 
-- **The 0-call hang and its cause.** Half or more of the first OpenCode rollouts made no model call and ran into the agent timeout (`opencode.log`: one
-  `cli starting` line and nothing after it, `opencode run --standalone` waiting for its server child, which was running and silent). Cause: OpenCode's
-  file watcher uses inotify, the limit on inotify instances (`fs.inotify.max_user_instances`, 128) is per host user, so every container's root shares one
-  budget, and on a busy host other containers can use it up; 2.2.7 does not fail when `inotify_init` is
-  refused, it hangs. Reproduced deterministically by holding every free instance in another process (never past "cli starting"; with
-  `OPENCODE_DISABLE_FILEWATCHER=1` or `OPENCODE_FILEWATCHER_DISABLE=1` it starts normally). Fix: the seam sets both as `agent_env` (the agent's environment in
-  the sandbox; `env` would set them in the server process). In the real path: control (no variable) 0 of 8 rollouts started, with the variables and the title
-  switch below 8 of 8, with 1 agent root, 0 auxiliary roots, 2 turns each, token ids and logprobs aligned, exit code 0, no findings. A fatal finding can no
-  longer come with exit code 0 (`fatal_means_not_ok`).
+- **The 0-call hang.** Some of the first OpenCode rollouts made no model call and ran into the agent timeout (`opencode.log`: one `cli starting` line and nothing
+  after it). When the host refuses new inotify instances, OpenCode 2.2.7 hangs at start instead of failing, because its file watcher needs one. Fix: the seam
+  disables the file watcher in the agent's environment (`OPENCODE_DISABLE_FILEWATCHER=1` and `OPENCODE_FILEWATCHER_DISABLE=1` as `agent_env`; `env` would set them in the
+  server process). In the real path: control (no variable) 0 of 8 rollouts started, with the variables and the title switch below 8 of 8, with 1 agent root, 0 auxiliary
+  roots, 2 turns each, token ids and logprobs aligned, exit code 0, no findings. A fatal finding can no longer come with exit code 0 (`fatal_means_not_ok`, applied to every
+  harness).
 - **Compaction and title are switched off when training** (`compaction.auto` and `.prune` false; `agent.title.disable`): one conversation root, and the
   title request no longer costs a model call. Evaluation (`purpose=eval`) keeps them.
+- **Scope of the evidence.** All of this ran against a scripted endpoint, not a real engine: the 8 of 8 starts, and the compaction switch, which was checked on a scripted conversation with a small model context (with `compaction.auto` on, a summary request starts a second root and the rollout fails; off, one root over 10 turns). Compaction off has **not** been verified with a long conversation on a real engine.
 
 
 

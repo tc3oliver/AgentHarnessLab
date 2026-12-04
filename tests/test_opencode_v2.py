@@ -172,3 +172,29 @@ def test_a_fatal_finding_never_leaves_a_rollout_ok() -> None:
     failed.findings.append("[FATAL] x")
     failed.error = "already failed"
     assert oc.fatal_means_not_ok(failed) is False and failed.error == "already failed"
+
+
+def test_the_server_applies_the_fatal_check_to_every_harness_not_only_opencode() -> None:
+    import ast
+    from pathlib import Path
+
+    # a Pi result is judged like any other: unchanged without a FATAL, not ok with one
+    pi = result(conversation("agent", 2))
+    assert oc.fatal_means_not_ok(pi) is False and pi.ok is True and pi.error is None
+    pi.findings.append("[FATAL] turn_mismatch: per-call completion tokens differ")
+    assert oc.fatal_means_not_ok(pi) is True and pi.ok is False and "turn_mismatch" in (pi.error or "")
+    # and serve_openenv.py calls it for every rollout: not under a condition on the harness
+    source = (Path(__file__).resolve().parents[1] / "scripts/rl/serve_openenv.py").read_text()
+    tree = ast.parse(source)
+    wrapper = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_rollout"
+    )
+    calls = [
+        n
+        for n in ast.walk(wrapper)
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "fatal_means_not_ok"
+    ]
+    assert len(calls) == 1
+    # no `if` on the harness encloses the call (the multi-root check is a separate, harness-checked function)
+    enclosing = [n for n in ast.walk(wrapper) if isinstance(n, ast.If) and calls[0] in list(ast.walk(n))]
+    assert all("harness" not in ast.dump(n.test) for n in enclosing)

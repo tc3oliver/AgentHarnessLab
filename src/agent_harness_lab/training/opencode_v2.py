@@ -37,12 +37,10 @@ def deny_policies() -> list[dict[str, str]]:
 
 
 AGENT_ENV = {"OPENCODE_DISABLE_FILEWATCHER": "1", "OPENCODE_FILEWATCHER_DISABLE": "1"}
-"""OpenCode's file watcher uses inotify, and the limit on inotify instances (`fs.inotify.max_user_instances`,
-128) is per host user: the root of every container counts against one budget. On a busy host other containers
-use it up, and 2.2.7 does not fail when `inotify_init` is refused: its server child starts and says nothing,
-the agent makes no model call and runs into its timeout. Measured: with every free instance held elsewhere,
-`opencode run --standalone` never got past "cli starting"; with either variable set it started normally. Both
-names are in the 2.2.7 binary; setting both costs nothing."""
+"""When the host refuses new inotify instances, OpenCode 2.2.7 hangs at start instead of failing: its file
+watcher needs one, so the agent makes no model call and runs into its timeout. The file watcher is therefore
+disabled in the agent's environment (either variable does it; both names are in the 2.2.7 binary, and setting
+both costs nothing)."""
 
 COMPACTION_OFF = {"auto": False, "prune": False}
 """OpenCode compacts a long conversation by replacing its history with a summary, which makes a second
