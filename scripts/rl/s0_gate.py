@@ -6,6 +6,7 @@ Checks, exit 1 if any fails (every failure is printed):
 - at least one training step is logged, and every step has a finite `loss`;
 - on every step `sampling/sampling_logp_difference/mean` is at most 0.02 and `sampling/importance_sampling_ratio/max`
   at most 10 (a missing key is a failure here: the gate needs the numbers);
+- (readout only) the median `n_turns` of the step-1 rollouts, a warning from 40 up;
 - the engine's `/v1/models` lists the policy adapter NAME (required: the name the trainer's hot-load published; no
   guessing), and one chat request with it returns text. This is the hot-load check: it fails if the
   adapter the trainer published was not loaded, e.g. with speculative decoding on. The key is read from AGENTLAB_API_KEY.
@@ -95,6 +96,35 @@ def check_engine(url: str, key: str, adapter: str) -> list[str]:
     return []
 
 
+WARN_MEDIAN_TURNS = 40
+
+
+def step1_median_turns(out: Path) -> float | None:
+    """Median `n_turns` of the rollouts logged up to the end of step 1 (`rollouts.jsonl`, `step_times.jsonl` of the
+    run's output directory), or None if either file or a row is missing. A readout, not a gate: S0c from the
+    reference adapter is expected near the reference's 16 turns, a fresh LoRA near base's 80."""
+    import statistics
+
+    try:
+        ends = [
+            json.loads(line) for line in (out / "step_times.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        first = next(float(row["end_time"]) for row in ends if row.get("step") == 1)
+        rows = [
+            json.loads(line)
+            for line in (out / "rollouts.jsonl").read_text(encoding="utf-8").splitlines()
+            if line
+        ]
+    except (OSError, ValueError, StopIteration, KeyError):
+        return None
+    turns = [
+        row["n_turns"]
+        for row in rows
+        if row.get("time", first + 1) <= first and isinstance(row.get("n_turns"), int)
+    ]
+    return float(statistics.median(turns)) if turns else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path, help="the run's output directory or its log_history.json")
@@ -105,6 +135,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     problems = check_history(load_history(args.log))
     problems += check_engine(args.url, os.environ.get("AGENTLAB_API_KEY", ""), args.adapter)
+    turns = step1_median_turns(args.log if args.log.is_dir() else args.log.parent)
+    if turns is None:
+        print("step-1 median n_turns: not available (rollouts.jsonl or step_times.jsonl)")
+    else:
+        print(f"step-1 median n_turns: {turns:g} (expected near the reference's 16, not base's 80)")
+        if turns >= WARN_MEDIAN_TURNS:
+            print(
+                f"WARN: step-1 median n_turns {turns:g} is {WARN_MEDIAN_TURNS} or more: the init adapter may not be served"
+            )
     for problem in problems:
         print("FAIL:", problem)
     print("S0 gate:", "FAILED" if problems else "passed")

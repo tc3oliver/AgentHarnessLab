@@ -11,12 +11,12 @@ Pre-registered 2026-12-02, before any run; amended the same day and eight times 
 - **H1 holds:** the reference Pi adapter against base on SWE-Gym +8.5 pp, 95% CI [+2.1, +14.9], p = 0.015, at about a fifth of the tool calls
   (median 16 against 79).
 - **S3 and S3b show no measurable change in solve rate or median behaviour:** S3 against base -3.9 pp, CI [-9.6, +1.8] (a regression of up to about 10 points is not excluded, nor is a small gain); S3b -2.8 pp. Both behave like base (about 80 tool calls
-  a trial). Nineteen steps (S3) and five (S3b) of a fresh LoRA at learning rate 1e-5 left the policy where base is.
+  a trial). Nineteen steps (S3) and five (S3b) of a fresh LoRA at learning rate 1e-5 are what was run.
 
 **S3c, a third training run.** Same GRPO, but it **starts from the reference Pi adapter** instead of from a fresh LoRA, and it is judged against that adapter.
 - **Hypothesis.** S3c solves more of SWE-Gym stratum A than the reference adapter. **Primary:** S3c minus reference on A, paired by task,
   paired bootstrap (10,000 resamples, seed 0). **Success threshold (pre-registered):** the difference is at least +5 pp and the 95% CI excludes 0
-  (lower bound above 0). **Cost guard:** median input tokens per trial and GPU-seconds per solved task each within +20% of the reference. **Guardrail:** stratum B (63 tasks, 1 attempt): S3c minus
+  (lower bound above 0). **Cost guard:** the median input tokens per trial and the median trial wall time are each at most +20% of the reference's. **Reading:** a result that meets the threshold and the guard is "useful"; one that meets the threshold but fails the guard is reported as "solve gain at higher cost", not as useful; one that misses the threshold is "not shown". **Guardrail:** stratum B (63 tasks, 1 attempt): S3c minus
   reference with a CI entirely below -0.05 is a regression. S3c against base is reported too. **Baseline = the reference adapter.** Not primary: tool calls, tokens, latency.
 - **The start.** `INIT_ADAPTER` (`run_grpo_swe.sh`; `grpo_swe.py`) copies the reference adapter's tensors (`harness-hub/Qwen3.8-27B-pi-adapted`,
   revision `41396a9f14d9c1a1bf5bee4fb89e9dddadaeae7e`, rank 32, alpha 64, the seven projections) into the trainer's trainable LoRA before step 1.
@@ -24,32 +24,34 @@ Pre-registered 2026-12-02, before any run; amended the same day and eight times 
   missing, extra or different one stops the run before step 1. TRL's cold sync at the start publishes these weights as `trl-policy-v1`, so the engine serves what the trainer holds at step 0.
   plan.json records the path and the sha1 of the weights.
 - **Gate before any long run (S0 again, as a smoke).** `SMOKE=1 MAX_STEPS=3` from the init adapter on the first 8 pool tasks, then `s0_gate.py`:
-  the trainer-vs-vLLM `sampling_logp_difference/mean` at most 0.02 and `importance_sampling_ratio/max` at most 10 on every step, a finite loss, the adapter served. This run is S0c
+  the trainer-vs-vLLM `sampling_logp_difference/mean` at most 0.02 and `importance_sampling_ratio/max` at most 10 on every step, a finite loss, the adapter served. The readout also gives the **median `n_turns` of the step-1 rollouts** (`s0_gate.py`, from `rollouts.jsonl`), expected near the reference's 16, not base's 80: a value of 40 or more (towards base's 80) is printed as a warning, not a gate number, and is read before S3c: it suggests the engine did not serve the init adapter's behaviour. This run is S0c
   and its `plan.json` is the S0 plan that S3c binds to. A failure means no S3c (reported as it is), not a relaxed gate.
 - **Band, with the reference policy.** The S2 band (39 tasks) was built from the base policy's outcomes, and the reference solves about 41% of SWE-Gym, so it is the wrong difficulty.
   The cheapest valid screen is the **same screen with the reference policy** (`screen_swe.py` with `SCREEN_MODEL=pi-adapted`, an eval-mode engine on each GPU with the module mounted, 3 attempts, 16 in flight per
   engine, 64 model calls, the same band rule: solved at least once and not every time in at least 3 graded attempts):
   - **Tasks:** the 127 pool tasks of S2 (80 SWE-Gym, 47 SWE-smith with a problem statement) plus the SWE-Gym extension tasks that passed the vendored-copy and leak checks
-    (50 of the 54 checked before the a guard stopped that check; staged by `extend_pool.py stage`). The SWE-smith extension is not checked and is left out. The leak gate is unchanged: no eval task, no vendored copy of a fix.
+    (50 of the 54 checked before a guard stopped that check; staged by `extend_pool.py stage`). The SWE-smith extension is not checked and is left out. The leak gate is unchanged: no eval task, no vendored copy of a fix.
   - **Cost:** about 530 rollouts. The reference's rollouts are about 3 times shorter than base's (median 82 s against 226 s), so it is about 0.5 h of wall time on two GPUs, about 1.5 GPU-hours with the engine start.
   - **Floor and reading:** the band should have at least 48 tasks. If it does not, S3c still runs on what the screen gives (Amendment 7's reasoning applies and the count is reported); it is not extended again.
     The band is written to `plan`'s band note with the selection hashes.
-- **Throughput settings.** `gradient_accumulation_steps` 6, `max_concurrent_rollouts` 16 (two groups in flight), the other values of S3 (learning rate 1e-5, reward, 8 rollouts a group, 64 calls, 2 h wall limit).
+- **Throughput settings.** `gradient_accumulation_steps` 6, `max_concurrent_rollouts` 16 (two groups in flight), the other values of S3 (learning rate 1e-5, reward, 8 rollouts a group, 64 calls). **The wall limit is 6 h for S3c** (12 GPU-hours on 2 GPUs; S3's was 2 h), and `stop_margin_s` is unchanged. `run_grpo_swe.sh` accepts `LIMIT` up to 21600 without `SMOKE=1` only when the S3c binding holds (`INIT_ADAPTER` set and its sha1 equal to the S0c plan's); otherwise the limit stays at the plan's.
   S3b showed two groups in flight is reached with GA 6 (peak 16). **GA is at least 6.** The GPU-time tables (`${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/analysis/s3-gpu-time.md`) show why:
   the S3 trainer was busy 9% of the time with 33% of samples dropped as stale, and S3b's 4%; the trainer waits for rollouts, so a larger GA costs little.
-- **Stop conditions: those of S3, with one change to the duration stop.** S3c stops when the median agent `wall_s` (from `rollouts.jsonl`) over the last 24 rollouts (3 groups of 8, about 3 steps) is above 0.5 x the agent
+- **Stop conditions: those of S3, with one change to the duration stop, in force from S0c on.** The run stops when the median agent `wall_s` (from `rollouts.jsonl`) over the last 24 rollouts (3 groups of 8, about 3 steps) is above 0.5 x the agent
   timeout (600 s); TRL's `rollout/duration_s` is no longer used. **Why:** the S3b stop at 614 s was read as about 350 s of overhead outside the agent. The follow-up found that the gauge was a mean over log
-  windows that held only stragglers (the rollouts that finished in those windows were the slow ones), and that the real overhead is 5-7 s a rollout; S3b's stop was therefore probably false, and S3b's data stand as reported.
+  windows that held only stragglers (the rollouts that finished in those windows were the slow ones), and that the real overhead is 5-7 s a rollout (perf-impl's analysis, `${AGENTLAB_EXPERIMENTS_DIR}/perf/rollout-overhead/`: for group 0 of S3b, the time from dispatch to result was `wall_s` plus 5-7 s); S3b's stop was therefore probably false, and S3b's data stand as reported.
   The overhead (`overhead_s` plus `close_s` in `rollouts.jsonl`) is logged for every rollout and is not a stop. If the agent-time rule trips, S3c stops and is reported, and the rule is not changed again.
   The other stop conditions (non-finite loss, `grad_norm`, importance ratio, groups all equal, wall limit) are those of S3.
-- **Which adapter is evaluated.** Always S3c's `final/`.
-  - A run that ends on the wall limit or on the duration stop is still evaluated as the primary arm, labelled with the step at which it stopped.
-  - A run that ends on a stability stop (logp gap, importance ratio, `grad_norm`, non-finite loss) has no primary evaluation; the last checkpoint before the violation is descriptive only.
-  - There is no minimum step count. The planned `max_steps` (40, the plan's ceiling) is stated here; the wall limit normally ends the run first.
-- **Dev set and order of evaluation.** About 40 SWE-Gym tasks that are not in the band and not in stratum A or B; the reference's screen rate is preferably strictly between 0 and 1 (the reference screen of the extension,
-  `screen-s2ref-ext-*`, is a source). The leak gate has passed and the list is frozen by its hash: `sha256:<to be filled when the list is frozen>` (list produced by proxy-impl, before S3c starts).
-  1. Diagnostics and a checkpoint curve on the dev set only: three intermediate checkpoints and `final/`, 1 attempt each.
-  2. Stratum A is evaluated if the final checkpoint's dev solve rate is at least the reference's, or the curve is rising. It runs once, for the final reference against S3c (and base). Nothing is re-tuned on A or B.
+- **Which adapter is evaluated.** Always S3c's `final/`, by the reason the run stopped (`stop_reason` and the ledger):
+  - **The signal is used up or the time is:** the wall limit, the agent-time duration stop, or `frac_zero_std_groups` at 1.0 for 3 steps (every group had the same rewards). `final/` is evaluated as the primary arm, labelled with the step at which the run stopped.
+  - **Stability:** the importance ratio above 20 for 2 steps, `grad_norm` above 50 for 3 steps, or a non-finite loss or `grad_norm`. No primary evaluation; the last checkpoint before the violation is descriptive only.
+  - **Infrastructure (`STOP_INFRA`, the no-verdict or verifier-failed windows):** the run is not evaluated and is kept as a failed attempt. One restart is allowed, within the headroom of the budget below (about 8.1 GPU-hours).
+  - There is no minimum step count. The planned `max_steps` is 40 (the plan's ceiling); the wall limit, 6 h for S3c (below), normally ends the run first.
+- **Dev set and order of evaluation.** About 40 SWE-Gym tasks drawn by a fixed seed from tasks that are **outside the training pool and its extension and outside strata A and B**. They pass the leak gate and the list is frozen by its hash:
+  `sha256:<to be filled when the list is frozen>` (list produced by proxy-impl, before S3c starts). They have no reference screen, so the dev run includes a reference arm.
+  1. **Dev run:** one paired run of base, the reference, and the S3c checkpoints (three intermediate and `final/`), 1 attempt each, on the dev set only.
+  2. **Gate to stratum A:** **go** if (`final` minus reference on dev) is at least 0, **or** (`final` minus the earliest evaluated S3c checkpoint) is at least +5 pp. Otherwise **no-go**: the report gives the dev curve and states "S3c not evaluated on stratum A: dev gate failed", no stratum A run happens, and the failure analysis comes next.
+  3. **Stratum A** then runs once, for the final reference against S3c (and base). Nothing is re-tuned on A or B.
 - **Behavioural secondary (not primary).** From `taxonomy.py` (`${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/final/analysis/taxonomy/`): the share of trials that ran tests before stopping, and the share of "stopped, right files, target fails".
   **Drift guard:** median model calls above 32, or a call-limit share of failed trials above 20%, is reported as drift.
 - **Evaluation protocol: the final run's.** Three arms at the same time on both engines, base, reference (`pi-adapted`) and S3c (module `s3c`, `--max-loras 2`), stratum A 141 x 2 and stratum B 63 x 1, n_concurrent 5 per arm,

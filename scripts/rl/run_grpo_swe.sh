@@ -37,14 +37,20 @@ export AGENTLAB_API_KEY
 # host watchdog that stops the container LIMIT+300 s after launch.
 if [ "$MODE" != screen ]; then
   OVERRIDES=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import run1_from_env; print(*run1_from_env(os.environ)[1])") || exit 2
+  # S3c (Amendment 10) may set LIMIT up to 6 h without SMOKE=1, but only when its S0c binding holds (INIT_ADAPTER's sha1 = S0_PLAN's)
+  S3C=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import s3c_active; print(int(s3c_active(os.environ)))") || exit 2
   for o in $OVERRIDES; do
-    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
+    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || { [ "$o" = wall_limit_s ] && [ "$S3C" = 1 ]; } || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
   done
   if [ "${SMOKE:-}" != 1 ]; then   # S3: the concurrency S0 decided, from S0's plan.json
     PYTHONPATH="$SRC" python3 -c "
 import os, sys
 from agent_harness_lab.training.grpo import s3_binding_problem
 sys.exit(s3_binding_problem(os.environ))" || exit 2
+    [ "$S3C" != 1 ] || PYTHONPATH="$SRC" python3 -c "
+import os, sys
+from agent_harness_lab.training.grpo import wall_limit_problem
+sys.exit(wall_limit_problem(os.environ))" || exit 2
   fi
   LIMIT=${LIMIT:-$(PYTHONPATH="$SRC" python3 -c "from agent_harness_lab.training.grpo import Run1; print(Run1().wall_limit_s)")}
 else

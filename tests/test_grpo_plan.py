@@ -1388,3 +1388,37 @@ def test_the_duration_stop_reads_the_agents_own_time_for_a_pi_only_run() -> None
     assert grpo.harness_duration_reason(slow_agent[:-1], {"pi": run.agent_timeout_sec}, run) is None
     history = [{"step": i, "loss": 0.1, "rollout/duration_s": 614.0} for i in range(3)]
     assert "duration" in (stop_reason(history) or "") and stop_reason(history, check_duration=False) is None
+
+
+def test_the_s0_gate_reads_the_median_turns_of_the_first_step(tmp_path: Path) -> None:
+    gate = load_script("s0_gate")
+    assert gate.step1_median_turns(tmp_path) is None  # nothing logged yet
+    (tmp_path / "step_times.jsonl").write_text(json.dumps({"step": 1, "end_time": 100.0}) + "\n")
+    rows = [{"time": t, "n_turns": n} for t, n in ((50.0, 14), (60.0, 18), (90.0, 16), (150.0, 80))]
+    (tmp_path / "rollouts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert gate.step1_median_turns(tmp_path) == 16.0  # the row after step 1 does not count
+    assert gate.WARN_MEDIAN_TURNS == 40
+
+
+def test_s3c_may_set_a_six_hour_limit_only_with_its_s0c_binding(tmp_path: Path) -> None:
+    weights = init_adapter_dir(tmp_path, "ref", b"reference weights")
+    plan = bound_plan(tmp_path, {"path": "/init-adapter", "sha1": grpo.adapter_sha1(weights)})
+    bound = {"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16", "INIT_ADAPTER": str(weights)}
+    assert grpo.s3c_active(bound) and grpo.wall_limit_problem({**bound, "LIMIT": "21600"}) is None
+    assert "6 h" in (grpo.wall_limit_problem({**bound, "LIMIT": "21601"}) or "")
+    other = init_adapter_dir(tmp_path, "other", b"other weights")
+    assert not grpo.s3c_active({**bound, "INIT_ADAPTER": str(other)})  # sha1 differs
+    assert not grpo.s3c_active({"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16"})  # INIT_ADAPTER unset
+    assert not grpo.s3c_active({})
+    # in the script: bound, 6 h reaches the engine; 6 h + 1 s is refused; unbound, a changed limit is refused
+    reached = run_script(tmp_path, {**bound, "LIMIT": "21600"}, inspect_json=[])
+    assert reached.returncode == 2 and "cannot read the engine" in reached.stderr
+    capped = run_script(tmp_path, {**bound, "LIMIT": "21601"})
+    assert capped.returncode == 2 and "6 h" in capped.stderr
+    unbound = run_script(tmp_path, {"S0_PLAN": plan, "MAX_CONCURRENT_ROLLOUTS": "16", "LIMIT": "21600"})
+    assert unbound.returncode == 2 and "differs from Run1" in unbound.stderr
+    wrong = run_script(tmp_path, {**bound, "INIT_ADAPTER": str(other), "LIMIT": "21600"})
+    assert wrong.returncode == 2 and "differs from Run1" in wrong.stderr
+    # the default limit and the S0 smoke are unchanged
+    assert grpo.run1_from_env({"LIMIT": "21600"})[0].wall_limit_s == 21600
+    assert grpo.Run1().wall_limit_s == 7200

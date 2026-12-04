@@ -89,8 +89,10 @@ class Run1:
     margin grows to 1.2 times the longest step seen, so a step that starts at the limit still ends in time."""
     duration_stop_frac: float = 0.5
     duration_window: int = 3
-    """Stop when the median of `rollout/duration_s` over the last `duration_window` logged steps is above this
-    fraction of `agent_timeout_sec`: rollouts that long mean the endpoint or the sandboxes are saturated."""
+    """Stop when the median agent `wall_s` of the last `duration_window * num_generations` logged
+    rollouts is above `duration_stop_frac` of `agent_timeout_sec` (`harness_duration_reason`, from S0c on;
+    before, the median of TRL's `rollout/duration_s` over the last `duration_window` logged steps): rollouts
+    that long mean the endpoint or the sandboxes are saturated."""
 
     def trl_args(self) -> dict[str, Any]:
         """Keyword arguments of `AsyncGRPOConfig` (TRL 1.19.0), apart from paths and the endpoint."""
@@ -283,6 +285,25 @@ def s3_binding_problem(environ: Mapping[str, str]) -> str | None:
     if int(raw) != decided:
         return f"MAX_CONCURRENT_ROLLOUTS is {raw}, S0 decided {decided} (S0_PLAN)"
     return _init_adapter_binding_problem(environ, path)
+
+
+S3C_MAX_WALL_LIMIT_S = 21600
+"""The wall limit S3c may set (6 h, Amendment 10); other runs keep the plan's, S0 may only shorten it."""
+
+
+def s3c_active(environ: Mapping[str, str]) -> bool:
+    """The S3c binding holds: `INIT_ADAPTER` is set, S0's plan names an init adapter, and the sha1 of the
+    weights is that one (`s3_binding_problem` finds nothing)."""
+    return bool(environ.get("INIT_ADAPTER")) and s3_binding_problem(environ) is None
+
+
+def wall_limit_problem(environ: Mapping[str, str]) -> str | None:
+    """`LIMIT` above `S3C_MAX_WALL_LIMIT_S` is refused when the S3c binding holds (the caller has refused a
+    changed limit when it does not)."""
+    raw = environ.get("LIMIT")
+    if raw and int(raw) > S3C_MAX_WALL_LIMIT_S:
+        return f"LIMIT {raw} is above the {S3C_MAX_WALL_LIMIT_S} s (6 h) that S3c may use"
+    return None
 
 
 def _init_adapter_binding_problem(environ: Mapping[str, str], s0_plan: str) -> str | None:
