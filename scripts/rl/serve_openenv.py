@@ -29,7 +29,12 @@ import uvicorn
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "src")
 )  # the package is not in this venv; -I drops PYTHONPATH
-from agent_harness_lab.training.serve_args import build_args, listen_host
+from agent_harness_lab.training.serve_args import (
+    build_args,
+    listen_host,
+    models_json_with_max_tokens,
+    pi_max_tokens,
+)
 
 from openenv.core.harness.capture import forwarding
 from openenv.core.harness.capture import runner as capture_runner
@@ -136,6 +141,16 @@ register_opencode_v2(seams.SEAMS, seams.Seam, seams.OPENCODE_PROVIDER, os.enviro
 for _name in ("pi", "opencode", "opencode-v2"):
     if _name in seams.SEAMS:
         _log.warning("%s", describe_seam(_name, seams.get(_name)))
+# Pi's per-turn output budget in the sandbox: OpenEnv's models.json sets none, so Pi uses its default of 4096. PI_MAX_OUTPUT_TOKENS=8192 sets
+# it (S3c, plan Amendment 11); unset leaves the models.json as OpenEnv writes it.
+_pi_max_tokens = pi_max_tokens(os.environ)
+if _pi_max_tokens is not None:
+    from openenv.harbor import install_fixes
+
+    install_fixes.build_models_json = models_json_with_max_tokens(
+        install_fixes.build_models_json, _pi_max_tokens
+    )
+    _log.warning("pi: maxTokens %d in the sandbox's models.json (PI_MAX_OUTPUT_TOKENS)", _pi_max_tokens)
 _run_rollout = rollout.run_rollout
 
 
