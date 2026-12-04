@@ -329,3 +329,54 @@ def test_plan_json_is_serialisable() -> None:
     from dataclasses import asdict
 
     json.dumps([asdict(s) for s in specs()])
+
+
+def test_screen_options_default_to_pi_and_read_the_harness_limits() -> None:
+    run = Run1()
+    pos = ["http://s", "/staged", "out.jsonl", "3", "8"]
+    assert joint.screen_options(pos, {}, run) == (pos, None, run.agent_timeout_sec, run.agent_step_limit)
+    env = {"HARNESS_AGENT_TIMEOUT_SEC": "opencode-v2=1800", "HARNESS_AGENT_STEP_LIMIT": "opencode-v2=40"}
+    assert joint.screen_options(["--harness", "opencode-v2", *pos], env, run) == (
+        pos,
+        "opencode-v2",
+        1800.0,
+        40,
+    )
+    assert joint.screen_options([*pos[:2], "--harness", "opencode-v2", *pos[2:]], env, run)[0] == pos
+    assert joint.screen_options(pos, env, run)[2:] == (
+        run.agent_timeout_sec,
+        run.agent_step_limit,
+    )  # Pi: not named
+    for bad in (["--harness"], ["--harness", "--x"], ["--harness", "bad name"]):
+        with pytest.raises(ValueError):
+            joint.screen_options([*bad, *pos], {}, run)
+
+
+def test_screening_rows_record_the_harness_only_when_one_is_given() -> None:
+    assert "harness" not in grpo.screening_row("t", 1, 0, 1.0)
+    assert grpo.screening_row("t", 1, 0, 1.0, harness="opencode-v2")["harness"] == "opencode-v2"
+
+
+def test_screen_swe_passes_the_harness_to_the_rows_and_the_session() -> None:
+    import ast
+
+    from conftest import ROOT
+
+    tree = ast.parse((ROOT / "scripts/rl/screen_swe.py").read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    rows = [c for c in calls if getattr(c.func, "id", "") == "screening_row"]
+    assert len(rows) == 2 and all(any(k.arg == "harness" for k in c.keywords) for c in rows)
+    (partial,) = [c for c in calls if getattr(c.func, "id", "") == "partial"]
+    harness = next(k.value for k in partial.keywords if k.arg == "harness")
+    assert "harness" in ast.dump(harness) and "'pi'" in ast.dump(harness)  # harness or "pi"
+
+
+def test_the_run_script_passes_screen_harness_to_the_screener(tmp_path: Path) -> None:
+    from test_grpo_plan import run_script
+
+    out = run_script(tmp_path, {"MODE": "screen", "SCREEN_HARNESS": "opencode-v2"})
+    assert "--harness opencode-v2" in out.stderr and "screen_swe.py --harness" in out.stderr.replace(
+        "\\\n", " "
+    )
+    plain = run_script(tmp_path, {"MODE": "screen"})
+    assert "--harness" not in plain.stderr
