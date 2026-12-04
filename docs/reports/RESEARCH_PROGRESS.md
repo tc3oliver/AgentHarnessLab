@@ -4,7 +4,7 @@ A running log, newest first. Every result names its run directory (under
 `$AGENTLAB_EXPERIMENTS_DIR`, not in git), config and commit. Large logs, checkpoints and weights are
 never committed.
 
-## Current state (2026-12-03)
+## Current state (2026-12-04)
 
 | Area | Status |
 |---|---|
@@ -13,7 +13,7 @@ never committed.
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
-| Training | pilot rungs 1-5 passed; S0 passed; **S2 found a band of 39 tasks** (Amendment 7); **S3, the first trained LoRA, ran 19 steps** (a throughput limit found, Amendment 8); S3b (GA 6) stopped on the duration rule after 5 steps (Amendment 9); **final three-arm evaluation complete** ([report](swe-grpo-run1-final.md)): the reference adapter beats base by +8.5 pp on SWE-Gym (p = 0.015), the S3 adapter shows no measurable difference from base; next is S3c, GRPO from the reference adapter |
+| Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)); **S3c**, GRPO initialised from the reference adapter on a 38-task band screened with the reference (Amendments 10 and 11), is running (attempt 3, started 2026-12-04 04:27Z); Pi + OpenCode joint routing and the OpenCode v2 rollout fix are merged, and the OpenCode screen and a joint S0 wait for a GPU window |
 
 ## Environment status (2026-12-02)
 
@@ -87,8 +87,27 @@ never committed.
 | #51 | Progress log: S2, S3 and the throughput finding | `2863ad6` |
 | #52 | Plan Amendment 9: S3b stopped on the duration rule; S3 is the trained arm, S3b an extra arm | `1006e59` |
 | #53 | Each rollout records its dispatch time, the overhead outside the agent and the teardown time | `ae4bd92` |
+| #54 | Final three-arm evaluation report of GRPO run 1 | `2f0320f` |
+| #55 | `INIT_ADAPTER` (GRPO from an existing adapter, bound to the S0 sha1), `SCREEN_MODEL`, plan Amendment 10 (S3c) | `6c73d0f` |
+| #56 | `stop_grace_period: 1s` for sandbox and verifier containers (46.0 s to 27.9 s per lifecycle, verdicts unchanged) | `ea401a0` |
+| #57 | One GRPO run over several harnesses: (task, harness) rows, per-harness servers, ledger and stop windows, 0-call rollouts dropped from the group | `38ef989` |
+| #58 | `screen_swe.py --harness` | `a9996cb` |
+| #61 | The frozen S3c dev set (36 SWE-Gym tasks outside the pool and the strata) and the dev-gate rules | `6392757` |
+| #62 | `PI_MAX_OUTPUT_TOKENS`: one knob for the OpenEnv server's output cap and Pi's `maxTokens` | `0a06a37` |
+| #64 | OpenCode v2 rollouts in OpenEnv: file watcher off in the agent's environment (start-up hang), title and compaction off in training, a FATAL finding makes a rollout not ok | `a2c4e94` |
+| #65 | `screen_swe.py --purpose train`: training sampling and seam settings, `capture_refused` recorded | `d639e32` |
+| — | #59 and #60 (S0c gate record, Amendment 11) are open; #63 (an eval-side `maxTokens` option) was closed unmerged: the eval harness already sends 16384 by default | — |
 
 ## Log
+
+### 2026-12-04: S3c from the reference adapter; OpenCode rollouts unblocked
+
+- **Why S3c:** the failure taxonomy of the final evaluation (deterministic rules; 15 randomly drawn trials hand-checked against the raw logs, all agreeing; `final/analysis/taxonomy/`, `handcheck.py`) shows that base and the S3 adapter fail mostly by exhausting the 100-call budget (55% and 54% of failures), while the reference fails mostly by stopping with edits in the right files whose target tests still fail (70% of its failures). S3's behaviour matched base. S3c therefore starts from the reference, and its pre-registered threshold is +5 pp over the reference on stratum A, with the CI excluding 0 and a +20% cost guard (Amendment 10).
+- **Where GPU time went in S3** (`analysis/gpu_time.py`): trainer busy 9%, idle waiting for rollouts 89%; engines generating 46%; of the generated tokens, by rollout share, 41% were trained on, 33% were dropped as stale, 19% came from zero-std groups and 8% from closed or unverified rollouts (an estimate apportioned by turns; the exact trained completion tokens are 29% of the engine's output tokens). S3b at GA 6: trainer 27%, engines 70%, 4% stale drops. The "about 350 s outside the agent" figure was an artefact of a windowed gauge; dispatch-to-result overhead is a few seconds (1.3 to 5.8 s in S0c).
+- **Band and gate:** the reference screen (534 rollouts) gives a band of 38 tasks (below the 48 floor; proceeded as in Amendment 7). S0c passed on 2 steps: logp gap 0.011 / 0.014, IS max 2.05 / 1.69, median 15 turns (the reference's behaviour).
+- **Two failed attempts, kept:** attempt 1 stopped on the no-verdict rule (11 of 50): on the OpenEnv training path, Pi's `maxTokens` was unset (so Pi's default of 4096 applied, and the server capped replies at 4096 too) and long turns were truncated, Pi retried, and the capture no longer matched the trace (`turn_mismatch`). Attempt 2 changed TRL's limit, which does not reach Pi, and was stopped. Attempt 3 runs with `PI_MAX_OUTPUT_TOKENS=8192` (PR #62): 1 no-verdict in its first 118 rollouts, 5 steps in its first hour (Amendment 11).
+- **OpenCode:** 0-call hangs were caused by OpenCode 2.2.7 hanging at start when the host refuses new inotify instances; with the file watcher off in the agent's environment, 8 of 8 rollouts started; after the proxy refuses a call, OpenCode retries about 10 times against the refusal and then ends with exit 0 and no findings (4 of 4), and with compaction off a long conversation keeps one root, while the control with compaction on splits into two roots. All of this is on a scripted endpoint (evidence in `rl/multiharness/OPENCODE-STATUS.md` and `rl/multiharness/ocjoint/`; scope in `docs/RL_GUIDE.md`), not yet on a real engine. 36 of the 38 band tasks have OpenCode images that pass the leak gate (2 pydantic tasks fail it; `rl/multiharness/ocband/`); the builder reports oracle 1 and nop 0 on all 36, but that log is not yet attached.
+- **Next:** S3c ends around 10:30Z; then the dev curve (base, reference, 3 checkpoints, final; 36 tasks), the dev gate, and, if it passes, the single stratum A evaluation. In the GPU window after it: the OpenCode screen (43 tasks x 3: the 36 band tasks plus 7 earlier OpenCode tasks) and a joint S0.
 
 ### 2026-12-03: final three-arm evaluation: H1 holds, the S3 adapter shows no measurable difference from base
 
