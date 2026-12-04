@@ -8,7 +8,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 
 ENV_HOST = "127.0.0.1"
 ANY = "0.0.0.0"  # noqa: S104 - the address OpenEnv asks for, which listen_host replaces
@@ -47,3 +48,31 @@ def build_args(staged: str, extra: Sequence[str], bridge: str) -> list[str]:
         "--no-add-datasets",
         "--no-rollouts",
     ]
+
+
+def pi_max_tokens(environ: Mapping[str, str]) -> int | None:
+    """`PI_MAX_OUTPUT_TOKENS`: the per-turn output budget (`maxTokens`) Pi gets in a training or screening
+    sandbox, or None to leave Pi's default (4096). A positive integer or an error."""
+    raw = environ.get("PI_MAX_OUTPUT_TOKENS")
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        raise ValueError(f"PI_MAX_OUTPUT_TOKENS must be a positive integer, got {raw!r}")
+    return value
+
+
+def models_json_with_max_tokens(build: Callable[..., str], max_tokens: int) -> Callable[..., str]:
+    """`build_models_json` of OpenEnv with `maxTokens` set on every model of the provider config."""
+
+    def build_with(*args: object, **kwargs: object) -> str:
+        document = json.loads(build(*args, **kwargs))
+        for provider in document.get("providers", {}).values():
+            for model in provider.get("models", []):
+                model["maxTokens"] = max_tokens
+        return json.dumps(document, indent=2)
+
+    return build_with

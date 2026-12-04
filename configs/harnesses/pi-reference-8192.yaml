@@ -1,0 +1,8 @@
+# The reference Pi with a larger per-turn output budget: Pi's default maxTokens for a custom model is 4096,
+# which cuts long tool-call turns (S3c, Amendment 11); every arm of an S3c evaluation runs with this value.
+name: pi
+version: 1.5.2
+max_turns: 100
+timeout_s: 3600
+options:
+  max_output_tokens: 8192

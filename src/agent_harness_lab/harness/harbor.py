@@ -78,7 +78,8 @@ class PiHarness(_Installed):
     provider = "openai"
     harbor_versions = frozenset({"0.25.0", "0.27.0"})
     supports_max_turns = True
-    allowed_options = frozenset({"reasoning_effort"})
+    allowed_options = frozenset({"reasoning_effort", "max_output_tokens"})
+    """`max_output_tokens` becomes `maxTokens` of Pi's custom model (default 4096, which cuts long turns)."""
 
 
 class OpenCodeHarness(_Installed):
