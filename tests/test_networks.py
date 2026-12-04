@@ -48,16 +48,41 @@ def test_slots_that_overlap_something_that_exists_are_skipped(tmp_path: Path) ->
     assert net("10.231.0.16/28") not in taken and net("10.231.0.192/28") not in taken
 
 
-def test_the_overlay_carries_a_subnet_and_nothing_else() -> None:
+def test_the_overlay_carries_a_subnet_and_the_stop_of_main_and_nothing_else() -> None:
     document = yaml.safe_load(networks.overlay(net("10.231.4.16/28")))
-    assert document == {"networks": {"default": {"ipam": {"config": [{"subnet": "10.231.4.16/28"}]}}}}
+    assert document == {
+        "services": {"main": {"stop_grace_period": "1s"}},
+        "networks": {"default": {"ipam": {"config": [{"subnet": "10.231.4.16/28"}]}}},
+    }
+    assert networks.overlay(None, None) == ""  # no network policy: still no overlay file
+
+
+def test_main_stops_after_one_second_not_ten() -> None:
+    # `sh -c "sleep infinity"` is PID 1 and ignores SIGTERM: Docker waited its default 10 s per container
+    upstream = (ipaddress.IPv4Address("172.17.0.1"), 8100)
+    for text in (networks.overlay(net("10.231.4.16/28")), networks.overlay(None, upstream)):
+        assert yaml.safe_load(text)["services"]["main"] == {"stop_grace_period": "1s"}
+    assert networks.STOP_GRACE == "1s"
+
+
+def test_with_main_stop_adds_the_stanza_to_a_staged_compose_file_once() -> None:
+    document = yaml.safe_load(networks.with_main_stop(networks.STAGED_COMPOSE))
+    assert document["services"] == {"main": {"stop_grace_period": "1s"}}
+    assert (
+        document["networks"] == yaml.safe_load(networks.STAGED_COMPOSE)["networks"]
+    )  # the subnet is untouched
+    once = networks.with_main_stop(networks.STAGED_COMPOSE)
+    assert networks.with_main_stop(once) == once  # a file that has `services:` is left as it is
+    own = "services:\n  main:\n    stop_grace_period: 30s\n"
+    assert networks.with_main_stop(own) == own
 
 
 def test_the_forwarder_is_a_fixed_unprivileged_tcp_forward_on_the_trial_network() -> None:
     upstream = (ipaddress.IPv4Address("172.17.0.1"), 8100)
     document = yaml.safe_load(networks.overlay(net("10.231.4.16/28"), upstream))
     assert document["networks"] == {"default": {"ipam": {"config": [{"subnet": "10.231.4.16/28"}]}}}
-    assert list(document["services"]) == [networks.PROXY_HOST]
+    assert list(document["services"]) == ["main", networks.PROXY_HOST]
+    assert document["services"]["main"] == {"stop_grace_period": "1s"}
     service = document["services"][networks.PROXY_HOST]
     assert service == {
         "image": "${EGRESS_CONTROL_SIDECAR_IMAGE_NAME}",

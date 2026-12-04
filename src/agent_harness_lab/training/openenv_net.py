@@ -157,6 +157,13 @@ class TrialNetworks:
                 _link_tree(task_dir, copy)
                 text = (task_dir / "task.toml").read_text(encoding="utf-8")
                 (copy / "task.toml").unlink()  # the link: writing through it would change the staged original
+                compose = copy / "environment" / "docker-compose.yaml"
+                if (
+                    compose.is_file()
+                ):  # the verifier container's own compose file: it stops as quickly as the sandbox
+                    text_compose = compose.read_text(encoding="utf-8")
+                    compose.unlink()  # a link, as task.toml
+                    compose.write_text(networks.with_main_stop(text_compose), encoding="utf-8")
                 (copy / "task.toml").write_text(
                     networks.bind_subnets(text, leases[0].subnet, leases[1].subnet), encoding="utf-8"
                 )

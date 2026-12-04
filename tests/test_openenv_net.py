@@ -145,9 +145,15 @@ def test_a_separate_verifier_trial_gets_two_subnets_and_its_own_task_copy(tmp_pa
     assert (task / "task.toml").read_text() == original
     assert (trial_dir / "tests" / "test.sh").stat().st_ino == (task / "tests" / "test.sh").stat().st_ino
     assert (trial_dir / "task.toml").stat().st_ino != (task / "task.toml").stat().st_ino
-    assert "networks" not in yaml.safe_load(
-        overlay.read_text()
-    )  # the subnets come from the staged compose file
+    document = yaml.safe_load(overlay.read_text())
+    assert "networks" not in document  # the subnets come from the staged compose file
+    assert document["services"]["main"] == {"stop_grace_period": "1s"}  # the sandbox stops in 1 s, not 10
+    # the verifier container reads the copy's compose file: it stops in 1 s too; the staged one is not written
+    staged_compose = task / "environment" / "docker-compose.yaml"
+    copied = yaml.safe_load((trial_dir / "environment" / "docker-compose.yaml").read_text())
+    assert copied["services"]["main"] == {"stop_grace_period": "1s"} and "networks" in copied
+    assert staged_compose.read_text() == networks.STAGED_COMPOSE
+    assert (trial_dir / "environment" / "docker-compose.yaml").stat().st_ino != staged_compose.stat().st_ino
     assert url.startswith(f"http://{networks.PROXY_HOST}:")
     nets.prepare_trial("t2", URL, task)  # a second trial leases two more
     assert nets.held() == 2
