@@ -116,7 +116,7 @@ never committed.
 
 - S3b (gradient accumulation 6) reached two groups in flight (peak 16). It stopped itself after 5 steps, when the median
   `rollout/duration_s` hit 614 s against the 600 s limit. The agent's own median wall time was 256 s, so an estimated
-  350 s per rollout went outside the agent. That is a window mean minus a median, not a measurement. **Correction (2026-12-04):** it was an artefact of the gauge (a mean over log windows that held only stragglers); the measured overhead is 5-7 s a rollout, so S3b's stop was probably false (its data stand). S3c stops on the agent's own time (Amendment 10).
+  350 s per rollout went outside the agent. That is a window mean minus a median, not a measurement. **Correction (2026-12-04):** it was an artefact of the gauge (a mean over log windows that held only stragglers); the measured overhead is 5-7 s a rollout (measured on S3b group 0), so S3b's stop was probably false (its data stand). S3c stops on the agent's own time (Amendment 10).
 - By the Amendment 8 fallback, S3 is the trained arm and S3b is an extra, descriptive arm. PR #53 records dispatch,
   overhead and teardown times per rollout, so that the next run can split that time.
 

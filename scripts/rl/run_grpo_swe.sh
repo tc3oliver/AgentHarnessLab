@@ -112,6 +112,8 @@ fi
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
   -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e SCREEN_MODEL -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e JOINT_HARNESSES -e HARNESS_SHARES -e HARNESS_AGENT_TIMEOUT_SEC -e HARNESS_AGENT_STEP_LIMIT \
+  -e HARNESS_STOP_WINDOW -e HARNESS_NO_VERDICT_LIMIT -e HARNESS_VERIFIER_FAILED_LIMIT \
   -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \
   -e PYTHONPATH=/openenv-envs:/src \
   -v "$MODEL_DIR":/model:ro -v "$HERE":/work:ro -v "$SRC":/src:ro \
