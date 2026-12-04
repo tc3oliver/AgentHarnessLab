@@ -16,5 +16,10 @@ MAX_CONCURRENT_ENVS=${MAX_CONCURRENT_ENVS:-20}
 [ "$MAX_CONCURRENT_ENVS" -ge 16 ] 2>/dev/null || { echo "MAX_CONCURRENT_ENVS=$MAX_CONCURRENT_ENVS: OpenEnv admits only that many rollouts; the runs put 16 in flight" >&2; exit 2; }
 export MAX_CONCURRENT_ENVS
 export OPENENV_HARBOR_AGENT_VERSIONS='{"pi": "1.5.2", "opencode-v2": "2.2.7"}'
+# One knob for the output budget: the server's cap on a reply and Pi's maxTokens in the sandbox's models.json (serve_openenv.py reads the same variable).
+# Unset: 4096, the pilot's value. S3c attempt 3 and the S3c dev and final evaluations use 8192.
+PI_MAX_OUTPUT_TOKENS=${PI_MAX_OUTPUT_TOKENS:-4096}
+case $PI_MAX_OUTPUT_TOKENS in ''|*[!0-9]*|0*) echo "PI_MAX_OUTPUT_TOKENS=$PI_MAX_OUTPUT_TOKENS: a positive integer is needed" >&2; exit 2;; esac
+export PI_MAX_OUTPUT_TOKENS
 exec "$VENV/bin/python" -I "$(dirname "$0")/serve_openenv.py" "$1" \
-  --llm-url "${LLM_URL:-http://127.0.0.1:8110}/v1" --model Qwen/Qwen3.8-27B --port "${ENV_PORT:-8200}" --capture-port "${CAPTURE_PORT:-8300}" --max-output-tokens 4096
+  --llm-url "${LLM_URL:-http://127.0.0.1:8110}/v1" --model Qwen/Qwen3.8-27B --port "${ENV_PORT:-8200}" --capture-port "${CAPTURE_PORT:-8300}" --max-output-tokens "$PI_MAX_OUTPUT_TOKENS"
