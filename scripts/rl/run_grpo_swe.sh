@@ -37,10 +37,10 @@ export AGENTLAB_API_KEY
 # host watchdog that stops the container LIMIT+300 s after launch.
 if [ "$MODE" != screen ]; then
   OVERRIDES=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import run1_from_env; print(*run1_from_env(os.environ)[1])") || exit 2
-  # S3c (Amendment 10) may set LIMIT up to 6 h and MAX_COMPLETION_LENGTH (4096 to 16384) without SMOKE=1, but only when its S0c binding holds (INIT_ADAPTER's sha1 = S0_PLAN's)
+  # S3c (Amendment 10) may set LIMIT up to 6 h without SMOKE=1, but only when its S0c binding holds (INIT_ADAPTER's sha1 = S0_PLAN's)
   S3C=$(PYTHONPATH="$SRC" python3 -c "import os; from agent_harness_lab.training.grpo import s3c_active; print(int(s3c_active(os.environ)))") || exit 2
   for o in $OVERRIDES; do
-    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || { { [ "$o" = wall_limit_s ] || [ "$o" = max_completion_length ]; } && [ "$S3C" = 1 ]; } || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
+    [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || { [ "$o" = wall_limit_s ] && [ "$S3C" = 1 ]; } || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }
   done
   if [ "${SMOKE:-}" != 1 ]; then   # S3: the concurrency S0 decided, from S0's plan.json
     PYTHONPATH="$SRC" python3 -c "
@@ -113,7 +113,7 @@ fi
 # enforce (moving vLLM to an internal network is not done).
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
-  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e MAX_COMPLETION_LENGTH -e SCREEN_MODEL -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+  -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e SCREEN_MODEL -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e JOINT_HARNESSES -e HARNESS_SHARES -e HARNESS_AGENT_TIMEOUT_SEC -e HARNESS_AGENT_STEP_LIMIT \
   -e HARNESS_STOP_WINDOW -e HARNESS_NO_VERDICT_LIMIT -e HARNESS_VERIFIER_FAILED_LIMIT \
   -e VLLM_URL="$LLM_URL" -e ROLLOUT_LLM_URL="$LLM_URL/v1" -e STAGED_INDEX_DIR="$STAGED" \

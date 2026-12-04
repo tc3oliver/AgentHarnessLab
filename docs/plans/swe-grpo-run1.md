@@ -5,16 +5,20 @@ Pre-registered 2026-12-02, before any run; amended the same day and eight times 
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
-## Amendment 11, 2026-12-04 (S3c attempt 1 stopped on the no-verdict rule; one setting changes for the restart)
+## Amendment 11, 2026-12-04 (S3c attempt 1 stopped on the no-verdict rule; attempt 2 is the same plan)
 
 **What happened.** S3c (code `6c73d0f`, GA 6, 16 in flight, 6 h limit, band of 38 tasks) started at 02:40Z and stopped itself at 03:13Z, after 2 optimiser steps,
 on the infrastructure rule: 11 of the last 50 rollouts had no verdict. Its directory is kept as `out/s3c-attempt1-infra-stop-turn-mismatch`.
 - **Training itself was healthy:** step 1 / step 2: 50 and 26 samples from 6 and 4 groups, `sampling_logp_difference/mean` 0.0132 / 0.0115, `importance_sampling_ratio/max` 2.15 / 2.89, grad norm 0.069 / 0.096. 42 of 90 graded rollouts solved.
-- **The cause is not infrastructure.** 12 of 118 rollouts were `no_verify` (8 ended on their own with exit code 1, 4 on the 1,200 s agent timeout). Every one carries the fatal finding `turn_mismatch: per-call completion tokens disagree`, and in 11 of the 12 the intercepted calls include one cut at **4096 tokens, the per-turn completion limit** (`max_completion_length`):
-  Pi's own trace and the intercepted calls then differ by a retried call, the capture is refused, and the rollout is not verified or trained on. The reference policy writes longer turns than base did (S3 and S3b ran with the same 4096 and did not meet this at the stop threshold).
-- **Change for the restart (the only one):** `max_completion_length` **8192** instead of 4096, set through `MAX_COMPLETION_LENGTH` (range 4096 to 16384; outside the S0 smoke only when the S3c binding of Amendment 10 holds). The context (65,536), the token budget, GA 6, the band, the reward and the stop conditions are unchanged,
-  and the S0c gate numbers were measured at 4096 (the logprob gap does not depend on it). A turn longer than 8192 would still be refused the same way, and the no-verdict rule stays as it is: if it trips again, that is reported.
-- **Cost:** attempt 1 used about 1.0 GPU-hours (02:40-03:23Z on two GPUs, about 0.7 h running plus start and stop); the restart is the infrastructure restart that Amendment 10's budget allows. S3c's restart is `s3c`; its plan.json records the code sha.
+- **The cause is not infrastructure.** 12 of 118 rollouts were `no_verify` (8 ended on their own with exit code 1, 4 on the 1,200 s agent timeout). Every one carries the fatal finding `turn_mismatch: per-call completion tokens disagree`, and in 11 of the 12 the intercepted calls include one cut at **4096 tokens**:
+  Pi's own trace and the intercepted calls then differ by a retried call, the capture is refused, and the rollout is neither verified nor trained on.
+- **Where the 4096 comes from.** Every request the engine saw had `max_tokens=4096`. It is Pi's default `maxTokens` for a custom model (the OpenEnv `models.json` that `InterceptPi` writes sets none), **not** TRL's `max_completion_length`: an attempt-2 run with `MAX_COMPLETION_LENGTH=8192` still showed 4096 on every call, so that setting is inert for a Pi rollout and is not used again.
+  The final evaluation's Pi also runs at 4096, so the cut is part of what the reference is measured with.
+
+**Attempt 2 (started 03:29Z, code `92cbafd`) is the same plan** as attempt 1: the only difference is that `max_completion_length` 8192 was passed to the trainer, with no effect on the rollouts. About 11% of rollouts are dropped for the finding above.
+The rollouts with a truncated turn are not trained on, so the policy gets no negative signal for truncation; this is a known bias, reported with the result. The no-verdict rule is **not** changed: if it trips again, S3c is reported as stopped and its steps and adapter are read as they are.
+**If the rule trips again,** the next step is a change of the Pi `maxTokens` in the OpenEnv `models.json` (for example 8192), made through the OpenEnv server's patch file and recorded as a further amendment before the third attempt.
+- **Cost:** attempt 1 used about 1.0 GPU-hours (02:40-03:23Z on two GPUs); this is the infrastructure restart that Amendment 10's budget allows.
 
 ## Amendment 10, 2026-12-03 (after the final evaluation, before S3c)
 
