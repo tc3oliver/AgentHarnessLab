@@ -262,6 +262,8 @@ class HarborRunner:
                     f"harness '{harness.name}' needs Harbor {' or '.join(sorted(adapter.harbor_versions))}, "
                     f"not {runner.version}"
                 )
+            if harness.env and runner.version == "0.25.0":
+                raise ConfigError(f"harness '{harness.name}': env is supported with Harbor 0.27.0 only")
             adapter.harbor_agent(harness, config.model, config.inference)
         if runner.prebuilt and runner.environment != "docker":
             raise ConfigError("runner.prebuilt needs the docker environment")
