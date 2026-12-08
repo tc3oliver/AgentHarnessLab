@@ -1,9 +1,63 @@
 # Plan: first GRPO run on SWE-Gym and SWE-smith-py training tasks
 
-Pre-registered 2026-12-02, before any run; amended the same day and nine times on 2026-12-03 and 04 (Amendments 2-4 before any training, 5 after S0, 7 after S2, 8 during S3, 9 after S3b, 10 after the final evaluation, 11 after S3c's first attempts; see below). Status: **S0, S2, S3, S3b and the final evaluation have run; S3c (Amendment 10) ended on its duration stop at step 15 (attempt 3, Amendment 11), and its dev curve has run (gate: go, 2026-12-04); the stratum A evaluation is next**. Code: `scripts/rl/`,
+Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2026-12-03 and 04 and once on 2026-12-08 (Amendments 2-4 before any training, 5 after S0, 7 after S2, 8 during S3, 9 after S3b, 10 after the final evaluation, 11 after S3c's first attempts, 12 before the joint runs and S3d; see below). Status: **S0, S2, S3, S3b and the final evaluation have run; S3c (Amendment 10) ended on its duration stop at step 15 (attempt 3, Amendment 11), and its dev curve has run (gate: go, 2026-12-04); the stratum A evaluation is next**. Code: `scripts/rl/`,
 `src/agent_harness_lab/training/{selection,grpo}.py` (branch `grpo-swe`). Experiment directory (outside git):
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
+
+## Amendment 12, 2026-12-08 (before joint S0, joint-g1 and S3d; written after the OpenCode band screen)
+
+**(a) Budget: the cap is raised again.** Amendment 11 projected about 65.4 of the 70 GPU-hours. Since then, or decided now:
+
+| Item | GPU-hours | Status |
+|---|---|---|
+| Amendment 11's projection (spent before S3c, S3c, dev curve, stratum A/B) | about 65.4 | the stratum A run of 2026-12-04 was cut by a host outage and is rerun; the lost part is recorded in the stratum A record, not here |
+| RFT (`rft1`) | 1.8 | spent |
+| Big band screen | about 3 | partly spent |
+| OpenCode evaluation, base and reference on 48 stratum A tasks, one co-located engine | about 3.2 | spent (2026-12-08) |
+| OpenCode band screen, one co-located engine | about 1.8 | spent (2026-12-08) |
+| Joint S0 | about 1.5 | planned |
+| Joint-g1 | about 8 | planned |
+| S3d | about 12 | planned |
+| **Total** | **about 96.7** | |
+
+**The cap for S0-S4 plus S3c, S3d and the joint runs is raised to 100 GPU-hours**; no item is cut. Basis: the project owner's standing decisions, in their words:
+"不要因為那個時間卡到成果 就放寬就好 成果品質優先" (2026-12-03: don't let the time hold back the results, just relax it; result quality first) and
+"我當然同意 你只要朝目標 快速達到目的" (2026-12-04: of course I agree, just head for the goal and reach it quickly). The GPUs are local, so there is no external cost.
+Each run records its own GPU time; a run that would take the total above 100 is decided before it is launched.
+
+**(b) The joint run (Pi and OpenCode v2 in one GRPO run).** One LoRA, groups per (task, harness), as in `docs/RL_GUIDE.md` ("Joint runs").
+- **Tasks.** Pi: the reference band of Amendment 10, 38 tasks (`staged-band-ref`). OpenCode: **18 tasks**, the OpenCode band, from a screen of the reference adapter with OpenCode 2.2.7
+  through the training seam (purpose `train`: file watcher, session title and compaction off; 64 calls, 1,800 s, `PI_MAX_OUTPUT_TOKENS=8192`, temperature 1.0) on the 43 tasks of the
+  reference band that pass the OpenCode image gates plus 7 earlier OpenCode check tasks, 3 attempts each, same band rule (0 < solved < 3).
+  Screen: 75 of 129 rollouts solved (58%); per task 10 never, 6 once, 12 twice, 15 every time; median agent wall 234 s; no infrastructure error.
+  Selections: `ocband-train-band-ref-swegym` 6 (`sha256:9faf7373...`), `ocband-train-band-ref-swesmith` 5 (`sha256:295a7b0e...`), `ocband-train-band-ref-ext-swegym` 5 (`sha256:49755ee0...`),
+  `ocband-train-oc2only-swegym` 1 (`sha256:2159fcae...`), `ocband-train-oc2only-swesmith` 1 (`sha256:78c25967...`); staged in `staged-oc-band` from the screened task directories (the same images).
+  Both bands are below the floor of 48, as before; they are used as they are.
+- **Shares** `HARNESS_SHARES="pi=38 opencode-v2=18"`, proportional to the band sizes, so no task of either band is dropped.
+- **Start** from the reference Pi adapter (`INIT_ADAPTER`, as S3c). Per-harness limits: Pi as Run1 (1,200 s, 64 calls); OpenCode 1,800 s and 64 calls (`joint_s0.sh`'s defaults).
+- **Joint S0** (run ID `joint-s0`, `joint_s0.sh`: 3 steps, 3 h wall limit). **Gates:** `s0_gate.py` as before (finite loss, `sampling_logp_difference/mean` at most 0.02,
+  `importance_sampling_ratio/max` at most 10, the policy adapter served); per harness from `harness_steps.jsonl` and `rollouts.jsonl`: no OpenCode rollout without model calls,
+  `no_verify` under 20% per harness, no `call_limit` or `agent_timeout` majority for OpenCode, and the median agent wall of each harness under half its own timeout. The token share against the sample share
+  per harness is read out, not gated. A failure means no joint-g1, reported as it is.
+- **Joint-g1** (run ID `joint-g1`), only after S0 passes: `S0_PLAN` = joint S0's plan, the same init adapter, `MAX_CONCURRENT_ROLLOUTS` = S0's decision, GA 6, **wall limit 4 h** (8 GPU-hours on two GPUs), `max_steps` 40.
+  **Stop conditions:** those of S3c (Amendment 10), per harness where they are per harness: the no-verdict (20%) and verifier-failed (5%) windows over the last 50 rollouts of a harness,
+  and the duration stop on the median agent `wall_s` of a harness's last 24 rollouts against half of its own timeout (600 s Pi, 900 s OpenCode); plus the stability stops and the wall limit.
+- **Evaluation.** The Pi dev set of Amendment 10 (36 tasks, screener, the dev settings) with base, reference and joint-g1's `final/`; and an **OpenCode dev check**: the same 36 tasks through the
+  screener with OpenCode (purpose `eval`), reference and joint-g1, once their OpenCode images pass the image gates. The claim this can support is small: whether joint training keeps
+  the Pi dev rate and moves the OpenCode dev rate, on 36 single attempts per arm. Stratum A is not run for joint-g1 under this amendment.
+- **Known gap.** In the OpenCode screen, 3 of 129 rollouts had more than one conversation root although title and compaction were off; the trainer refuses such captures (2.3%). Not a gate; counted in S0.
+
+**(c) S3d, briefly (pending).** GRPO from the reference adapter on the big band (size TBD; the screen is not finished), with **`max_staleness` 2** and `PI_MAX_OUTPUT_TOKENS=8192`.
+Why: S3c's token ledger puts 19.9% of the generated tokens in stale drops and 14.4% in groups with zero reward spread; only 37.1% were trained on. The design note on S3c's data
+recommends `max_staleness` 2 first (the engine already has the `--max-loras` it needs); dropping or keeping a group whole (or recomputing advantages over the kept part) only if tail drops still appear;
+a turn cap above 8192 or a prompt-side change only after the evaluation says what fails. A larger band addresses the zero-spread share.
+Stop conditions as in Amendment 10, except the **duration stop: the median agent `wall_s` over the last 48 rollouts** (6 groups) against half the timeout, not 24: the 24-rollout window stopped S3c
+at step 15 on its task mix (611 s). Budget about 12 GPU-hours (6 h on two GPUs). Its gate (S0d) and evaluation are written before it runs.
+
+**(d) Infrastructure note.** On 2026-12-08 some evaluation trials (3 of 96 in the OpenCode evaluation, and aborted arms elsewhere) failed at start with
+`network_mode='allowlist' is not supported`: Harbor 0.27.0's egress kernel probe (`docker.py:_egress_control_kernel_support`) runs a probe container with a 30 s timeout and reports no support when it times out under host load.
+The timeout was raised to 300 s in the tool environment's Harbor install (a local patch, not in this repository). Those trials are infrastructure errors, not results.
 
 ## Amendment 11, 2026-12-04 (S3c: attempt 1 stopped on the no-verdict rule; the cause, and attempt 3)
 
