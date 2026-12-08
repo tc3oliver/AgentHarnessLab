@@ -17,8 +17,8 @@ class _Control:
     def harbor_agent(
         self, harness: HarnessConfig, model: ModelConfig, inference: InferenceConfig
     ) -> dict[str, Any]:
-        if harness.options or harness.max_turns is not None:
-            raise ConfigError(f"harness '{self.name}' takes no options or max_turns")
+        if harness.options or harness.env or harness.max_turns is not None:
+            raise ConfigError(f"harness '{self.name}' takes no options, env or max_turns")
         return _timeout({"name": self.name}, harness)
 
 
@@ -69,6 +69,8 @@ class _Installed:
         }
         if harness.max_turns is not None:
             agent["kwargs"]["max_turns"] = harness.max_turns
+        if harness.env:
+            agent["env"] = dict(harness.env)
         return _timeout(agent, harness)
 
 
