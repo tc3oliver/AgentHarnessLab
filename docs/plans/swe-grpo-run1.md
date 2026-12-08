@@ -60,7 +60,7 @@ at step 15 on its task mix (611 s). Budget about 12 GPU-hours (6 h on two GPUs).
 
 **(d) Infrastructure note.** On 2026-12-08 some evaluation trials (3 of 96 in the OpenCode evaluation, and aborted arms elsewhere) failed at start with
 `network_mode='allowlist' is not supported`: Harbor 0.27.0's egress kernel probe (`docker.py:_egress_control_kernel_support`) runs a probe container with a 30 s timeout and reports no support when it times out under host load.
-The timeout is being raised to 300 s in the tool environment's Harbor install (a local patch, not in this repository). Those trials are infrastructure errors, not results.
+The timeout was raised to 300 s in the tool environment's Harbor install (a local patch, not in this repository). Those trials are infrastructure errors, not results.
 
 ## Amendment 11, 2026-12-04 (S3c: attempt 1 stopped on the no-verdict rule; the cause, and attempt 3)
 
