@@ -649,6 +649,7 @@ def test_endpoint_runs_redact_errors(
         ({"runner": {"version": "0.26.0"}}, "not supported"),
         ({"runner": {"command": ["/nonexistent/harbor"]}}, "cannot run"),
         ({"harnesses": [{"name": "opencode-v2", "version": "2.2.7"}]}, "needs Harbor 0.27.0"),
+        ({"harnesses": [{"name": "pi", "version": "1.5.2", "env": {"A": "1"}}]}, "Harbor 0.27.0 only"),
     ],
 )
 def test_preflight(tasks: Path, tmp_path: Path, fake: Path, over: dict[str, Any], message: str) -> None:

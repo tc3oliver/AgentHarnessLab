@@ -1,0 +1,13 @@
+# `opencode-v2-noweb.yaml` with OpenCode's file watcher disabled in the agent's environment. On a shared host
+# the watcher's inotify instances (`fs.inotify.max_user_instances`, per host user and shared by every
+# container's root) can run out; 2.2.7 then hangs before its first model call instead of failing. This is not
+# OpenCode's default: say so when results from this config are reported. Needs Harbor 0.27.0.
+name: opencode-v2
+version: 2.2.7
+timeout_s: 3600
+setup_timeout_s: 1800
+options:
+  disable_web_search: true
+env:
+  OPENCODE_DISABLE_FILEWATCHER: "1"
+  OPENCODE_FILEWATCHER_DISABLE: "1"

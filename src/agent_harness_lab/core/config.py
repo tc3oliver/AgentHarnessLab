@@ -198,8 +198,12 @@ class HarnessConfig(Strict):
     setup_timeout_s: float | None = Field(None, gt=0)
     """Installing a harness into each sandbox can exceed Harbor's default of 360 s."""
     options: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)
+    """Variables set in the agent's process environment in the sandbox (Harbor's agent `env`). Not secrets:
+    they are copied into manifests."""
 
     _options = field_validator("options")(_reject_secrets)
+    _env = field_validator("env")(_reject_secrets)
 
     @field_validator("version")
     @classmethod
