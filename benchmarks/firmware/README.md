@@ -67,3 +67,26 @@ verifier with no solution. Expected: reward 0.0 and the real tests run (`graded`
 for `c7b27944`, whose tests need the new API, the result is `build_failed` on the restored pristine tests.
 cmocka binaries (UnitTest framework) are run once and parsed from `[ OK ]`/`[ FAILED ]` lines; their test ids
 are the test descriptions.
+
+Fail-to-pass validity: stage of the verifier at base plus `test.patch` (hidden tests applied, no fix). `graded` means
+the tests build and the fail-to-pass cases fail at run time, so nop = 0 reflects the missing fix. `build_failed` means the
+tests need new symbols; `problem.md` names them.
+
+| Task | Stage at base + test.patch | Fail-to-pass |
+|---|---|---|
+| `9bf69ed7` | graded | 4 fail at run time |
+| `c76be9ac` | graded | 1 fails at run time |
+| `2d7db606` | graded | 3 fail at run time |
+| `ae61e336` | graded | 1 fails at run time |
+| `c7b27944` | build_failed | needs `SanitizePeImageEventSize()` (named in `problem.md`) |
+| `ad45ea45` | graded | 2 fail at run time |
+| `046b1471` | graded | 2 fail at run time |
+| `0223bdd4` | graded | 1 fails at run time |
+
+Grading integrity: before `test.patch`, the verifier restores `UnitTestFrameworkPkg` (with the GoogleTest, cmocka
+and subhook submodules) and `MdePkg/Test` from `tests/base_trusted.tar.gz`, then every file under `test_paths` from
+`tests/base_tests.tar.gz`. GoogleTest cases are judged from gtest's JSON report and cmocka cases from the XML
+file cmocka writes, never from stdout; a timeout anywhere gives reward 0 with `details.json`.
+
+Licences: the task images contain third-party submodules (OpenSSL, mbedTLS, cmocka, GoogleTest, subhook, brotli,
+MIPI SyS-T) under their own licences, fetched at build time by pinned commit. None is committed here.

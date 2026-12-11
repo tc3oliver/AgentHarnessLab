@@ -12,15 +12,20 @@ DSCs with ASan and runs every GoogleTest case in its own process.
 from __future__ import annotations
 
 import argparse
+import gzip
+import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 import yaml
-from make_task import TASK_TOML, UBUNTU, archive_sha256, write_base_tests
+from make_task import TASK_TOML, UBUNTU, archive_sha256
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SUBMODULES = [
@@ -62,6 +67,70 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     if not tests or not src:
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
     return git("diff", "--binary", base, gold, "--", *src), git("diff", "--binary", base, gold, "--", *tests)
+
+
+TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/"]
+
+
+def write_pristine(
+    clone: Path, base: str, regexes: list[str], target: Path, submodules: dict[str, tuple[str, str]]
+) -> None:
+    """Deterministic tarball of base-commit files whose path matches `regexes` (tracked files, then the
+    submodules that match, fetched at their pinned commit). The verifier extracts it from /tests, which the
+    agent cannot write. Symlinks are kept as symlinks; gitlinks are skipped (their content comes from `submodules`)."""
+    rx = [re.compile(p) for p in regexes]
+    entries: dict[str, tuple[int, bytes | str, bool]] = {}  # name -> (mode, data or link target, is_link)
+    listing = subprocess.run(
+        ["git", "-C", str(clone), "ls-tree", "-r", "-z", base], check=True, capture_output=True
+    ).stdout.split(b"\0")
+    for item in filter(None, listing):
+        meta, _, raw = item.partition(b"\t")
+        mode, kind, sha = meta.decode().split()
+        name = raw.decode()
+        if kind != "blob" or not any(r.search(name) for r in rx):
+            continue
+        blob = subprocess.run(
+            ["git", "-C", str(clone), "cat-file", "blob", sha], check=True, capture_output=True
+        ).stdout
+        if mode == "120000":
+            entries[name] = (0o777, blob.decode(), True)
+        else:
+            entries[name] = (0o755 if mode == "100755" else 0o644, blob, False)
+    for path, (url, sha) in submodules.items():
+        if not any(r.search(path + "/") for r in rx):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            for cmd in (
+                ["init", "-q"],
+                ["fetch", "-q", "--depth", "1", url, sha],
+                ["checkout", "-q", "FETCH_HEAD"],
+            ):
+                subprocess.run(["git", "-C", tmp, *cmd], check=True, capture_output=True)
+            for root, dirs, files in os.walk(tmp):
+                dirs[:] = sorted(d for d in dirs if d != ".git")
+                for f in sorted(files):
+                    full = Path(root) / f
+                    name = f"{path}/{full.relative_to(tmp).as_posix()}"
+                    if full.is_symlink():
+                        entries[name] = (0o777, full.readlink().as_posix(), True)
+                    else:
+                        entries[name] = (
+                            0o755 if os.access(full, os.X_OK) else 0o644,
+                            full.read_bytes(),
+                            False,
+                        )
+    with gzip.GzipFile(target, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
+        for name in sorted(entries):
+            mode, data, is_link = entries[name]
+            info = tarfile.TarInfo(name)
+            info.mode = mode
+            if is_link:
+                info.type, info.linkname = tarfile.SYMTYPE, str(data)
+                tar.addfile(info)
+            else:
+                assert isinstance(data, bytes)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
 
 
 def submodule(clone: Path, base: str, path: str) -> tuple[str, str]:
@@ -135,6 +204,7 @@ def main() -> None:
             {
                 "dsc": meta["tests"]["dsc"],
                 "test_paths": meta["test_paths"],
+                "trusted_paths": meta.get("trusted_paths", TRUSTED_PATHS),
                 "no_werror": bool(meta["tests"].get("no_werror")),
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
@@ -143,7 +213,11 @@ def main() -> None:
         )
         + "\n"
     )
-    write_base_tests(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz")
+    sub_paths = meta.get("submodules", DEFAULT_SUBMODULES)
+    pins = {p: (urls.get(p, u), h) for p in sub_paths for u, h in [submodule(a.clone, src["base_commit"], p)]}
+    trusted = meta.get("trusted_paths", TRUSTED_PATHS)
+    write_pristine(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz", {})
+    write_pristine(a.clone, src["base_commit"], trusted, out / "tests" / "base_trusted.tar.gz", pins)
     shutil.copy(HERE / "verify_edk2.py", out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
