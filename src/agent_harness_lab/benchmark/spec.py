@@ -1,0 +1,126 @@
+"""Declarative specs. Everything is YAML so a new benchmark or suite needs no Python."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import Field, ValidationError, model_validator
+
+from agent_harness_lab.core.config import Strict
+from agent_harness_lab.errors import ConfigError
+
+PROFILES = ("smoke", "quick", "full")
+type Profile = Literal["smoke", "quick", "full"]
+
+
+class Domain(Strict):
+    id: str
+    title: str
+    description: str = ""
+
+
+class DomainFile(Strict):
+    domains: list[Domain]
+
+
+class BenchmarkEntry(Strict):
+    """One benchmark of the catalog. `coverage` says whether it measures the domain itself."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    title: str
+    domain: str
+    coverage: Literal["direct", "proxy"]
+    """`proxy`: measures a related ability only (for example generic C or Python repository tasks)."""
+    level: Literal["agent", "model"]
+    """`agent`: an agent harness works in a sandbox. `model`: single-shot model evaluation."""
+    status: Literal["available", "planned"]
+    verification: str
+    """How success is decided, for example `hidden unit tests in a Harbor verifier`. Never an LLM judge."""
+    dataset: str | None = None
+    """Path of a dataset config (configs/datasets/*.yaml); required when available."""
+    license: str | None = None
+    notes: str = ""
+    profiles: dict[Profile, list[str] | Literal["all"]] = Field(default_factory=dict)
+    """Pinned task names per profile. `all` means the dataset config's whole task list. A profile that is
+    not listed is not offered by this benchmark."""
+
+    @model_validator(mode="after")
+    def _check(self) -> BenchmarkEntry:
+        if self.status == "available" and (self.dataset is None or not self.profiles):
+            raise ValueError("an available benchmark needs a dataset config and at least one profile")
+        if self.status == "planned" and self.profiles:
+            raise ValueError("a planned benchmark offers no profile yet")
+        for profile, tasks in self.profiles.items():
+            if tasks != "all" and (not tasks or len(set(tasks)) != len(tasks)):
+                raise ValueError(f"profile '{profile}' needs a non-empty list of unique task names")
+        return self
+
+
+class Suite(Strict):
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    version: int = Field(ge=1)
+    """Bump when members or pinned tasks change; results of different versions are not directly comparable."""
+    description: str
+    members: list[str] = Field(min_length=1)
+    """Benchmark names, or other suite names (expanded once, no cycles)."""
+
+
+def _read(path: Path) -> object:
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+
+
+def _validate[T: Strict](model: type[T], path: Path) -> T:
+    try:
+        return model.model_validate(_read(path))
+    except ValidationError as exc:
+        lines = "\n".join(f"  {'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        raise ConfigError(f"invalid {model.__name__} in {path}:\n{lines}") from exc
+
+
+class Catalog:
+    """Domains, benchmarks and suites found under one root (default `benchmarks/`)."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.domains: dict[str, Domain] = {}
+        self.benchmarks: dict[str, BenchmarkEntry] = {}
+        self.suites: dict[str, Suite] = {}
+        domains = root / "domains.yaml"
+        if not domains.is_file():
+            raise ConfigError(f"no benchmark catalog at {root} (missing domains.yaml)")
+        self.domains = {d.id: d for d in _validate(DomainFile, domains).domains}
+        for path in sorted((root / "catalog").glob("*.yaml")):
+            entry = _validate(BenchmarkEntry, path)
+            if entry.name != path.stem:
+                raise ConfigError(f"{path}: name '{entry.name}' must match the file name")
+            if entry.domain not in self.domains:
+                raise ConfigError(f"{path}: unknown domain '{entry.domain}'")
+            self.benchmarks[entry.name] = entry
+        for path in sorted((root / "suites").glob("*.yaml")):
+            suite = _validate(Suite, path)
+            if suite.name != path.stem:
+                raise ConfigError(f"{path}: name '{suite.name}' must match the file name")
+            self.suites[suite.name] = suite
+        for suite in self.suites.values():
+            self.expand(suite.name)  # unknown members and cycles fail at load
+
+    def expand(self, name: str, _stack: tuple[str, ...] = ()) -> list[BenchmarkEntry]:
+        """The benchmarks of a suite, in order, without duplicates."""
+        if name in _stack:
+            raise ConfigError(f"suite cycle: {' -> '.join((*_stack, name))}")
+        if name not in self.suites:
+            raise ConfigError(f"unknown suite '{name}'; available: {', '.join(sorted(self.suites))}")
+        found: dict[str, BenchmarkEntry] = {}
+        for member in self.suites[name].members:
+            if member in self.suites:
+                found.update({b.name: b for b in self.expand(member, (*_stack, name))})
+            elif member in self.benchmarks:
+                found[member] = self.benchmarks[member]
+            else:
+                raise ConfigError(f"suite '{name}' names unknown member '{member}'")
+        return list(found.values())

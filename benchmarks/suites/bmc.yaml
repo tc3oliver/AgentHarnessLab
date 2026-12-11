@@ -1,0 +1,4 @@
+name: bmc
+version: 1
+description: BMC / embedded Linux tasks.
+members: [firmware-bmc]

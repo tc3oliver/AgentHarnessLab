@@ -1,0 +1,4 @@
+name: general-coding
+version: 1
+description: Repository-level and terminal tasks that are not tied to a firmware or frontend domain.
+members: [devbench, terminal-bench-2.1]

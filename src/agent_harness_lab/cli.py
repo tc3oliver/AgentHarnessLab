@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import signal
 import sys
 from pathlib import Path
@@ -8,6 +10,8 @@ from typing import Annotated
 import typer
 
 from agent_harness_lab import __version__
+from agent_harness_lab.benchmark.build import build_config, select
+from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import EvalConfig, TrainConfig, load_dataset_config, load_experiment
 from agent_harness_lab.core.experiment import run_evaluation
 from agent_harness_lab.core.manifest import Manifest
@@ -195,6 +199,115 @@ def split(
     for name, part in (("train", result.train), ("validation", result.validation)):
         typer.echo(f"{name}: {len(part.task_ids)} tasks in {len(part.repositories)} repositories")
     typer.echo(f"Wrote {output} ({result.hash})")
+
+
+benchmark_app = typer.Typer(
+    no_args_is_help=True, help="Standardised model and agent benchmarks: suites and profiles."
+)
+app.add_typer(benchmark_app, name="benchmark")
+CatalogOption = Annotated[Path, typer.Option("--catalog", help="Benchmark catalog directory.")]
+
+
+@benchmark_app.command("list")
+def benchmark_list(catalog: CatalogOption = Path("benchmarks")) -> None:
+    """List suites and their benchmarks, with domain, coverage and status."""
+    cat = Catalog(catalog)
+    typer.echo("Suites")
+    for suite in cat.suites.values():
+        typer.echo(f"  {suite.name} (v{suite.version}): {suite.description}")
+    typer.echo("\nBenchmarks")
+    for b in cat.benchmarks.values():
+        profiles = ",".join(b.profiles) or "-"
+        typer.echo(
+            f"  {b.name:<20} {b.domain:<14} {b.coverage:<7} {b.level:<6} {b.status:<9} profiles: {profiles}"
+        )
+
+
+@benchmark_app.command("info")
+def benchmark_info(
+    suite: Annotated[str, typer.Option(help="Suite name.")],
+    catalog: CatalogOption = Path("benchmarks"),
+) -> None:
+    """Show what a suite runs: benchmarks, how each is verified, and the tasks per profile."""
+    cat = Catalog(catalog)
+    if suite not in cat.suites:
+        raise ConfigError(f"unknown suite '{suite}'; available: {', '.join(sorted(cat.suites))}")
+    s = cat.suites[suite]
+    typer.echo(f"{s.name} v{s.version}: {s.description}")
+    for b in cat.expand(suite):
+        typer.echo(f"\n{b.name}: {b.title}")
+        typer.echo(f"  domain {b.domain}; {b.coverage} coverage; {b.level}-level; {b.status}")
+        typer.echo(f"  verification: {b.verification}")
+        if b.license:
+            typer.echo(f"  license: {b.license}")
+        for profile, tasks in b.profiles.items():
+            typer.echo(f"  {profile}: {'all tasks' if tasks == 'all' else f'{len(tasks)} pinned tasks'}")
+        if b.notes:
+            typer.echo(f"  note: {b.notes}")
+
+
+@benchmark_app.command("run")
+def benchmark_run(
+    suite: Annotated[str, typer.Option(help="Suite name (see `benchmark list`).")],
+    model: Annotated[str, typer.Option(help="Model name as the endpoint serves it.")],
+    base_url: Annotated[
+        str, typer.Option(help="OpenAI-compatible endpoint, for example http://host:8000/v1.")
+    ],
+    harness: Annotated[list[str], typer.Option(help="Harness config name or YAML path; repeatable.")],
+    profile: Annotated[str, typer.Option(help="smoke, quick or full.")] = "quick",
+    name: Annotated[str | None, typer.Option(help="Run name; default <model>-<suite>-<profile>.")] = None,
+    agent_base_url: Annotated[str | None, typer.Option(help="Endpoint as seen from the sandbox.")] = None,
+    revision: Annotated[str | None, typer.Option(help="40-character model commit, when known.")] = None,
+    api_key_env: Annotated[str | None, typer.Option(help="Environment variable holding the API key.")] = None,
+    concurrency: Annotated[int, typer.Option(help="Concurrent trials.")] = 1,
+    timeout: Annotated[float | None, typer.Option(help="Agent timeout per trial, seconds.")] = None,
+    attempts: Annotated[int, typer.Option(help="Attempts per task.")] = 1,
+    seed: Annotated[int, typer.Option(help="Seed for the per-trial seeds.")] = 0,
+    harbor_version: Annotated[str, typer.Option(help="Exact Harbor version.")] = "0.27.0",
+    harbor_command: Annotated[
+        str | None, typer.Option(help="Harbor command if not on PATH, space separated.")
+    ] = None,
+    output_dir: Annotated[str, typer.Option(help="Where run directories go.")] = "runs",
+    catalog: CatalogOption = Path("benchmarks"),
+    no_build: Annotated[bool, typer.Option(help="Do not build missing task images first.")] = False,
+    overwrite: Annotated[bool, typer.Option(help="Replace an earlier run of the same name.")] = False,
+    dry_run: Annotated[bool, typer.Option(help="Show the plan and stop.")] = False,
+) -> None:
+    """Run a suite and profile against one model endpoint with one or more harnesses."""
+    cat = Catalog(catalog)
+    selection = select(cat, suite, profile)
+    run_name = name or re.sub(r"[^A-Za-z0-9._-]", "-", f"{model}-{suite}-{profile}")
+    config = build_config(
+        selection,
+        name=run_name,
+        model=model,
+        base_url=base_url,
+        agent_base_url=agent_base_url,
+        harnesses=harness,
+        revision=revision,
+        api_key_env=api_key_env,
+        concurrency=concurrency,
+        timeout_s=timeout,
+        attempts=attempts,
+        seed=seed,
+        harbor_version=harbor_version,
+        harbor_command=harbor_command.split() if harbor_command else None,
+        output_dir=output_dir,
+    )
+    names = ", ".join(b.name for b in selection.included)
+    typer.echo(f"{suite} v{selection.suite_version}, profile {profile}: {names}")
+    for skipped in selection.skipped:
+        typer.echo(f"skipped {skipped.benchmark}: {skipped.reason}", err=True)
+    if dry_run:
+        return
+    if not no_build:
+        tasks = [t for d in config.datasets for t in DATASETS.get(d.source.type)().load(d).tasks]
+        for tag, built in build_images(config.harnesses, tasks):
+            typer.echo(f"{'built ' if built else 'exists'} {tag}")
+    run_dir = run_evaluation(config, overwrite=overwrite)
+    (run_dir / "benchmark.json").write_text(json.dumps(selection.record(), indent=2) + "\n", encoding="utf-8")
+    typer.echo(render_run(Manifest.read(run_dir), read_results(run_dir)))
+    typer.echo(f"Wrote {run_dir}")
 
 
 def _terminate(signum: int, frame: object) -> None:
