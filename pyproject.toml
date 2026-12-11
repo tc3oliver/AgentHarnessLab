@@ -81,6 +81,10 @@ ignore_missing_imports = true
 module = "agent_harness_lab.harbor_plugin.*"  # runs in Harbor's environment
 ignore_errors = true
 
+[[tool.mypy.overrides]]
+module = "agent_harness_lab.training.qwen4_patch"  # runs in the trainer image: patches transformers and TRL, which are not installed here
+ignore_errors = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers -m 'not gpu and not docker and not network'"

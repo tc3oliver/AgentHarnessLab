@@ -294,6 +294,25 @@ many versions old.
 - After every optimiser step the trainer logs `step N: step_s=... median_so_far=...` (the step time includes the wait for rollouts), a warning when a step takes more than twice the median of the steps before it (log only, never a stop), and
   how the rollouts so far ended; `out/<name>/step_times.jsonl` keeps one line per step with the same counts.
 
+## Training Qwen4-35B-A3B (dense approximation)
+
+Unverified end to end: no training step has run yet. `MODEL=Qwen/Qwen4-35B-A3B` switches `run_grpo_swe.sh`, `serve_openenv.sh` and `serve_vllm_rocm.sh`
+to Qwen4-35B-A3B (a mixture of experts with 3B active parameters, 10 sparse-attention and 30 gated-DeltaNet layers); unset, everything stays as it was.
+
+- **Plan.** `Run1` with `model`, `lora_targets` (full-attention q/k/v/o, linear-attention `in_proj_qkv`/`in_proj_z`/`out_proj`, the shared expert's
+  gate/up/down; not the routed experts, the router, the indexer or the vision tower), `max_context` 32768, no required `--attention-backend` and `--trust-remote-code`.
+  The engine needs `--trust-remote-code`, the `qwen4` tool-call and reasoning parsers and `VLLM_ALLOW_RUNTIME_LORA_UPDATING=True` (set by `LORA_DIR`).
+- **Image.** `scripts/rl/Dockerfile.trainer-qwen4` adds transformers 5.27.0; the trainer runs with `USE_HUB_KERNELS=NO`.
+- **Sparse attention.** Tree packing attends along each sample's own path with a varlen kernel that takes neither a mask nor indices, so the sparse-attention
+  indexer's selection would be computed (over the packed row as one sequence) and thrown away. `training/qwen4_patch.py` skips the indexer in a tree-packed
+  forward, so those layers attend densely. At most 2048 tokens per query the two are the same function; above that the trainer sees
+  a different attention than the engine samples with. Measured on sampled tokens (mean |log-prob difference| to the engine, one model, one set of
+  sequences): at 8k tokens 0.065 sparse and 0.076 dense, at 32k 0.066 and 0.105, against 0.063 and 0.069 between the engine's own prefill and decode
+  (its sparse selection is not deterministic above 2048 tokens). A gate of 0.02 on this number cannot be met by any implementation, so Qwen4 needs a gate derived from that floor.
+- **Per-layer embedding.** TRL's tree convolution ignores a dilation, so the patch runs this layer's convolution along the sample's tree path with its
+  own dilation. Its n-gram context (2 previous ids) at the first tokens of a segment still comes from the neighbouring segment of the packed row;
+  `Stats` counts these tokens and the trainer logs the count.
+
 ## What is tested
 
 `tests/test_selection.py` (sampling, hashing, split checks, band rule, staging and its refusals, the command line, on small fixtures),

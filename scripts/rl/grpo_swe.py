@@ -37,7 +37,9 @@ import requests
 import trl.trainer.async_grpo_trainer as ag
 from trl.generation.async_vllm_client import AsyncVLLMClient
 
+from agent_harness_lab.training import qwen4_patch
 from agent_harness_lab.training.grpo import (
+    QWEN4_MODEL,
     RewardLedger,
     StepClock,
     harness_duration_reason,
@@ -72,6 +74,8 @@ RUN, OVERRIDES = run1_from_env(os.environ)
 INIT_ADAPTER = init_adapter_from_env(
     os.environ
 )  # S3c: start from this LoRA (the reference Pi adapter), not from a fresh one
+if RUN.model == QWEN4_MODEL:  # tree packing of Qwen4: dense attention, dilated PLE convolution (qwen4_patch)
+    qwen4_patch.apply()
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
@@ -360,6 +364,7 @@ def main() -> None:
     config = AsyncGRPOConfig(
         output_dir=out,
         vllm_server_base_url=VLLM_URL,
+        trust_remote_code=RUN.trust_remote_code,
         **RUN.trl_args(),
     )
     trainer = HarnessAsyncGRPOTrainer(
@@ -367,7 +372,7 @@ def main() -> None:
         harness_session_factory=factory,
         args=config,
         train_dataset=dataset,
-        processing_class=AutoTokenizer.from_pretrained("/model"),
+        processing_class=AutoTokenizer.from_pretrained("/model", trust_remote_code=RUN.trust_remote_code),
         rollout_reward_fn=verifier_reward,
         callbacks=[PlanStop(out, specs)],
         # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
