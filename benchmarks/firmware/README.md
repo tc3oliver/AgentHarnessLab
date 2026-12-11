@@ -1,0 +1,22 @@
+# firmware: repository tasks from public BMC and BIOS history
+
+Executable, hidden-test tasks built from real upstream commits (SWE-bench style): the agent gets a rewritten
+problem statement and the repository at the parent commit; the verifier applies the commit's test changes,
+builds, and runs them. Reward 1.0 only if every fail-to-pass test passes and every pass-to-pass suite still passes.
+
+Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of working on real hardware.
+
+| Part | Where |
+|---|---|
+| Task metadata (committed) | `tasks/<id>/task.yaml`, `problem.md`, `p2p.txt` |
+| Generated Harbor tasks (not committed) | `generated/tasks/<id>/` |
+| Generator | `tools/make_task.py` (`--fill-hash` first, to pin the upstream archive) |
+| Fail-to-pass discovery | `tools/discover_f2p.sh` |
+| Pass-to-pass derivation (3 runs, flaky suites drop out) | `tools/derive_p2p.sh` |
+| Verifier | `tools/verify.py` (copied into each task) |
+
+Upstream source is never stored here; the image downloads the base-commit archive and checks its sha256. The
+gold commit is not in the image. Upstream licences: OpenBMC repositories Apache-2.0, EDK II BSD-2-Clause-Patent.
+
+Admission rule: oracle must solve it and nop must not, on Harbor, before the task enters a profile. Method and
+yield estimates: [docs/reports/firmware-benchmark-feasibility.md](../../docs/reports/firmware-benchmark-feasibility.md).
