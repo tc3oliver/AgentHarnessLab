@@ -1,4 +1,4 @@
 name: bios
 version: 1
-description: BIOS / UEFI tasks.
-members: [firmware-bios]
+description: BIOS, UEFI and boot-firmware repository tasks (EDK II, coreboot, U-Boot sandbox); all proxy-level host unit tests.
+members: [firmware-bios, firmware-coreboot, firmware-uboot]

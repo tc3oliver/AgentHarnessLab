@@ -45,10 +45,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
     && rm -rf /var/lib/apt/lists/*
 COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
-RUN set -e; sub() {{ mkdir -p "/app/$1" && git -C "/app/$1" init -q && git -C "/app/$1" fetch -q --depth 1 "$2" "$3" \\
-      && git -C "/app/$1" checkout -q FETCH_HEAD && rm -rf "/app/$1/.git"; }}; \\
-{subs}
-WORKDIR /app
+{subs}WORKDIR /app
 RUN git init -q && git add -A \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
@@ -84,6 +81,12 @@ STACKS = {
         "submodules": ["3rdparty/vboot", "3rdparty/cmocka"],
         "trusted": [r"^3rdparty/cmocka/"],
         "verify": "verify_coreboot.py",
+    },
+    "uboot-sandbox": {
+        "apt": "build-essential gcc make git ca-certificates python3 python3-dev python3-setuptools python3-pyelftools python3-yaml python3-jsonschema swig bison flex libssl-dev libgnutls28-dev device-tree-compiler bc xxd uuid-dev libncurses-dev libsdl2-dev lz4 zstd libzstd-dev pkgconf coreutils cpio xz-utils openssl efitools",
+        "submodules": [],
+        "trusted": [r"^include/test/"],
+        "verify": "verify_uboot.py",
     },
 }
 
@@ -206,6 +209,17 @@ def main() -> None:
             for p in meta.get("submodules", stack["submodules"])
         )
     )
+    if subs:
+        subs = (
+            (
+                'RUN set -e; sub() {{ mkdir -p "/app/$1" && git -C "/app/$1" init -q && git -C "/app/$1" fetch -q --depth 1 "$2" "$3" \\\n'
+                '      && git -C "/app/$1" checkout -q FETCH_HEAD && rm -rf "/app/$1/.git"; }}; \\\n'
+            )
+            .replace("{{", "{")
+            .replace("}}", "}")
+            + subs
+            + "\n"
+        )
     (out / "environment" / "Dockerfile").write_text(
         DOCKERFILE.format(
             ubuntu=UBUNTU,
@@ -229,6 +243,7 @@ def main() -> None:
                 "test_paths": meta["test_paths"],
                 "trusted_paths": meta.get("trusted_paths", stack["trusted"]),
                 "no_werror": bool(meta["tests"].get("no_werror")),
+                "ut_commands": meta["tests"].get("ut_commands", []),
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
             },
@@ -247,6 +262,9 @@ def main() -> None:
     )
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
+    written = json.loads((out / "tests" / "config.json").read_text())
+    if written["pass_to_pass"] != p2p or (p2p and not written["pass_to_pass"]):
+        sys.exit(f"{out}: config.json pass_to_pass does not match {p2p_file}")
     print(f"wrote {out}")
 
 
