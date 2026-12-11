@@ -32,10 +32,12 @@ from typing import Any
 
 MAX_LOGP_DIFFERENCE = 0.02
 MAX_IMPORTANCE_RATIO = 10.0
+QWEN38_MODEL = "Qwen/Qwen3.8-27B"
 QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
 QWEN4_FLOOR = 0.07
 """The engine's own prefill-vs-decode mean |log-prob difference| (Amendment 13 (d))."""
 QWEN4_MAX_IMPORTANCE_RATIO = 100.0
+FLOOR_TOLERANCE = 0.2
 GATE_MULTIPLE = 2.0
 TRIGGER_MULTIPLE = 1.5
 LOGP_KEY = "sampling/sampling_logp_difference/mean"
@@ -50,10 +52,24 @@ def load_history(path: Path) -> list[dict[str, Any]]:
     return [row for row in data if isinstance(row, dict)]
 
 
+def effective_floor(measured: float | None) -> float:
+    """F for the limits: 0.07, unless the measured floor differs from it by more than 20% (Amendment 13 (d)4)."""
+    if measured is None:
+        return QWEN4_FLOOR
+    if not math.isfinite(measured) or measured <= 0:
+        raise ValueError(f"--floor must be a positive number, got {measured}")
+    return measured if abs(measured - QWEN4_FLOOR) / QWEN4_FLOOR > FLOOR_TOLERANCE else QWEN4_FLOOR
+
+
 def limits_for(model: str | None, floor: float | None = None) -> tuple[float, float]:
-    """The (logprob gap, importance ratio) limits of a model's plan: Qwen3.8's 0.02 and 10, or Qwen4's 2F and 100."""
+    """The (logprob gap, importance ratio) limits of a model's plan: Qwen3.8's 0.02 and 10, or Qwen4's 2F and 100.
+
+    Only None (no plan.json: Qwen3.8), Qwen3.8 and Qwen4 are known; any other model is an error, not a default.
+    """
     if model == QWEN4_MODEL:
-        return round(GATE_MULTIPLE * (floor or QWEN4_FLOOR), 6), QWEN4_MAX_IMPORTANCE_RATIO
+        return round(GATE_MULTIPLE * effective_floor(floor), 6), QWEN4_MAX_IMPORTANCE_RATIO
+    if model not in (None, QWEN38_MODEL):
+        raise ValueError(f"unknown model {model!r}: the gate knows {QWEN38_MODEL} and {QWEN4_MODEL}")
     if floor is not None:
         raise ValueError("--floor belongs to the Qwen4 plan")
     return MAX_LOGP_DIFFERENCE, MAX_IMPORTANCE_RATIO
@@ -186,13 +202,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     out = args.log if args.log.is_dir() else args.log.parent
-    model = args.model or plan_model(out)
-    max_logp, max_ratio = limits_for(model, args.floor)
+    recorded = plan_model(out)
+    if args.model and recorded and args.model != recorded:
+        parser.error(
+            f"--model {args.model} differs from the model of plan.json ({recorded}): fix one of them"
+        )
+    model = args.model or recorded
+    try:
+        max_logp, max_ratio = limits_for(model, args.floor)
+        floor = effective_floor(args.floor)
+    except ValueError as error:
+        parser.error(str(error))
     history = load_history(args.log)
     problems = check_history(history, max_logp, max_ratio)
     if model == QWEN4_MODEL:
         print(f"limits for {model}: logprob gap {max_logp}, importance ratio {max_ratio}")
-        note = trigger_note(history, args.floor or QWEN4_FLOOR)
+        if args.floor is not None:
+            kept = "kept" if floor == QWEN4_FLOOR else "used"
+            print(
+                f"floor {args.floor} measured, F = {floor} {kept} ({FLOOR_TOLERANCE:.0%} tolerance around {QWEN4_FLOOR})"
+            )
+        note = trigger_note(history, floor)
         if note:
             print(note)
     problems += check_engine(args.url, os.environ.get("AGENTLAB_API_KEY", ""), args.adapter)
