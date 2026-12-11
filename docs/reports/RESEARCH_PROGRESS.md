@@ -105,6 +105,16 @@ never committed.
 
 ## Log
 
+### 2026-12-11: Qwen4 base measured on stratum A and B; training screen for Qwen4
+
+- **Qwen4-35B-A3B base, no adapter** (stratum A 141 tasks x 2, B 63 x 1; the settings of the Qwen3.8 final evaluation: T=0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, Pi 1,800 s and 100 turns; one run, nothing tuned; 282 of 282 A trials and 63 of 63 B trials have a verdict, 0 infrastructure errors after the merge of the interrupted run and two reruns, the rule of `merge_resumed.py` extended: a graded row is never replaced):
+  - **A: 96 of 281 graded solved, 34.2% (Wilson 95% [28.9, 39.9]); B: 40 of 63, 63.5% [51.1, 74.3].** The 15/36 (41.7%) of the 36-task dev run does not hold on the 141 tasks of A.
+  - Against the Qwen3.8 arms (different model and time, not time-paired): Qwen4 - Qwen3.8 base +5.7 pp on A (CI [+0.7, +10.6]); Qwen4 - reference -6.0 pp (CI [-11.0, -1.1]); Qwen4 - s3c-final -10.3 pp (CI [-15.2, -5.3]). On B the differences are within noise.
+  - **Cost, medians on A:** 2.39M input tokens, 100 tool calls, 176 s per trial, against 132k, 14 and 65 s for the reference and 1.52M, 83 and 208 s for Qwen3.8 base. 136 of 282 A trials (48%) used the whole 100-turn budget (25 of them solved), as Qwen3.8 base did (43%); the reference and s3c-final did so in 1%.
+  - Reading: Qwen4 base behaves like Qwen3.8 base, not like the adapted arms. It is the same starting point at which the reference adapter of Qwen3.8 raised the rate by 8 pp and cut tool calls fivefold. Whether LoRA training can do the same on Qwen4 is the open question; no Qwen4 adapter exists yet.
+- **Qwen4 training screen** (Amendment 14): the 38-task Pi band screened with the Qwen4 base through the training seam, 3 attempts each, gave solved counts 0/1/2/3 of 11/6/6/15 tasks: a band of 12, below the floor of 16, so the 50-task larger band is screened next. The first screen attempt failed on a missing engine flag for exact token capture (114 infrastructure errors, no result), was kept, and rerun.
+- **Trainer:** pull requests 76 and 79 add Qwen4 support and the model-dependent S0 gate; the dense-attention approximation was measured against the engine's own prefill and decode (Amendment 13). S0 has not run.
+
 ### 2026-12-09 to 2026-12-11: stratum A final result, joint Pi + OpenCode run, larger band; model change decided
 
 - **Stratum A, final** (141 tasks x 2 attempts, 282 trials per arm; B 63 x 1; the interrupted base and s3c arms were resumed, the merge rule is in `merge_resumed.py`, raw files untouched; 0 infrastructure errors after the merge):
