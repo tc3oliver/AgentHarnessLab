@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -33,13 +34,17 @@ def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
     )
 
 
-patch = Path("/tests/test.patch").read_bytes().decode("utf-8", "replace")
-paths = sorted(set(re.findall(r"^diff --git a/(\S+) b/", patch, re.M)))
-for p in paths:  # discard anything the agent did to the files the hidden patch touches
-    if run(f"git cat-file -e HEAD:{p}", 60).returncode == 0:
-        run(f"git checkout -- {p}", 60)
-    else:
-        (APP / p).unlink(missing_ok=True)
+# Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the agent's
+# image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
+test_re = [re.compile(p) for p in CONFIG["test_paths"]]
+for root, dirs, files in os.walk(APP):
+    dirs[:] = [d for d in dirs if d not in (".git", "Build", "Conf")]
+    for name in files:
+        rel = (Path(root) / name).relative_to(APP).as_posix()
+        if any(rx.search(rel) for rx in test_re):
+            (APP / rel).unlink()
+with tarfile.open("/tests/base_tests.tar.gz") as pristine:
+    pristine.extractall(APP, filter="data")
 if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 

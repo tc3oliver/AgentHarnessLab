@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 import yaml
-from make_task import TASK_TOML, UBUNTU, archive_sha256
+from make_task import TASK_TOML, UBUNTU, archive_sha256, write_base_tests
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SUBMODULES = [
@@ -129,11 +129,17 @@ def main() -> None:
     (out / "tests" / "test.patch").write_bytes(test)
     (out / "tests" / "config.json").write_text(
         json.dumps(
-            {"dsc": meta["tests"]["dsc"], "fail_to_pass": meta["tests"]["fail_to_pass"], "pass_to_pass": p2p},
+            {
+                "dsc": meta["tests"]["dsc"],
+                "test_paths": meta["test_paths"],
+                "fail_to_pass": meta["tests"]["fail_to_pass"],
+                "pass_to_pass": p2p,
+            },
             indent=2,
         )
         + "\n"
     )
+    write_base_tests(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz")
     shutil.copy(HERE / "verify_edk2.py", out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
