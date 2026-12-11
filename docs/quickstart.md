@@ -59,6 +59,15 @@ lists the same differences and is repeated at the top of the `-o` report.
 - Infra and verifier errors are not counted as failures of the model.
 - No single leaderboard score is produced.
 
+## What the endpoint reports
+
+At the start of a real run the manifest records `endpoint`: from `GET {base_url}/models` the entry of the
+served model (`max_model_len`, `owned_by`, `root`), from `GET {origin}/version` the server version, and the
+time. The probe sends no API key and no headers. An endpoint that needs a key (HTTP 401), is unreachable or
+answers something else is recorded as `unavailable: <reason>` with null fields; nothing is filled in.
+`tool_calling` per harness is the `tool_calling` option of the harness config, or null when it declares none.
+`compare` lists a different `max_model_len` or server version as an `endpoint` warning; it never blocks.
+
 ## Known gaps
 
 - A stopped `benchmark run` cannot be resumed: rerun it with `--overwrite`. Training has its own resume.

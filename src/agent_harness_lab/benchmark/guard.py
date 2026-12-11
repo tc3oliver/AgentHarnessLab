@@ -16,7 +16,16 @@ from pydantic import BaseModel
 from agent_harness_lab.core.manifest import Manifest
 
 Category = Literal[
-    "simulated", "mode", "suite", "profile", "benchmarks", "tasks_hash", "dataset", "harness", "config"
+    "simulated",
+    "mode",
+    "suite",
+    "profile",
+    "benchmarks",
+    "tasks_hash",
+    "dataset",
+    "harness",
+    "config",
+    "endpoint",
 ]
 
 _NATIVE_FREE = {"sampling", "server_args"}
@@ -35,9 +44,11 @@ class Difference(BaseModel):
     candidate: str
     expected: bool = False
     """True for a difference that native mode allows; it is shown but does not block."""
+    warning: bool = False
+    """True for a difference that is listed but never blocks (what the endpoint reported)."""
 
     def line(self) -> str:
-        note = " (expected for native runs)" if self.expected else ""
+        note = " (expected for native runs)" if self.expected else " (warning)" if self.warning else ""
         return f"{self.category}: {self.key}: base {self.base} / candidate {self.candidate}{note}"
 
 
@@ -48,7 +59,7 @@ class Verdict(BaseModel):
 
     @property
     def blocking(self) -> list[Difference]:
-        return [d for d in self.differences if not d.expected]
+        return [d for d in self.differences if not d.expected and not d.warning]
 
     @property
     def comparable(self) -> bool:
@@ -115,7 +126,27 @@ def verdict(base: Manifest, candidate: Manifest) -> Verdict:
             found.append(_diff("harness", key, a[key], b[key]))
         else:
             found.append(_diff("config", key, a[key], b[key], expected=native and key in _NATIVE_FREE))
+    found += _endpoint(base, candidate)
     return Verdict(base_mode=modes[0], candidate_mode=modes[1], differences=found)
+
+
+def _endpoint(base: Manifest, candidate: Manifest) -> list[Difference]:
+    """Context length and server version when both runs observed them; unknown on a side is no difference."""
+    a, b = base.endpoint, candidate.endpoint
+    if a is None or b is None:
+        return []
+    pairs = {
+        "max_model_len": (
+            a.served_model and a.served_model.max_model_len,
+            b.served_model and b.served_model.max_model_len,
+        ),
+        "server_version": (a.server_version, b.server_version),
+    }
+    return [
+        Difference(category="endpoint", key=k, base=str(x), candidate=str(y), warning=True)
+        for k, (x, y) in pairs.items()
+        if x is not None and y is not None and x != y
+    ]
 
 
 def _datasets(a: list[tuple[str, ...]], b: list[tuple[str, ...]]) -> list[Difference]:
