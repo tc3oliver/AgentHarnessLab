@@ -108,3 +108,28 @@ any baseline outcome.
 
 Licences: the task images contain third-party submodules (OpenSSL, mbedTLS, cmocka, GoogleTest, subhook, brotli,
 MIPI SyS-T) under their own licences, fetched at build time by pinned commit. None is committed here.
+
+## coreboot (boot firmware, GPL-2.0-only)
+
+Four tasks from public coreboot history, stack `coreboot-host` in `tools/make_edk2_task.py`, verifier
+`tools/verify_coreboot.py`. Generate with
+`python3 tools/make_edk2_task.py tasks/<id> --clone <coreboot clone> --out generated/coreboot-tasks`.
+The image fetches the base commit archive (sha256-checked) plus the `3rdparty/vboot` and `3rdparty/cmocka`
+submodules by commit; the GPL-2.0-only source is never committed. `tests/` and the cmocka submodule are restored
+from pristine tarballs before the hidden patch is applied, and verdicts are read from the cmocka XML report.
+Oracle 4/4 and nop 0/4 on Harbor 0.27.0; tamper control scores 0.0 on all four.
+
+| task | area | date | contamination |
+| --- | --- | --- | --- |
+| coreboot-d34d28b2 | EFI variable store lookups | 2026-11 | low |
+| coreboot-ef8bad34 | SPD cache region size | 2026-10 | low |
+| coreboot-406ad763 | AMD MADT disabled domains | 2026-10 | low |
+| coreboot-078a5a0e | strnlen pointer overflow | 2024-08 | high (not in quick) |
+
+Rejected: `558950509` (the new test is built only when the AMD openSIL sources, absent from the archive, are
+present, so it never runs); `b3caf8046` (the test reads the changed struct field, so the statement would have to
+name it).
+
+U-Boot sandbox: `verify_uboot.py` and the `uboot-sandbox` stack are drafted. `sandbox_defconfig` builds in about
+a minute, but `ut all` aborts in the bootdev and bootflow suites on this host (dlmalloc assertion), so only
+per-suite `ut <suite>` runs are usable and no U-Boot task is admitted yet.

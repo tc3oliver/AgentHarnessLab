@@ -85,6 +85,12 @@ STACKS = {
         "trusted": [r"^3rdparty/cmocka/"],
         "verify": "verify_coreboot.py",
     },
+    "uboot-sandbox": {
+        "apt": "build-essential gcc make git ca-certificates python3 python3-dev python3-setuptools python3-pyelftools python3-yaml python3-jsonschema swig bison flex libssl-dev libgnutls28-dev device-tree-compiler bc xxd uuid-dev libncurses-dev libsdl2-dev lz4 zstd libzstd-dev pkgconf coreutils cpio xz-utils openssl efitools",
+        "submodules": [],
+        "trusted": [r"^include/test/"],
+        "verify": "verify_uboot.py",
+    },
 }
 
 
@@ -229,6 +235,7 @@ def main() -> None:
                 "test_paths": meta["test_paths"],
                 "trusted_paths": meta.get("trusted_paths", stack["trusted"]),
                 "no_werror": bool(meta["tests"].get("no_werror")),
+                "ut_commands": meta["tests"].get("ut_commands", []),
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
             },
