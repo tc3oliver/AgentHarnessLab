@@ -41,6 +41,27 @@ def verifier_reward(outcome: Outcome) -> float | None:
     return 1.0 if float(outcome.env_reward) >= 1.0 else 0.0
 
 
+QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
+"""The second model the trainer accepts (`AGENTLAB_MODEL=...`): a 35B mixture of experts with 3B active
+parameters, trained with the dense approximation of its sparse attention (`training.qwen4_patch`)."""
+QWEN4_LORA_TARGETS = (
+    "self_attn.q_proj",
+    "self_attn.k_proj",
+    "self_attn.v_proj",
+    "self_attn.o_proj",
+    "linear_attn.in_proj_qkv",
+    "linear_attn.in_proj_z",
+    "linear_attn.out_proj",
+    "mlp.shared_expert.gate_proj",
+    "mlp.shared_expert.up_proj",
+    "mlp.shared_expert.down_proj",
+)
+"""Full-attention projections, linear-attention projections and the shared expert, by dotted suffix: PEFT
+matches a suffix at a module boundary, so the vision tower, the routed experts (fused tensors, not modules),
+the router and the sparse-attention indexer are not hit, which "all-linear" would not guarantee."""
+QWEN4_MAX_CONTEXT = 32768
+
+
 @dataclass(frozen=True)
 class Run1:
     """Run 1 (docs/plans/swe-grpo-run1.md). Changing a value here is changing the pre-registered plan."""
@@ -78,6 +99,10 @@ class Run1:
     """Per model turn."""
     max_context: int = 65536
     """vLLM --max-model-len for training; the longest sequence the trainer was shown to fit (pilot rung 2)."""
+    attention_backend: str | None = "ROCM_AITER_FA"
+    """vLLM --attention-backend the engine must be started with; None: the engine's own choice is accepted."""
+    trust_remote_code: bool = False
+    """Load the tokenizer with the checkpoint's own code (the Qwen4 tokenizer is such code)."""
     agent_step_limit: int = 64
     """Model calls per rollout: 64, not 40, since in S0 almost every rollout hit 40 (plan Amendment 5)."""
     agent_timeout_sec: float = 1200.0
@@ -107,7 +132,7 @@ class Run1:
             "temperature": self.temperature,
             "top_p": 1.0,
             "top_k": -1,
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": self.chat_template_kwargs(),
             "max_concurrent_rollouts": self.max_concurrent_rollouts,
             "max_staleness": self.max_staleness,
             "save_strategy": "steps",
@@ -122,6 +147,11 @@ class Run1:
             "seed": 0,
             "log_completions": False,
         }
+
+    def chat_template_kwargs(self) -> dict[str, Any]:
+        """The template switch that turns reasoning off, spelled as the engine's default is: Qwen3.8 takes
+        `enable_thinking`, Qwen4 `reasoning_effort` (the engine is started with `reasoning_effort: off`)."""
+        return {"reasoning_effort": "off"} if self.model == QWEN4_MODEL else {"enable_thinking": False}
 
     @property
     def soft_limit_s(self) -> int:
@@ -176,6 +206,18 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
                 overrides[field] = value
     changes: dict[str, Any] = dict(overrides)
     plan = replace(default, **changes)
+    model = environ.get("AGENTLAB_MODEL") or default.model
+    if model == QWEN4_MODEL:
+        plan = replace(
+            plan,
+            model=model,
+            lora_targets=QWEN4_LORA_TARGETS,
+            max_context=QWEN4_MAX_CONTEXT,
+            attention_backend=None,
+            trust_remote_code=True,
+        )
+    elif model != default.model:
+        raise ValueError(f"AGENTLAB_MODEL must be {default.model} or {QWEN4_MODEL}, got {model}")
     return plan, overrides
 
 
@@ -338,8 +380,9 @@ def serving_problems(args: Sequence[str], run: Run1 | None = None) -> list[str]:
         "--max-lora-rank": str(plan.lora_rank),
         "--max-loras": "4",
         "--max-model-len": str(plan.max_context),
-        "--attention-backend": "ROCM_AITER_FA",
     }
+    if plan.attention_backend is not None:
+        wanted["--attention-backend"] = plan.attention_backend
     problems = [
         f"{flag} must be {value}, the engine has {flag_value(args, flag)}"
         for flag, value in wanted.items()
@@ -347,10 +390,12 @@ def serving_problems(args: Sequence[str], run: Run1 | None = None) -> list[str]:
     ]
     if "--enable-lora" not in args:
         problems.append("--enable-lora is missing")
+    if plan.trust_remote_code and "--trust-remote-code" not in args:
+        problems.append("--trust-remote-code is missing")
     return problems
 
 
-def serving_record(inspected: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def serving_record(inspected: Sequence[Mapping[str, Any]], run: Run1 | None = None) -> dict[str, Any]:
     """What to keep of `docker inspect` of the engine: image, entrypoint, arguments and render nodes. The
     environment (it holds the API key) and the host mounts are left out."""
     if len(inspected) != 1:
@@ -366,7 +411,7 @@ def serving_record(inspected: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "args": redact_secrets(args),
         "render_nodes": sorted(d.rsplit("/", 1)[-1] for d in devices if "/dri/render" in d),
         "speculative_decoding": flag_value(args, "--speculative-config") is not None,
-        "problems": serving_problems(args),
+        "problems": serving_problems(args, run),
     }
 
 
