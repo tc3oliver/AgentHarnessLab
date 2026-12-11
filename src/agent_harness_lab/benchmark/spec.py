@@ -46,12 +46,18 @@ class BenchmarkEntry(Strict):
     """Pinned task names per profile. `all` means the dataset config's whole task list. A profile that is
     not listed is not offered by this benchmark."""
 
+    hashes: dict[Profile, str] = Field(default_factory=dict)
+    """`tasks_hash` of each pinned profile (from `agentlab benchmark pin`). A loaded task list that differs,
+    by name or by content, is an error, so a Quick profile cannot drift silently."""
+
     @model_validator(mode="after")
     def _check(self) -> BenchmarkEntry:
         if self.status == "available" and (self.dataset is None or not self.profiles):
             raise ValueError("an available benchmark needs a dataset config and at least one profile")
         if self.status == "planned" and self.profiles:
             raise ValueError("a planned benchmark offers no profile yet")
+        if unknown := sorted(set(self.hashes) - set(self.profiles)):
+            raise ValueError(f"hashes for profiles that do not exist: {unknown}")
         for profile, tasks in self.profiles.items():
             if tasks != "all" and (not tasks or len(set(tasks)) != len(tasks)):
                 raise ValueError(f"profile '{profile}' needs a non-empty list of unique task names")

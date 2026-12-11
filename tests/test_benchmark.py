@@ -3,8 +3,10 @@ from pathlib import Path
 import pytest
 from conftest import ROOT
 
-from agent_harness_lab.benchmark.build import build_config, select
+from agent_harness_lab.benchmark.build import build_config, dataset_data, select
 from agent_harness_lab.benchmark.spec import Catalog
+from agent_harness_lab.core.config import DatasetConfig
+from agent_harness_lab.core.registry import DATASETS
 from agent_harness_lab.errors import ConfigError
 
 
@@ -23,7 +25,7 @@ def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog
     selection = select(catalog, "all", "quick")
     assert "firmware-bios" not in [b.name for b in selection.included]
     assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc", "terminal-bench-2.1"}
-    assert selection.record()["skipped"]
+    assert selection.info().skipped
 
 
 def test_nothing_runnable_is_an_error(catalog: Catalog) -> None:
@@ -70,3 +72,23 @@ def test_catalog_rejects_a_misnamed_entry(tmp_path: Path) -> None:
     )
     with pytest.raises(ConfigError, match="must match the file name"):
         Catalog(tmp_path)
+
+
+def test_local_profiles_are_pinned_by_hash(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Quick profile whose task content changes must fail to load, not run a different benchmark."""
+    monkeypatch.chdir(ROOT)
+    entry = catalog.benchmarks["devbench"]
+    assert set(entry.hashes) == set(entry.profiles)
+    for profile in entry.profiles:
+        config = DatasetConfig.model_validate(dataset_data(entry, profile))
+        assert DATASETS.get(config.source.type)().load(config).tasks  # raises on a hash mismatch
+    broken = DatasetConfig.model_validate(
+        {**dataset_data(entry, "quick"), "tasks_hash": "sha256:" + "0" * 64}
+    )
+    with pytest.raises(ConfigError):
+        DATASETS.get(broken.source.type)().load(broken)
+
+
+def test_suite_goes_into_the_manifest_and_comparability(catalog: Catalog) -> None:
+    info = select(catalog, "all", "quick").info()
+    assert info.suite == "all" and "firmware-bios" in info.skipped and "devbench" in info.benchmarks

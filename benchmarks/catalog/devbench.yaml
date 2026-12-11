@@ -24,3 +24,7 @@ profiles:
     - ahl-dev-jmespath-function-types
     - ahl-dev-semver-match-and-cli
   full: all
+hashes:
+  smoke: sha256:88e9d8a70a5d99922744c79fa09828dff312cbc11be4d841cfd5232806178698
+  quick: sha256:e86dc19d6c1d2de3690c71e931e96957396a1f33ffd5c8fc99251e3a2c078b81
+  full: sha256:fffb77f8bb6cfa5159b5cc4ddf139a345dffee28063adb0a0f908bb8f05a2cb1

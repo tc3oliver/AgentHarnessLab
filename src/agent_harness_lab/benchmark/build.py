@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_harness_lab.benchmark.spec import PROFILES, BenchmarkEntry, Catalog
 from agent_harness_lab.core.config import EvalConfig, read_yaml
+from agent_harness_lab.core.manifest import BenchmarkInfo
 from agent_harness_lab.errors import ConfigError
 
 HARNESS_DIR = Path("configs/harnesses")
@@ -28,14 +29,14 @@ class Selection:
     included: list[BenchmarkEntry]
     skipped: list[Skipped] = field(default_factory=list)
 
-    def record(self) -> dict[str, Any]:
-        return {
-            "suite": self.suite,
-            "suite_version": self.suite_version,
-            "profile": self.profile,
-            "benchmarks": [b.name for b in self.included],
-            "skipped": [{"benchmark": s.benchmark, "reason": s.reason} for s in self.skipped],
-        }
+    def info(self) -> BenchmarkInfo:
+        return BenchmarkInfo(
+            suite=self.suite,
+            suite_version=self.suite_version,
+            profile=self.profile,
+            benchmarks=[b.name for b in self.included],
+            skipped={s.benchmark: s.reason for s in self.skipped},
+        )
 
 
 def select(catalog: Catalog, suite: str, profile: str) -> Selection:
@@ -58,7 +59,7 @@ def select(catalog: Catalog, suite: str, profile: str) -> Selection:
     return Selection(suite, catalog.suites[suite].version, profile, included, skipped)
 
 
-def _dataset(entry: BenchmarkEntry, profile: str) -> dict[str, Any]:
+def dataset_data(entry: BenchmarkEntry, profile: str, *, pinned: bool = True) -> dict[str, Any]:
     assert entry.dataset is not None  # noqa: S101 (validated by the spec)
     data: dict[str, Any] = dict(read_yaml(Path(entry.dataset)))
     tasks = entry.profiles[profile]  # type: ignore[index]
@@ -67,8 +68,10 @@ def _dataset(entry: BenchmarkEntry, profile: str) -> dict[str, Any]:
         if unknown:
             raise ConfigError(f"{entry.name}: profile '{profile}' names tasks not in the dataset: {unknown}")
         data = {**data, "task_names": tasks}
-        data.pop("tasks_hash", None)  # the pinned list is the profile's; the manifest records the hash
+        data.pop("tasks_hash", None)
         data.pop("n_tasks", None)
+    if pinned and profile in entry.hashes:
+        data["tasks_hash"] = entry.hashes[profile]
     return data
 
 
@@ -97,8 +100,10 @@ def build_config(
     harbor_version: str = "0.27.0",
     harbor_command: list[str] | None = None,
     sandbox_network: str = "inference_only",
+    trial_subnets: str | None = None,
     output_dir: str = "runs",
     sampling: dict[str, Any] | None = None,
+    server_args: dict[str, Any] | None = None,
 ) -> EvalConfig:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
         raise ConfigError(f"run name '{name}' may use letters, digits, '.', '_' and '-' only")
@@ -119,6 +124,8 @@ def build_config(
     }
     if harbor_command:
         runner["command"] = harbor_command
+    if trial_subnets:
+        runner["trial_subnets"] = trial_subnets
     inference: dict[str, Any] = {"backend": backend, "base_url": base_url, "served_model": model}
     if agent_base_url:
         inference["agent_base_url"] = agent_base_url
@@ -126,6 +133,8 @@ def build_config(
         inference["api_key_env"] = api_key_env
     if sampling:
         inference["sampling"] = sampling
+    if server_args:
+        inference["server_args"] = server_args
     raw = {
         "kind": "eval",
         "name": name,
@@ -134,7 +143,7 @@ def build_config(
         "model": model_data,
         "inference": inference,
         "harnesses": harness_list,
-        "datasets": [_dataset(e, selection.profile) for e in selection.included],
+        "datasets": [dataset_data(e, selection.profile) for e in selection.included],
         "runner": runner,
         "n_attempts": attempts,
     }

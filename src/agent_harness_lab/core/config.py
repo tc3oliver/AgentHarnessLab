@@ -79,8 +79,8 @@ class ModelConfig(Strict):
     id: str
     revision: str | None = None
     revision_unpinned: bool = False
-    """Set for a served model whose checkpoint commit is unknown (a hosted endpoint). It is recorded, and a
-    comparison against a run with a pinned revision says so."""
+    """Set for a served model whose checkpoint commit is unknown (a hosted endpoint). It is recorded in the
+    manifest's config; nothing checks that the endpoint served the same weights in two runs."""
     adapter: AdapterConfig | None = None
 
     @model_validator(mode="after")
