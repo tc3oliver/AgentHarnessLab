@@ -1,0 +1,4 @@
+name: pipeline-check
+version: 1
+description: Verifies endpoint, harness and sandbox. Not a capability suite.
+members: [smoke-tasks]

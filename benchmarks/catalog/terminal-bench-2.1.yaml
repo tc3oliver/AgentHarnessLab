@@ -1,0 +1,12 @@
+name: terminal-bench-2.1
+title: Terminal-Bench 2.1
+domain: general-coding
+coverage: direct
+level: agent
+status: available
+verification: Per-task test script in a Harbor verifier
+dataset: configs/datasets/terminal-bench-2.1.yaml
+license: Apache-2.0
+notes: 89 tasks. Tasks may need network access; check sandbox_network before a run. A Quick subset is not pinned yet.
+profiles:
+  full: all

@@ -1,0 +1,8 @@
+name: firmware-bmc
+title: BMC / OpenBMC repository tasks
+domain: bmc
+coverage: direct
+level: agent
+status: planned
+verification: Per-repository unit tests (meson/gtest) in a container; fail-to-pass and pass-to-pass
+notes: Built from public OpenBMC history. See docs/reports/firmware-benchmark-feasibility.md.

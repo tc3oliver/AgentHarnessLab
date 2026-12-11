@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_harness_lab.core.config import EvalConfig
-from agent_harness_lab.core.manifest import MANIFEST_FILE, Manifest, new_manifest
+from agent_harness_lab.core.manifest import MANIFEST_FILE, BenchmarkInfo, Manifest, new_manifest
 from agent_harness_lab.core.registry import DATASETS, HARNESSES, RUNNERS
 from agent_harness_lab.core.results import TrialResult
 from agent_harness_lab.dataset.base import DatasetLoader, LoadedDataset
@@ -56,7 +56,9 @@ def _prepare_dir(run_dir: Path, overwrite: bool) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
 
 
-def run_evaluation(config: EvalConfig, *, overwrite: bool = False) -> Path:
+def run_evaluation(
+    config: EvalConfig, *, overwrite: bool = False, benchmark: BenchmarkInfo | None = None
+) -> Path:
     # A typo here would turn in-harness gains into transfer gains.
     if unknown := sorted(set(config.trained_on) - set(HARNESSES.names())):
         raise ConfigError(f"trained_on names unknown harnesses: {', '.join(unknown)}")
@@ -72,7 +74,7 @@ def run_evaluation(config: EvalConfig, *, overwrite: bool = False) -> Path:
 
     run_dir = Path(config.output_dir) / config.name
     _prepare_dir(run_dir, overwrite)
-    manifest = new_manifest(config, loaded, len(plan), runner.simulated, runtime)
+    manifest = new_manifest(config, loaded, len(plan), runner.simulated, runtime, benchmark)
     manifest.write(run_dir)
 
     results: list[TrialResult] = []

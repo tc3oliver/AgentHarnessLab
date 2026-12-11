@@ -1,0 +1,4 @@
+name: bios
+version: 1
+description: BIOS / UEFI tasks.
+members: [firmware-bios]

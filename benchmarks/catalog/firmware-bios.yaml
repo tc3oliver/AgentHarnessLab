@@ -1,0 +1,8 @@
+name: firmware-bios
+title: BIOS / UEFI repository tasks (EDK II)
+domain: bios
+coverage: direct
+level: agent
+status: planned
+verification: Host-based unit tests or OVMF boot under QEMU; fail-to-pass and pass-to-pass
+notes: Built from public EDK II history. See docs/reports/firmware-benchmark-feasibility.md.
