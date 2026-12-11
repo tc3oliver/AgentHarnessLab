@@ -7,7 +7,7 @@ value or an existing object path) followed by one or more further segments, for 
 `object_path("/xyz/openbmc_project", "inventory")` or `object_path("/xyz/openbmc_project/", "software", id)`.
 The result must be identical to what appending each segment in order with `operator/=` produces: exactly one
 `/` between components whether or not the base ends in `/`, segments escaped the same way as `operator/=`
-escapes them, and an empty segment leaving the path as it was. The existing single-argument constructors
+escapes them, and an empty segment handled exactly as `operator/=` handles it. The existing single-argument constructors
 keep their meaning.
 
 Make the change in the library code under `src/` or `include/`. The build uses meson; tests are built with

@@ -36,7 +36,8 @@ patch = Path("/tests/test.patch").read_text()
 # image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 for root, dirs, files in os.walk(APP):
-    dirs[:] = [d for d in dirs if d not in (".git", "build")]
+    if Path(root) == APP:
+        dirs[:] = [d for d in dirs if d not in (".git", "build")]
     for name in files:
         rel = (Path(root) / name).relative_to(APP).as_posix()
         if any(rx.search(rel) for rx in test_re):
@@ -66,6 +67,27 @@ if log.exists():
             entry = json.loads(line)
             results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
 
+
+def built_from_tests(binary: str) -> bool:
+    """The target that produces `binary` must compile only files under the test paths, so editing meson.build
+    cannot swap in an executable that prints the pass line without running the hidden test."""
+    out = run("meson introspect build --targets", 120).stdout
+    try:
+        targets = json.loads(out)
+    except ValueError:
+        return False
+    for target in targets:
+        if any(Path(f).name == binary for f in target.get("filename", [])):
+            sources = [
+                Path(f) for group in target.get("target_sources", []) for f in group.get("sources", [])
+            ]
+            rels = [
+                f.resolve().relative_to(APP).as_posix() if f.is_absolute() else f.as_posix() for f in sources
+            ]
+            return bool(rels) and all(any(rx.search(r) for rx in test_re) for r in rels)
+    return False
+
+
 details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n.split(":", 1)[-1], {}).get("result") != "OK"]
 f2p_bad = []
@@ -75,6 +97,12 @@ for spec in CONFIG["fail_to_pass"]:
     if not found:  # the meson test name can differ from the executable name
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = f"no executable named {binary} under build/"
+        continue
+    if not built_from_tests(binary):  # build files are the agent's: refuse a stand-in executable
+        f2p_bad.append(spec)
+        details.setdefault("f2p_output", {})[spec] = (
+            f"{binary} is not built only from files under the test paths"
+        )
         continue
     argv = f"'{found[0]}' --gtest_filter='{case}'"
     proc = run(f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300)

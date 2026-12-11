@@ -6,7 +6,9 @@ The repository in `/app` is sdbusplus, a C++ D-Bus library with a code generator
    `Error(EnumOne::OneA, sdbusplus::object_path("/a/b/"))`.
 2. The "invalid enum string" failure is a hand-written exception class. It should instead be an ordinary
    generated internal error with D-Bus name `xyz.openbmc_project.sdbusplus.Error.InvalidEnumString`, defined
-   in YAML like other errors (interface `xyz.openbmc_project.sdbusplus.Error`), available as
+   in YAML like other errors (interface `xyz.openbmc_project.sdbusplus.Error`, file
+   `include/yaml/xyz/openbmc_project/sdbusplus/Error.events.yaml`, wired into the generated-header meson files and
+   the `yaml_selected_subdirs` list the same way the other generated interfaces are), available as
    `sdbusplus::error::xyz::openbmc_project::sdbusplus::Error::InvalidEnumString` from the generated header
    `<xyz/openbmc_project/sdbusplus/Error/event.hpp>`. Every place that reports an invalid string-to-enum
    conversion (message reads, generated enum conversion helpers, JSON decoding) must throw this type, and when

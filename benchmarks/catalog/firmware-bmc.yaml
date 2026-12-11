@@ -1,18 +1,18 @@
 name: firmware-bmc
 title: BMC / OpenBMC repository tasks
 domain: bmc
-coverage: direct
+coverage: proxy
 level: agent
 status: available
 dataset: configs/datasets/firmware-bmc.yaml
 license: Apache-2.0
 verification: Per-repository unit tests (meson/gtest) in a container; fail-to-pass and pass-to-pass
-notes: 7 sdbusplus tasks from public OpenBMC history (oracle 7/7, nop 0/7 on Harbor 0.27.0). One repository only; unit tests, not hardware. See docs/reports/firmware-benchmark-feasibility.md.
+notes: 'Proxy for BMC firmware work: 7 sdbusplus (D-Bus C++ library) tasks from public OpenBMC history (oracle 7/7, nop 0/7 on Harbor 0.27.0). One repository only; unit tests, not hardware. See docs/reports/firmware-benchmark-feasibility.md.'
 profiles:
   smoke: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f]
   quick: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f, openbmc__sdbusplus-108194c9, openbmc__sdbusplus-2419ea22]
   full: all
 hashes:
-  smoke: sha256:9115e6aa8bcbf8e440731ce4f7501910afaf756c1070844d49f77695a4593567
-  quick: sha256:d450117ab9ecd02829d13d03f2ce69f9c0a1e247a40316484994a4ea75886ae3
-  full: sha256:4e985396a31cba9ac04b63a025a567a19c14ca0c4cb8a5da94c00ba0a7658dfb
+  smoke: sha256:6ab84c6c6a926fd5f4ab2bfe53e4636e10d8e36d89d74a51c5ec97c4ec40f504
+  quick: sha256:65811341334bece6aeb652aad99dc955bbff3b56f9f563307cc09588276d9cf2
+  full: sha256:822a7c9d8d5d882e14216795113cb27154c1e78348e1df5813c5a7942f7b6383

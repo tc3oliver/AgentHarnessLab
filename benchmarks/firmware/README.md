@@ -37,3 +37,12 @@ uv run agentlab benchmark pin --benchmark firmware-bmc   # must equal the hashes
 
 The verifier replaces every file under the task's test paths with the pristine base-commit copy it ships in
 `tests/base_tests.tar.gz` (uploaded after the agent finished), so tests the agent edited or committed do not count.
+
+## What the grader does not defend against
+
+The agent and the verifier share one container and the agent is root (Harbor runs the verifier in the agent's
+environment). The verifier restores the hidden test files from a copy that is not in the image and refuses an F2P
+executable that is not built only from files under the test paths. It does not stop an agent that deliberately
+replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
+patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
+build files, `/usr` or `/logs` as suspect and read the trajectory.

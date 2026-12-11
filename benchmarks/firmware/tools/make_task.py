@@ -95,7 +95,7 @@ def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -
     is uploaded only after the agent finished, so nothing the agent does in /app can change it."""
     names = [
         f
-        for f in git(clone, "ls-tree", "-r", "--name-only", base).splitlines()
+        for f in git(clone, "ls-tree", "-r", "-z", "--name-only", base).split("\0")[:-1]
         if any(re.search(p, f) for p in test_re)
     ]
     with gzip.GzipFile(target, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
