@@ -1,0 +1,22 @@
+name: firmware-uboot
+title: Boot firmware repository tasks (U-Boot sandbox)
+domain: bios
+coverage: proxy
+level: agent
+status: available
+dataset: configs/datasets/firmware-uboot.yaml
+license: GPL-2.0-or-later
+verification: U-Boot sandbox `ut` suites (sandbox_defconfig build, one process per suite) in a container; fail-to-pass and pass-to-pass per test
+notes: >-
+  3 tasks from public U-Boot history (lmb allocation limit, UBI static-volume last-LEB size, UBI VID header
+  data_size), commit dates 2026-11. Covered: source-level fixes that a sandbox unit test can observe. Not covered:
+  real boards, SPL, boot flows (bootstd suites abort on this host), hardware drivers. Source is GPL-2.0-or-later
+  and is fetched by sha256 at image build, never committed.
+profiles:
+  smoke: [u-boot__u-boot-c1958b5f, u-boot__u-boot-fa836529]
+  quick: [u-boot__u-boot-c1958b5f, u-boot__u-boot-fa836529, u-boot__u-boot-fc4faedf]
+  full: all
+hashes:
+  smoke: sha256:7f0064167e6ba0c31c6e7b76790c0363ce982264ece1435f255755b0497dc1f8
+  quick: sha256:5ebc6bbab7766650e1f710360c988af940ba0c45b4b254fcacfbada28d9afa7e
+  full: sha256:5ebc6bbab7766650e1f710360c988af940ba0c45b4b254fcacfbada28d9afa7e

@@ -133,3 +133,47 @@ name it).
 U-Boot sandbox: `verify_uboot.py` and the `uboot-sandbox` stack are drafted. `sandbox_defconfig` builds in about
 a minute, but `ut all` aborts in the bootdev and bootflow suites on this host (dlmalloc assertion), so only
 per-suite `ut <suite>` runs are usable and no U-Boot task is admitted yet.
+
+Residual risk (coreboot and U-Boot): the root `Makefile`, `Makefile.mk` and everything under `src/` (or `lib/`,
+`drivers/`) are agent-controlled and are built into the test binaries, so a solution could add a stand-in test
+binary that writes a forged cmocka XML report or `ut` output. Only `tests/` (coreboot, plus the cmocka
+submodule) or `test/` and `include/test/` (U-Boot) are restored. The verdicts are read from files and process
+output the binaries produce, so this is a proxy, not a sandboxed grader. Controls: `tools/tamper_control.sh`
+(emptied test files score 0.0), `tools/mutation_control.sh` (a deliberately wrong fix that satisfies the
+fail-to-pass tests must still score 0.0 through pass-to-pass; recorded for coreboot-ef8bad34, coreboot-078a5a0e
+and u-boot-c1958b5f), and a generator guard that refuses to write a task whose `config.json` pass_to_pass differs
+from `p2p.txt`.
+
+## Stability (oracle x3, nop x1, Harbor 0.27.0, n_concurrent 2, 8 CPUs)
+
+| dataset | tasks | oracle runs | oracle result | wall time per oracle run | nop |
+| --- | --- | --- | --- | --- | --- |
+| firmware-bios (edk2) | 8 | 3 | 8/8 each, no flaky task | 143-146 s | 0/8 |
+| firmware-coreboot | 4 | 3 | 4/4 each, no flaky task | 38-40 s | 0/4 |
+| firmware-uboot | 3 | 3 | 3/3 each, no flaky task | 129-133 s | 0/3 |
+
+Pass-to-pass lists come from three runs of the gold tree (intersection). The U-Boot `dm` suite has about 18 tests
+that fail on this host (they need disk images that the Python test harness creates); they fail in every run and so
+are in neither list. U-Boot `ut all` aborts in the bootdev/bootflow suites, so the verifier runs one `ut <suite>`
+per configured suite (`lib`, `dm`); the bootstd suites are not used.
+
+## U-Boot sandbox (GPL-2.0-or-later)
+
+Three tasks (stack `uboot-sandbox`, verifier `tools/verify_uboot.py`): lmb allocation limit, UBI last-LEB size of
+static volumes, UBI VID header `data_size`; all 2026-11, contamination low. Rejected: `3158b8443` (SPL FIT test only
+runs in an SPL build), `7cf8ccaf7` (the bootstd suite aborts on this host), `3d09ec64e` and `c3c81951f` (not evaluated: the
+test diff only adjusts expected values or the test itself), `300cdfa08` (not evaluated).
+
+## edk2 candidates not admitted in this round
+
+BaseLib, BasePeCoffLib, UefiLib and the variable drivers (`aedcaa3d`, `c95233b8`, `6278bbb8`, `f4243d57`,
+`f24679c8`, `741ef9ce`, `0049ac17`): the upstream fix commits carry no host test and no later commit adds one, so
+a hidden test would have to be written by us; skipped.
+
+## What a ~20-task quick profile would still need
+
+- 8 to 10 more low/medium-risk tasks across more areas: edk2 has 6 eligible today, coreboot 3, U-Boot 3 (12 total).
+- U-Boot tasks outside `lib` and `dm` (needs the bootstd suite to run stably on this host, or an SPL build).
+- coreboot tasks beyond `tests/` unit tests (for example the AMD openSIL tests need vendor sources that are not in
+  the archive).
+- Fix-and-test pairs in edk2 BaseLib, PE/COFF, FV and variable code, as upstream adds host tests there.

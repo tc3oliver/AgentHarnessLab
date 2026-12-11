@@ -48,7 +48,7 @@ def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
 def restore(regexes: list[str], tarball: str) -> None:
     rx = [re.compile(p) for p in regexes]
     for root, dirs, files in os.walk(APP):
-        dirs[:] = [d for d in dirs if d not in (".git", "build")]
+        dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == APP and d == "build")]
         for name in files:
             rel = (Path(root) / name).relative_to(APP).as_posix()
             if any(r.search(rel) for r in rx):

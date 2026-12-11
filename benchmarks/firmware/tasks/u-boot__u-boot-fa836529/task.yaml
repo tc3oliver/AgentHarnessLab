@@ -1,0 +1,29 @@
+id: u-boot__u-boot-fa836529
+stack: uboot-sandbox
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: medium
+source:
+  repo: u-boot/u-boot
+  base_commit: 59d449d2b4e9f02e59aa2bb452c3ee823e2a2b49
+  gold_commit: fa836529140bc41e0c50412ee89320f6d54301db
+  archive_sha256: dfe255daca7411f8d451d96870e80851490c6c02ccbf22c3f6d4259f24a8b543
+  author_date: '2026-11-03'
+  license: GPL-2.0-or-later
+submodules: []
+test_paths:
+- ^test/
+- ^include/test/
+tests:
+  runner: uboot-ut
+  dsc: []
+  ut_commands: [dm]
+  fail_to_pass:
+    - "dm::ubi_static_last_leb_size"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800
