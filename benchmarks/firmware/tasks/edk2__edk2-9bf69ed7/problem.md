@@ -8,7 +8,7 @@ rejected with an error instead, for both IA_NA and IA_TA, including when the dec
 byte too large, while a declared length that exactly fits the buffer must keep being accepted.
 
 Fix the driver code (not the tests) so that over-declared lengths are rejected and every existing behaviour is
-kept. Host tests are GoogleTest binaries built with the EDK II build system: run `make -C BaseTools`, then
+kept. Rejected input must return `EFI_DEVICE_ERROR`. The header `Dhcp6Impl.h` also defines `DHCP6_MIN_SIZE_OF_IA_NA` as an unparenthesised sum, so it gives the wrong result when used inside a larger expression such as `X - DHCP6_MIN_SIZE_OF_IA_NA`; the tests use it that way, so make the definition safe. Host tests are GoogleTest binaries built with the EDK II build system: run `make -C BaseTools`, then
 `source edksetup.sh` and `build -p NetworkPkg/Test/NetworkPkgHostTest.dsc -a X64 -t GCC -b NOOPT`; the test
 executables are written under `Build/NetworkPkg/HostTest/NOOPT_GCC/X64/`. Submodules needed for the build are
 already present. Do not edit existing tests to make them pass.

@@ -41,7 +41,7 @@ DOCKERFILE = """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-      build-essential gcc g++ make nasm acpica-tools uuid-dev python3 git ca-certificates \\
+      {apt} \\
     && rm -rf /var/lib/apt/lists/*
 COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
@@ -69,7 +69,23 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     return git("diff", "--binary", base, gold, "--", *src), git("diff", "--binary", base, gold, "--", *tests)
 
 
-TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/"]
+TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/", r"^BaseTools/"]
+
+# Per-stack settings: apt packages, default submodules, trusted (restored) paths and the verifier script.
+STACKS = {
+    "edk2-host": {
+        "apt": "build-essential gcc g++ make nasm acpica-tools uuid-dev python3 git ca-certificates",
+        "submodules": DEFAULT_SUBMODULES,
+        "trusted": TRUSTED_PATHS,
+        "verify": "verify_edk2.py",
+    },
+    "coreboot-host": {
+        "apt": "build-essential gcc g++ make git ca-certificates python3 pkgconf libssl-dev cmake ninja-build meson bison flex libncurses-dev zlib1g-dev m4",
+        "submodules": ["3rdparty/vboot", "3rdparty/cmocka"],
+        "trusted": [r"^3rdparty/cmocka/"],
+        "verify": "verify_coreboot.py",
+    },
+}
 
 
 def write_pristine(
@@ -158,6 +174,7 @@ def main() -> None:
     a = ap.parse_args()
     meta = yaml.safe_load((a.task_dir / "task.yaml").read_text())
     src = meta["source"]
+    stack = STACKS[meta.get("stack", "edk2-host")]
     if a.fill_hash or not src.get("archive_sha256"):
         print("archive_sha256:", archive_sha256(src["repo"], src["base_commit"]))
         if a.fill_hash:
@@ -185,12 +202,18 @@ def main() -> None:
     subs = " \\\n".join(
         f"sub {p} {urls.get(p, url)} {sha};"
         for p, (url, sha) in (
-            (p, submodule(a.clone, src["base_commit"], p)) for p in meta.get("submodules", DEFAULT_SUBMODULES)
+            (p, submodule(a.clone, src["base_commit"], p))
+            for p in meta.get("submodules", stack["submodules"])
         )
     )
     (out / "environment" / "Dockerfile").write_text(
         DOCKERFILE.format(
-            ubuntu=UBUNTU, repo=src["repo"], base=src["base_commit"], sha256=src["archive_sha256"], subs=subs
+            ubuntu=UBUNTU,
+            apt=stack["apt"],
+            repo=src["repo"],
+            base=src["base_commit"],
+            sha256=src["archive_sha256"],
+            subs=subs,
         )
     )
     shutil.copy(HERE / "fetch_source_edk2.py", out / "environment" / "fetch_source.py")
@@ -204,7 +227,7 @@ def main() -> None:
             {
                 "dsc": meta["tests"]["dsc"],
                 "test_paths": meta["test_paths"],
-                "trusted_paths": meta.get("trusted_paths", TRUSTED_PATHS),
+                "trusted_paths": meta.get("trusted_paths", stack["trusted"]),
                 "no_werror": bool(meta["tests"].get("no_werror")),
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
@@ -213,12 +236,12 @@ def main() -> None:
         )
         + "\n"
     )
-    sub_paths = meta.get("submodules", DEFAULT_SUBMODULES)
+    sub_paths = meta.get("submodules", stack["submodules"])
     pins = {p: (urls.get(p, u), h) for p in sub_paths for u, h in [submodule(a.clone, src["base_commit"], p)]}
-    trusted = meta.get("trusted_paths", TRUSTED_PATHS)
+    trusted = meta.get("trusted_paths", stack["trusted"])
     write_pristine(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz", {})
     write_pristine(a.clone, src["base_commit"], trusted, out / "tests" / "base_trusted.tar.gz", pins)
-    shutil.copy(HERE / "verify_edk2.py", out / "tests" / "verify.py")
+    shutil.copy(HERE / stack["verify"], out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
     )

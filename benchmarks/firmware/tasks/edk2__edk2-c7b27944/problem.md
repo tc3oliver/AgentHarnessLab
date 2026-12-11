@@ -16,6 +16,6 @@ offset of `Event` inside `EFI_TCG2_EVENT`. If either addition overflows 32 bits,
 When the helper fails, the measurement must return `EFI_UNSUPPORTED` and must not allocate.
 
 Do not edit the tests. Host tests are built with the EDK II build system: run
-`make -C BaseTools EXTRA_OPTFLAGS=-Wno-error`, then `source edksetup.sh` and
+`make -C BaseTools/Source/C EXTRA_OPTFLAGS=-Wno-error CC="gcc -std=gnu17"`, then `source edksetup.sh` and
 `build -p SecurityPkg/Test/SecurityPkgHostTest.dsc -a X64 -t GCC -b NOOPT`; the executables are written under
 `Build/SecurityPkg/HostTest/NOOPT_GCC/X64/`. Submodules needed for the build are already present.

@@ -15,10 +15,10 @@ notes: >-
   services, interactions between drivers. Most tasks are bounds or overflow checks in network and MM code. Commit
   dates (2023-12 to 2026-11) and contamination risk per task are in benchmarks/firmware/README.md.
 profiles:
-  smoke: [edk2__edk2-9bf69ed7, edk2__edk2-ad45ea45]
-  quick: [edk2__edk2-9bf69ed7, edk2__edk2-2d7db606, edk2__edk2-ae61e336, edk2__edk2-c7b27944, edk2__edk2-ad45ea45]
+  smoke: [edk2__edk2-c76be9ac, edk2__edk2-046b1471]
+  quick: [edk2__edk2-9bf69ed7, edk2__edk2-c76be9ac, edk2__edk2-2d7db606, edk2__edk2-ae61e336, edk2__edk2-ad45ea45, edk2__edk2-046b1471]
   full: all
 hashes:
-  smoke: sha256:b292462c5db5dbefeb3358001ac4b0cef98f0892997840988fd1be37de650584
-  quick: sha256:c8d8130064bdf04d93709442463d0f9c193109175158fcf57c648327fae99aa5
-  full: sha256:9bafba6a966b8569f591ee1bfab008dd04b9a59efe6b65d101ebadd675d98deb
+  smoke: sha256:f5d1aa875e8a0164b8f23d5924c4c132ff90c450d7c3d7d3817c6f25a9236aca
+  quick: sha256:97822b908a5622847c7897162054f43614df5fe713539cc0cee799624c503e74
+  full: sha256:59c21f1c0dbb6c9b952fec7c0d084a294c03e5c3f6ddde1850f1d8fff635a04d

@@ -9,7 +9,7 @@ half of a register whose width is not a multiple of 4. The read must write exact
 buffer on the supervisor-call path, as the direct-access path already does, and return the same values as
 before.
 
-Fix the library code under `UefiCpuPkg/Library/MmSaveStateLib`.
+Fix the library code in `UefiCpuPkg/Library/MmSaveStateLib/AmdMmSaveState.c`. The unit test compiles that file on its own, with stubs only for `NeedSysCall()` and `SysCall()`, so keep the fix inside that file and call only functions it already uses. The test sources are supplied by the verifier and are not in the repository at this commit.
 Do not edit the tests. Host tests are built with the EDK II build system: run
 `make -C BaseTools/Source/C EXTRA_OPTFLAGS=-Wno-error CC="gcc -std=gnu17"`, then `source edksetup.sh` and
 `build -p UefiCpuPkg/Test/UefiCpuPkgHostTest.dsc -a X64 -t GCC -b NOOPT` (if a warning of the newer compiler stops the build in code you did not
