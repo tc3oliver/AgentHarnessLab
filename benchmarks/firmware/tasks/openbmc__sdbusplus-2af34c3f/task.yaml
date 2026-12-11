@@ -1,0 +1,19 @@
+id: openbmc__sdbusplus-2af34c3f
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language: [c++]
+difficulty_estimate: easy
+source:
+  repo: openbmc/sdbusplus
+  base_commit: 4f6bf06fb066e3aa278a558cb409875104673351
+  gold_commit: 2af34c3f50ff8488bfcddbfc394aaaaaabf2e00d
+  archive_sha256: 2b4b0d46fe6acb28ec46e9855500f9a6b17758fc30d18ba9a004ec1bad37ac17
+  author_date: "2026-08-06"
+  license: Apache-2.0
+test_paths: ["^test/"]
+tests:
+  runner: gtest
+  fail_to_pass:
+    - "test-message_types::MessageTypes.ObjectPathOperatorSlashEqual"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 900}

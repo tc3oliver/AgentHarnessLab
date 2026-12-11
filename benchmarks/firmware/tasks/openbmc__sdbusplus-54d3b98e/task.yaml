@@ -1,0 +1,19 @@
+id: openbmc__sdbusplus-54d3b98e
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language: [c++]
+difficulty_estimate: easy
+source:
+  repo: openbmc/sdbusplus
+  base_commit: aaa29af938f89d2241e73fa78401a229857f84cb
+  gold_commit: 54d3b98e3c0d3dfbdd68a23cffe4de039548f337
+  archive_sha256: 9a5561c537ef7e320264e6e156f5723135da9d35612f46c8c77b110f59da5965
+  author_date: "2026-06-16"
+  license: Apache-2.0
+test_paths: ["^test/"]
+tests:
+  runner: gtest
+  fail_to_pass:
+    - "test-exception_sdbus_error::SdBusError.BasicError"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 900}

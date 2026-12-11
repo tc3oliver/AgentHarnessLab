@@ -1,0 +1,19 @@
+id: openbmc__sdbusplus-3b20e0a9
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language: [c++]
+difficulty_estimate: easy
+source:
+  repo: openbmc/sdbusplus
+  base_commit: 01f5f88a1c47e7ebbd52bf810f36c78f554e98f3
+  gold_commit: 3b20e0a917c7bb130ad194e28142baafbf47778b
+  archive_sha256: 86cdbf65f30735f8a68c981a71e709e9277f7ce8cf0e064ed353340ebf4ccdc2
+  author_date: "2026-06-12"
+  license: Apache-2.0
+test_paths: ["^test/"]
+tests:
+  runner: gtest
+  fail_to_pass:
+    - "test-aserver-invalid-enum::AServerInvalidEnum.CheckMethodCallThrows"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 900}

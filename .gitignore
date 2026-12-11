@@ -43,3 +43,6 @@ credentials*.json
 # Host-specific operations notes and the public-info denylist: local only, never committed
 /docs/local/
 *.local.md
+
+# Generated firmware tasks (benchmarks/firmware/tools/make_task.py)
+/benchmarks/firmware/generated/
