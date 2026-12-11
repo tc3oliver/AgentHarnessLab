@@ -14,6 +14,13 @@ Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of w
 | Fail-to-pass discovery | `tools/discover_f2p.sh` |
 | Pass-to-pass derivation (3 runs, flaky suites drop out) | `tools/derive_p2p.sh` |
 | Verifier | `tools/verify.py` (copied into each task) |
+| EDK II (BIOS/UEFI) variant | `tools/make_edk2_task.py`, `tools/verify_edk2.py`, `tools/discover_edk2.sh`, `tools/fetch_source_edk2.py`; `derive_p2p.sh` is reused. Generated into `generated/bios-tasks/` |
+
+EDK II tasks (`stack: edk2-host`): the image holds the base-commit archive plus the git submodules the host DSC
+needs (pinned by gitlink commit), `gcc`, `nasm`, `iasl`. The verifier builds BaseTools and the task's host-test
+DSC (`-b NOOPT`, built with AddressSanitizer) and runs every GoogleTest case in its own process, so an ASan abort
+fails only that case. Test ids are `binary::Suite.Case`. Leak detection is off (`detect_leaks=0`); cmocka-based
+`UnitTest/*.c` binaries are not run.
 
 Upstream source is never stored here; the image downloads the base-commit archive and checks its sha256. The
 gold commit is not in the image. Upstream licences: OpenBMC repositories Apache-2.0, EDK II BSD-2-Clause-Patent.
