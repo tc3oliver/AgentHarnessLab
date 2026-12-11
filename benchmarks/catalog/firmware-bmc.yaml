@@ -3,6 +3,16 @@ title: BMC / OpenBMC repository tasks
 domain: bmc
 coverage: direct
 level: agent
-status: planned
+status: available
+dataset: configs/datasets/firmware-bmc.yaml
+license: Apache-2.0
 verification: Per-repository unit tests (meson/gtest) in a container; fail-to-pass and pass-to-pass
-notes: Built from public OpenBMC history. See docs/reports/firmware-benchmark-feasibility.md.
+notes: 7 sdbusplus tasks from public OpenBMC history (oracle 7/7, nop 0/7 on Harbor 0.27.0). One repository only; unit tests, not hardware. See docs/reports/firmware-benchmark-feasibility.md.
+profiles:
+  smoke: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f]
+  quick: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f, openbmc__sdbusplus-108194c9, openbmc__sdbusplus-2419ea22]
+  full: all
+hashes:
+  smoke: sha256:44ad10deb5d43abfdd6a7343cafebb8981cc98082e77178488a69da90ccb91c2
+  quick: sha256:cc9c7a01330d183edbd81a6906af28119ec01813d55aa7d566f12cb18e1ecf18
+  full: sha256:dd87ef3ff7b386d853aa8f66ead6b67c71aff3165c734cc3a7b6159b0235b26e
