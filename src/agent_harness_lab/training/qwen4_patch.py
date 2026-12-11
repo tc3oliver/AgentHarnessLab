@@ -4,11 +4,11 @@ Qwen4's full-attention layers select at most `indexer_budget` tokens per query w
 Tree packing runs attention through a varlen FlashAttention call that takes neither a mask nor indices, along
 each sample's own tree path. Patches:
 
-- skip the indexer in a tree-packed forward, so those layers attend densely over their whole causal path. The
-  attention function ignores the mask and the indices anyway; left to run, the indexer scores the packed row
-  as one sequence (tens of GB of work at 32k) for nothing. Below the budget (2048 tokens) sparse and dense
-  attention are the same function; above it the dense one differs from the engine's sparse one by a measured
-  bias;
+- skip the indexer in a tree-packed forward (it carries `tree_kv_index`), so those layers attend densely over
+  their whole causal path. The attention function ignores the mask and the indices anyway; left to run, the
+  indexer scores the packed row as one sequence (tens of GB of work at 32k) for nothing. Below the budget
+  (2048 tokens) sparse and dense attention are the same function; above it the dense one differs from the
+  engine's sparse one by a measured bias;
 - run the per-layer-embedding (PLE) short convolution along each sample's tree path with its dilation. TRL's
   tree convolution takes no dilation (it lands in its `**tree` keywords and is dropped), which would silently
   convolve neighbouring tokens instead of every third one;
@@ -27,6 +27,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _APPLIED = False
+_ORIGINALS: list[tuple[Any, str, Any]] = []
 LOG_EVERY = 200
 """One log line per this many PLE forwards (one per micro-batch; gradient checkpointing repeats it)."""
 
@@ -65,19 +66,20 @@ class Stats:
 def tree_conv_sources(cu_seqlens: Any, parents: Any, n_tokens: int, width: int, dilation: int = 1) -> Any:
     """For each token the packed positions of its `width` taps `0, d, 2d, ...` back along its root path.
 
-    -1 marks a tap before the root. `cu_seqlens` are the segment offsets of the packed row; `parents[i]` is
-    the segment that segment `i` continues (-1 for a root). With `dilation=1` this is the table TRL's
-    `tree_causal_conv1d` builds.
+    -1 marks a tap before the root, and every tap but the first of a padding token past `cu_seqlens[-1]`.
+    `cu_seqlens` are the segment offsets of the packed row; `parents[i]` is the segment that segment `i`
+    continues (-1 for a root). With `dilation=1` this is the table TRL's `tree_causal_conv1d` builds.
     """
     import torch
 
     cu_seqlens = cu_seqlens.long()
     parents = parents.long()
     tokens = torch.arange(n_tokens, device=cu_seqlens.device)
-    segment = torch.arange(parents.numel(), device=tokens.device).repeat_interleave(
-        cu_seqlens[1:] - cu_seqlens[:-1], output_size=n_tokens
-    )
-    previous = torch.where(tokens == cu_seqlens[segment], cu_seqlens[parents + 1][segment] - 1, tokens - 1)
+    # The row may be longer than its segments (padding at the end): those tokens only see themselves.
+    segment = torch.searchsorted(cu_seqlens[1:], tokens, right=True).clamp(max=parents.numel() - 1)
+    root_step = cu_seqlens[parents + 1][segment] - 1
+    previous = torch.where(tokens == cu_seqlens[segment], root_step, tokens - 1)
+    previous = torch.where(tokens < cu_seqlens[-1], previous, -1)
     taps = [tokens]
     for _ in range(width - 1):
         source = taps[-1]
@@ -107,7 +109,7 @@ def tree_causal_conv1d_dilated(
 
 def _skip_indexer(original):
     def forward(self, *args, **kwargs):
-        if "tree_kv_index" in kwargs or kwargs.get("attention_mask") is None:
+        if "tree_kv_index" in kwargs:
             return None  # tree packing: the attention function walks each sample's own path, dense
         return original(self, *args, **kwargs)
 
@@ -150,6 +152,50 @@ def _counted_ngrams(original):
     return forward
 
 
+_TEXT_CONFIGS: list[tuple[Any, list[str]]] = []
+
+
+def model_init_kwargs(config: Any) -> dict[str, Any]:
+    """`from_pretrained` keywords for a checkpoint's `config.json` (a mapping): an FP8 checkpoint is
+    dequantized to bf16 on load, since the LoRA trains on bf16 weights; a bf16 checkpoint needs nothing."""
+    if config.get("quantization_config"):
+        fp8 = {"quant_method": "fp8", "dequantize": True, "weight_block_size": [128, 128]}
+        return {"quantization_config": fp8}
+    return {}
+
+
+def with_tree_layer_types(create_model: Any) -> Any:
+    """Wrap TRL's `create_model_from_path` so the text config names full attention as TRL knows it.
+
+    transformers spells the full-attention layers of Qwen4 `indexed_attention`; TRL's tree-packing check
+    accepts only `full_attention`, `sliding_attention`, `moe`, `mlp` besides the recurrent type and refuses
+    the model. The layers are the same, so the config is rewritten for the trainer's construction and put
+    back by `restore_layer_types()` right after it.
+    """
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        model = create_model(*args, **kwargs)
+        text = model.config.get_text_config()
+        _TEXT_CONFIGS.append((text, list(text.layer_types)))
+        text.layer_types = ["full_attention" if t == "indexed_attention" else t for t in text.layer_types]
+        return model
+
+    return create
+
+
+def restore_layer_types() -> None:
+    """Undo `with_tree_layer_types` on the configs it changed."""
+    while _TEXT_CONFIGS:
+        text, original = _TEXT_CONFIGS.pop()
+        text.layer_types = original
+
+
+def _patch(owner: Any, name: str, wrap: Any) -> None:
+    original = getattr(owner, name)
+    _ORIGINALS.append((owner, name, original))
+    setattr(owner, name, wrap(original))
+
+
 def apply() -> None:
     """Patch `transformers`' Qwen4 modeling for tree-packed training; safe to call twice."""
     global _APPLIED
@@ -157,10 +203,18 @@ def apply() -> None:
         return
     from transformers.models.qwen4_moe import modeling_qwen4_moe as modeling
 
-    modeling.Qwen4MoeTextQSAIndexer.forward = _skip_indexer(modeling.Qwen4MoeTextQSAIndexer.forward)
-    modeling.build_attention_mask_from_topk = _topk_mask(modeling.build_attention_mask_from_topk)
-    modeling.Qwen4MoeTextPLELayer._short_conv = _tree_short_conv(modeling.Qwen4MoeTextPLELayer._short_conv)
-    ngram = modeling.Qwen4MoeTextNGramEmbedding
-    ngram.forward = _counted_ngrams(ngram.forward)
+    _patch(modeling.Qwen4MoeTextQSAIndexer, "forward", _skip_indexer)
+    _patch(modeling, "build_attention_mask_from_topk", _topk_mask)
+    _patch(modeling.Qwen4MoeTextPLELayer, "_short_conv", _tree_short_conv)
+    _patch(modeling.Qwen4MoeTextNGramEmbedding, "forward", _counted_ngrams)
     _APPLIED = True
     logger.info("qwen4 tree-packing patches applied: dense attention, dilated PLE tree convolution")
+
+
+def restore() -> None:
+    """Undo `apply()` (tests)."""
+    global _APPLIED
+    while _ORIGINALS:
+        owner, name, original = _ORIGINALS.pop()
+        setattr(owner, name, original)
+    _APPLIED = False

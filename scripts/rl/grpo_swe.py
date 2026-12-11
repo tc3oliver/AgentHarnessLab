@@ -74,8 +74,11 @@ RUN, OVERRIDES = run1_from_env(os.environ)
 INIT_ADAPTER = init_adapter_from_env(
     os.environ
 )  # S3c: start from this LoRA (the reference Pi adapter), not from a fresh one
+MODEL_INIT_KWARGS = {}
 if RUN.model == QWEN4_MODEL:  # tree packing of Qwen4: dense attention, dilated PLE convolution (qwen4_patch)
     qwen4_patch.apply()
+    ag.create_model_from_path = qwen4_patch.with_tree_layer_types(ag.create_model_from_path)
+    MODEL_INIT_KWARGS = qwen4_patch.model_init_kwargs(json.load(open("/model/config.json")))
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
@@ -364,7 +367,11 @@ def main() -> None:
     config = AsyncGRPOConfig(
         output_dir=out,
         vllm_server_base_url=VLLM_URL,
-        trust_remote_code=RUN.trust_remote_code,
+        **(
+            {"trust_remote_code": True, "model_init_kwargs": MODEL_INIT_KWARGS}
+            if RUN.trust_remote_code
+            else {}
+        ),
         **RUN.trl_args(),
     )
     trainer = HarnessAsyncGRPOTrainer(
@@ -372,7 +379,9 @@ def main() -> None:
         harness_session_factory=factory,
         args=config,
         train_dataset=dataset,
-        processing_class=AutoTokenizer.from_pretrained("/model", trust_remote_code=RUN.trust_remote_code),
+        processing_class=AutoTokenizer.from_pretrained(
+            "/model", **({"trust_remote_code": True} if RUN.trust_remote_code else {})
+        ),
         rollout_reward_fn=verifier_reward,
         callbacks=[PlanStop(out, specs)],
         # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
@@ -381,6 +390,7 @@ def main() -> None:
             r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
         ),
     )
+    qwen4_patch.restore_layer_types()  # nothing to do for other models
 
     if INIT_ADAPTER:
         load_init_adapter(

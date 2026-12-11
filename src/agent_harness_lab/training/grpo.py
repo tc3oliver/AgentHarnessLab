@@ -42,8 +42,8 @@ def verifier_reward(outcome: Outcome) -> float | None:
 
 
 QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
-"""The second model the trainer accepts (`MODEL=...`): a 35B mixture of experts with 3B active parameters,
-trained with the dense approximation of its sparse attention (`agent_harness_lab.training.qwen4_patch`)."""
+"""The second model the trainer accepts (`AGENTLAB_MODEL=...`): a 35B mixture of experts with 3B active
+parameters, trained with the dense approximation of its sparse attention (`training.qwen4_patch`)."""
 QWEN4_LORA_TARGETS = (
     "self_attn.q_proj",
     "self_attn.k_proj",
@@ -132,7 +132,7 @@ class Run1:
             "temperature": self.temperature,
             "top_p": 1.0,
             "top_k": -1,
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": self.chat_template_kwargs(),
             "max_concurrent_rollouts": self.max_concurrent_rollouts,
             "max_staleness": self.max_staleness,
             "save_strategy": "steps",
@@ -147,6 +147,11 @@ class Run1:
             "seed": 0,
             "log_completions": False,
         }
+
+    def chat_template_kwargs(self) -> dict[str, Any]:
+        """The template switch that turns reasoning off, spelled as the engine's default is: Qwen3.8 takes
+        `enable_thinking`, Qwen4 `reasoning_effort` (the engine is started with `reasoning_effort: off`)."""
+        return {"reasoning_effort": "off"} if self.model == QWEN4_MODEL else {"enable_thinking": False}
 
     @property
     def soft_limit_s(self) -> int:
@@ -201,7 +206,7 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
                 overrides[field] = value
     changes: dict[str, Any] = dict(overrides)
     plan = replace(default, **changes)
-    model = environ.get("MODEL") or default.model
+    model = environ.get("AGENTLAB_MODEL") or default.model
     if model == QWEN4_MODEL:
         plan = replace(
             plan,
@@ -212,7 +217,7 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
             trust_remote_code=True,
         )
     elif model != default.model:
-        raise ValueError(f"MODEL must be {default.model} or {QWEN4_MODEL}, got {model}")
+        raise ValueError(f"AGENTLAB_MODEL must be {default.model} or {QWEN4_MODEL}, got {model}")
     return plan, overrides
 
 

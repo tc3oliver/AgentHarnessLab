@@ -15,7 +15,7 @@
 #   S3c: INIT_ADAPTER=<host directory of a LoRA> starts GRPO from that adapter (the reference Pi adapter) instead of a fresh one; it is mounted
 #   read-only at /init-adapter, checked against the plan (rank 32, alpha 64, the seven projections), loaded into the trainable adapter before step 1,
 #   and written to plan.json (path and sha1 of the weights). The engine then serves the same weights at step 0 as trl-policy-v1 (TRL's cold sync).
-#   MODEL=Qwen/Qwen4-35B-A3B trains Qwen4 (the plan's model, LoRA targets, 32768 tokens of context and the engine's arguments change;
+#   AGENTLAB_MODEL=Qwen/Qwen4-35B-A3B trains Qwen4 (the plan's model, LoRA targets, 32768 tokens of context and the engine's arguments change;
 #   see docs/RL_GUIDE.md): the trainer image of TRAINER_IMAGE (default: the transformers 5.27 image) and USE_HUB_KERNELS=NO. Unset: Qwen3.8-27B.
 # Environment: EXP (work directory; adapters go to $EXP/out), AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE, MODEL_DIR (the
 #   base model), OPENENV_ENVS_DIR (the `envs` directory of an OpenEnv checkout), TRAIN_RENDER (render node of the trainer's
@@ -28,7 +28,7 @@
 # vLLM must mount $EXP/out at /adapters (serve_vllm_rocm.sh with LORA_DIR=$EXP/out BRIDGE=0), so that the adapters
 # TRL writes under /adapters/OUTPUT_NAME can be loaded by path; the trainer mounts the same directory at the same path.
 set -u
-[ -z "${MODEL:-}" ] || export MODEL
+[ -z "${AGENTLAB_MODEL:-}" ] || export AGENTLAB_MODEL
 STAGED=$(cd "$1" && pwd); NAME_OUT=$2; MODE=${MODE:-train}
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../src" && pwd)
 if [ -z "${AGENTLAB_API_KEY:-}" ]; then AGENTLAB_API_KEY=$(cat "${AGENTLAB_API_KEY_FILE:?set AGENTLAB_API_KEY or AGENTLAB_API_KEY_FILE}"); fi
@@ -117,8 +117,8 @@ fi
 # It stays on the host network because vLLM listens on loopback; it needs no outbound access, which this does not
 # enforce (moving vLLM to an internal network is not done).
 IMAGE=agentlab-trainer:trl1.19.0-openenv0.14.0; MODEL_ENV=()
-if [ "${MODEL:-}" = Qwen/Qwen4-35B-A3B ]; then   # transformers >= 5.26 for qwen4_moe; its hub kernels are not fetched offline
-  IMAGE=${TRAINER_IMAGE:-agentlab-trainer:trl1.19.0-openenv0.14.0-tf5.27.0}; MODEL_ENV=(-e MODEL -e USE_HUB_KERNELS=NO)
+if [ "${AGENTLAB_MODEL:-}" = Qwen/Qwen4-35B-A3B ]; then   # transformers >= 5.26 for qwen4_moe; its hub kernels are not fetched offline
+  IMAGE=${TRAINER_IMAGE:-agentlab-trainer:trl1.19.0-openenv0.14.0-tf5.27.0}; MODEL_ENV=(-e AGENTLAB_MODEL -e USE_HUB_KERNELS=NO)
 fi
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" "${MODEL_ENV[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \

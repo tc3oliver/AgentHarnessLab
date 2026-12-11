@@ -296,7 +296,7 @@ many versions old.
 
 ## Training Qwen4-35B-A3B (dense approximation)
 
-Unverified end to end: no training step has run yet. `MODEL=Qwen/Qwen4-35B-A3B` switches `run_grpo_swe.sh`, `serve_openenv.sh` and `serve_vllm_rocm.sh`
+Unverified end to end: no training step has run yet. `AGENTLAB_MODEL=Qwen/Qwen4-35B-A3B` switches `run_grpo_swe.sh`, `serve_openenv.sh` and `serve_vllm_rocm.sh`
 to Qwen4-35B-A3B (a mixture of experts with 3B active parameters, 10 sparse-attention and 30 gated-DeltaNet layers); unset, everything stays as it was.
 
 - **Plan.** `Run1` with `model`, `lora_targets` (full-attention q/k/v/o, linear-attention `in_proj_qkv`/`in_proj_z`/`out_proj`, the shared expert's

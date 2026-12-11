@@ -12,8 +12,8 @@
 # never on a server that evaluation sandboxes reach directly. The monitoring proxy refuses these paths.
 # A training server (S0, S3 of docs/plans/swe-grpo-run1.md) also needs `--logprobs-mode processed_logprobs`: vLLM's default
 # is `raw_logprobs`, and the trainer's importance ratio assumes the processed ones. The full command is in docs/RL_GUIDE.md.
-# MODEL=Qwen/Qwen4-35B-A3B serves that model instead: the nightly image that loads it, its tool-call and reasoning parsers,
-# `--trust-remote-code` for its tokenizer, `--max-model-len 32768` (the training length) and AITER. Other MODEL values are refused.
+# AGENTLAB_MODEL=Qwen/Qwen4-35B-A3B serves that model instead: the nightly image that loads it, its tool-call and reasoning parsers,
+# `--trust-remote-code` for its tokenizer, `--max-model-len 32768` (the training length) and AITER. Other values are refused.
 set -euo pipefail
 : "${VLLM_API_KEY:?}" "${MODEL_DIR:?}" "${RENDER:?render node of an IDLE GPU, e.g. renderD128}"
 IMAGE=vllm/vllm-openai-rocm@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba
@@ -25,10 +25,10 @@ ENGINE_ENV=(); MODEL_ARGS=(
   --default-chat-template-kwargs '{"enable_thinking": false}'
   --override-generation-config '{"temperature": 0.8, "top_p": 1.0}'
 )
-case "${MODEL:-$SERVED}" in
+case "${AGENTLAB_MODEL:-$SERVED}" in
   "$SERVED") ;;
   Qwen/Qwen4-35B-A3B)
-    IMAGE=vllm/vllm-openai-rocm:nightly-899943466f2da961fc8b31da38a951547966b749
+    IMAGE=vllm/vllm-openai-rocm@sha256:ae33d5e7466ab2ca373570f3b81bf6555272dddf74b650e965611e435ea897a3  # nightly-899943466f2d
     SERVED=Qwen/Qwen4-35B-A3B
     ENGINE_ENV=(-e VLLM_ROCM_USE_AITER=1)
     MODEL_ARGS=(
@@ -36,7 +36,7 @@ case "${MODEL:-$SERVED}" in
       --enable-auto-tool-choice --tool-call-parser qwen4 --reasoning-parser qwen4
       --default-chat-template-kwargs '{"reasoning_effort": "off"}'
     );;
-  *) echo "MODEL ${MODEL:-} is not served by this script (Qwen/Qwen3.8-27B or Qwen/Qwen4-35B-A3B)" >&2; exit 2;;
+  *) echo "AGENTLAB_MODEL ${AGENTLAB_MODEL:-} is not served by this script (Qwen/Qwen3.8-27B or Qwen/Qwen4-35B-A3B)" >&2; exit 2;;
 esac
 bus=$(basename "$(readlink -f "/sys/class/drm/$RENDER/device")")
 busy=$(cat "/sys/bus/pci/devices/$bus/mem_info_vram_used")
