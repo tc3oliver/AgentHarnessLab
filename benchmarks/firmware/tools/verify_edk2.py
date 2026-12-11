@@ -10,8 +10,10 @@ import os
 import re
 import subprocess
 import tarfile
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from xml.etree import ElementTree
 
 APP = Path("/app")
 CONFIG = json.loads(Path("/tests/config.json").read_text())
@@ -29,11 +31,31 @@ def finish(reward: float, stage: str, **extra: object) -> None:
 
 
 def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["bash", "-c", cmd], cwd=APP, capture_output=True, text=True, timeout=timeout, check=False, env=ENV
-    )
+    try:
+        return subprocess.run(
+            ["bash", "-c", cmd],
+            cwd=APP,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=ENV,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
 
 
+# Test infrastructure the tests link against (UnitTestFrameworkPkg with its GoogleTest and cmocka submodules,
+# mocks) is restored first from /tests, so it cannot be rewritten to make a test pass.
+trusted_re = [re.compile(p) for p in CONFIG["trusted_paths"]]
+for root, dirs, files in os.walk(APP):
+    dirs[:] = [d for d in dirs if d not in (".git", "Build", "Conf")]
+    for name in files:
+        rel = (Path(root) / name).relative_to(APP).as_posix()
+        if any(rx.search(rel) for rx in trusted_re):
+            (APP / rel).unlink()
+with tarfile.open("/tests/base_trusted.tar.gz") as pristine:
+    pristine.extractall(APP, filter="data")
 # Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the agent's
 # image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
@@ -67,28 +89,45 @@ binaries = sorted(
 )
 
 
+def cmocka_results(binary: Path, xml: Path) -> dict[str, str]:
+    """Per-test results from the XML file cmocka writes itself; stdout lines are not trusted."""
+    try:  # one <testsuites> document is appended per suite, so wrap them
+        text = re.sub(r"<\?xml[^>]*\?>", "", xml.read_text(errors="replace"))
+        root = ElementTree.fromstring(f"<all>{text}</all>")  # noqa: S314
+    except (OSError, ElementTree.ParseError):
+        return {}
+    out: dict[str, str] = {}
+    for case in root.iter("testcase"):
+        name = f"{binary.name}::{case.get('name', '').strip()}"
+        bad = (
+            case.find("failure") is not None
+            or case.find("error") is not None
+            or case.find("skipped") is not None
+        )
+        out[name] = "FAIL" if bad or out.get(name) == "FAIL" else "OK"
+    return out
+
+
 def probe(binary: Path) -> tuple[list[str], dict[str, str]]:
     """GoogleTest binaries answer --gtest_list_tests with their cases. cmocka binaries (UnitTest framework)
-    ignore the flag and run all their tests once: read `[ RUN ]`/`[ OK ]`/`[ FAILED ]` lines from that run."""
-    try:
-        proc = subprocess.run(
-            [str(binary), "--gtest_list_tests"], cwd=APP, capture_output=True, text=True, env=ENV, timeout=300
-        )
-        out = proc.stdout
-    except subprocess.TimeoutExpired as exc:
-        out = (
-            (exc.stdout or b"").decode(errors="replace")
-            if isinstance(exc.stdout, bytes)
-            else exc.stdout or ""
-        )
-    if "[==========] Running" in out or "[ RUN      ]" in out:
-        cmocka: dict[str, str] = {}
-        for line in out.splitlines():
-            m = re.match(r"\[ +(OK|FAILED) +\] (.+)$", line)
-            if m and not re.match(r"\d+ test\(s\)", m.group(2)):
-                name = f"{binary.name}::{m.group(2).strip()}"
-                cmocka[name] = "FAIL" if m.group(1) == "FAILED" or cmocka.get(name) == "FAIL" else "OK"
-        return [], cmocka
+    ignore the flag and run all their tests once: read the XML report they write for that run."""
+    with tempfile.TemporaryDirectory() as tmp:
+        xml = Path(tmp) / "cmocka.xml"
+        env = {**ENV, "CMOCKA_MESSAGE_OUTPUT": "XML", "CMOCKA_XML_FILE": str(xml)}
+        try:
+            proc = subprocess.run(
+                [str(binary), "--gtest_list_tests"],
+                cwd=APP,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=300,
+            )
+            out = proc.stdout
+        except subprocess.TimeoutExpired:
+            return [], {}
+        if xml.exists():  # only cmocka honours CMOCKA_XML_FILE
+            return [], cmocka_results(binary, xml)
     cases, suite = [], ""
     for line in out.splitlines():
         if not line.strip() or line.startswith("Running main"):
@@ -102,20 +141,34 @@ def probe(binary: Path) -> tuple[list[str], dict[str, str]]:
 
 
 def run_case(item: tuple[Path, str]) -> tuple[str, str]:
+    """One GoogleTest case in its own process; the verdict comes from gtest's JSON report, not from stdout."""
     binary, case = item
     key = f"{binary.name}::{case}"
-    try:
-        proc = subprocess.run(
-            [str(binary), f"--gtest_filter={case}"],
-            cwd=APP,
-            capture_output=True,
-            text=True,
-            env=ENV,
-            timeout=120,
-        )
-    except subprocess.TimeoutExpired:
-        return key, "FAIL"
-    return key, "OK" if proc.returncode == 0 and "[  PASSED  ] 1 test" in proc.stdout else "FAIL"
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "report.json"
+        try:
+            proc = subprocess.run(
+                [str(binary), f"--gtest_filter={case}", f"--gtest_output=json:{report}"],
+                cwd=APP,
+                capture_output=True,
+                text=True,
+                env=ENV,
+                timeout=120,
+            )
+            data = json.loads(report.read_text())
+            tests = [t for s in data["testsuites"] for t in s["testsuite"]]
+        except (subprocess.TimeoutExpired, OSError, ValueError, KeyError):
+            return key, "FAIL"
+    ok = (
+        proc.returncode == 0
+        and data.get("tests") == 1
+        and data.get("failures") == 0
+        and data.get("errors") == 0
+        and len(tests) == 1
+        and tests[0].get("result") == "COMPLETED"
+        and not tests[0].get("failures")
+    )
+    return key, "OK" if ok else "FAIL"
 
 
 probed = {b: probe(b) for b in binaries}
