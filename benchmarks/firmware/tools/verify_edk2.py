@@ -75,6 +75,9 @@ if (
     r := run('make -C BaseTools/Source/C -j8 EXTRA_OPTFLAGS=-Wno-error CC="gcc -std=gnu17"', 900)
 ).returncode != 0:
     finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
+run(
+    "rm -rf Conf/.cache; rm -f Conf/*.txt", 60
+)  # edksetup regenerates them from the restored BaseTools templates
 for dsc in CONFIG["dsc"]:
     # Old trees trip warnings of newer compilers; `no_werror` drops -Werror from the toolchain flags only.
     relax = " && sed -i 's/ -Werror//g' Conf/tools_def.txt" if CONFIG.get("no_werror") else ""

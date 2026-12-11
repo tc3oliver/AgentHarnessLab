@@ -10,9 +10,9 @@ Make the driver reject such buffers with `EFI_INVALID_PARAMETER` when a length a
 for valid buffers.
 
 Fix the driver under `StandaloneMmPkg/Drivers/MmCommunicationDxe`.
-Do not edit the tests. Host tests are built with the EDK II build system: run
-`make -C BaseTools/Source/C EXTRA_OPTFLAGS=-Wno-error CC="gcc -std=gnu17"`, then `source edksetup.sh` and
-`build -p StandaloneMmPkg/Test/StandaloneMmPkgHostTest.dsc -a X64 -t GCC -b NOOPT` (if a warning of the newer compiler stops the build in code you did not
-touch, remove ` -Werror` from `Conf/tools_def.txt`); the executables are written under
-`Build/StandaloneMmPkg/HostTest/NOOPT_GCC/X64/` and are built with AddressSanitizer. Submodules needed for the build are
-already present.
+Do not edit the tests. The host-test DSC and test sources for this driver are supplied by the verifier; they are
+not in the repository at this commit, so they cannot be run locally first. You can still build the existing host
+tests for other packages to check the toolchain: run `make -C BaseTools/Source/C EXTRA_OPTFLAGS=-Wno-error
+CC="gcc -std=gnu17"`, then `source edksetup.sh` and
+`build -p MdePkg/Test/MdePkgHostTest.dsc -a X64 -t GCC -b NOOPT`. The tests are built with AddressSanitizer.
+Submodules needed for the build are already present.

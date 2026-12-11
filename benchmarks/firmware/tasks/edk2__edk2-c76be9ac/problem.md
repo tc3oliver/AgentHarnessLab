@@ -9,7 +9,7 @@ field separator. Such root paths must be rejected with `EFI_INVALID_PARAMETER`, 
 the option data, while a well-formed root path (including a DNS server name) must keep parsing to the same
 configuration as before.
 
-Fix the driver code (not the tests). Host tests are GoogleTest binaries built with the EDK II build system:
+Fix the driver code (not the tests). The tests link `IScsiDhcp6.c` with only three small stubs, so do not introduce new external symbols. Host tests are GoogleTest binaries built with the EDK II build system:
 run `make -C BaseTools`, then `source edksetup.sh` and
 `build -p NetworkPkg/Test/NetworkPkgHostTest.dsc -a X64 -t GCC -b NOOPT`; the test executables are written
 under `Build/NetworkPkg/HostTest/NOOPT_GCC/X64/`. Submodules needed for the build are already present. Do not

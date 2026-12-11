@@ -19,8 +19,18 @@ Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of w
 EDK II tasks (`stack: edk2-host`): the image holds the base-commit archive plus the git submodules the host DSC
 needs (pinned by gitlink commit), `gcc`, `nasm`, `iasl`. The verifier builds BaseTools and the task's host-test
 DSC (`-b NOOPT`, built with AddressSanitizer) and runs every GoogleTest case in its own process, so an ASan abort
-fails only that case. Test ids are `binary::Suite.Case`. Leak detection is off (`detect_leaks=0`); cmocka-based
-`UnitTest/*.c` binaries are not run.
+fails only that case. Test ids are `binary::Suite.Case`. Leak detection is off (`detect_leaks=0`). cmocka-based
+binaries (UnitTest framework) are run once and read from the XML report cmocka writes.
+
+Generate an EDK II task (needs a blobless clone of tianocore/edk2 for the patches and submodule pins):
+
+```bash
+python tools/make_edk2_task.py tasks/<id> --clone <edk2-clone> --fill-hash   # once: pin the archive sha256
+python tools/make_edk2_task.py tasks/<id> --clone <edk2-clone> --out generated/bios-tasks
+tools/discover_edk2.sh generated/bios-tasks/<id>   # fail-to-pass candidates
+tools/derive_p2p.sh generated/bios-tasks/<id> 3    # pass-to-pass from 3 runs, flaky cases drop out
+tools/tamper_control.sh generated/bios-tasks/<id>  # emptied tests and headers must not survive
+```
 
 Upstream source is never stored here; the image downloads the base-commit archive and checks its sha256. The
 gold commit is not in the image. Upstream licences: OpenBMC repositories Apache-2.0, EDK II BSD-2-Clause-Patent.
@@ -84,9 +94,17 @@ tests need new symbols; `problem.md` names them.
 | `0223bdd4` | graded | 1 fails at run time |
 
 Grading integrity: before `test.patch`, the verifier restores `UnitTestFrameworkPkg` (with the GoogleTest, cmocka
-and subhook submodules) and `MdePkg/Test` from `tests/base_trusted.tar.gz`, then every file under `test_paths` from
+and subhook submodules) `MdePkg/Test` and `BaseTools` (build tools and `tools_def` templates; `Conf/*.txt` is regenerated) from
+`tests/base_trusted.tar.gz`, then every file under `test_paths` from
 `tests/base_tests.tar.gz`. GoogleTest cases are judged from gtest's JSON report and cmocka cases from the XML
 file cmocka writes, never from stdout; a timeout anywhere gives reward 0 with `details.json`.
+
+Threat model, edk2: the verifier trusts the restored framework, tests and toolchain. The code under test is the only
+agent-controlled code that runs inside the test processes, so it can still corrupt its own process (for example write
+a forged report): verdicts are read from gtest JSON and cmocka XML written through restored code, not from stdout,
+which closes the simple forgery but is not a sandbox. Quick profile rule: only tasks with contamination `low` or
+`medium`, spread over distinct areas; smoke is the two easiest `low` tasks in different areas. The rule does not use
+any baseline outcome.
 
 Licences: the task images contain third-party submodules (OpenSSL, mbedTLS, cmocka, GoogleTest, subhook, brotli,
 MIPI SyS-T) under their own licences, fetched at build time by pinned commit. None is committed here.
