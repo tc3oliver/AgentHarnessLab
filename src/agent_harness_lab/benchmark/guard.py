@@ -65,10 +65,25 @@ def _mode(manifest: Manifest) -> str:
 
 def _show(value: Any) -> str:
     text = str(value)
-    return text if len(text) <= 80 else text[:77] + "..."
+    return text if len(text) <= 300 else text[:297] + "..."
+
+
+def _changed(a: Any, b: Any) -> tuple[Any, Any]:
+    """Only what differs: the differing keys of a mapping, the entries of a list that are on one side only,
+    and for lists of named mappings the differing keys of each name."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        keys = [k for k in a.keys() | b.keys() if a.get(k) != b.get(k)]
+        reduced = {k: _changed(a.get(k), b.get(k)) for k in sorted(keys, key=str)}
+        return {k: x for k, (x, _) in reduced.items()}, {k: y for k, (_, y) in reduced.items()}
+    if isinstance(a, list) and isinstance(b, list):
+        if all(isinstance(i, dict) and "name" in i for i in (*a, *b)):
+            return _changed({i["name"]: i for i in a}, {i["name"]: i for i in b})
+        return [i for i in a if i not in b], [i for i in b if i not in a]
+    return a, b
 
 
 def _diff(category: Category, key: str, a: Any, b: Any, *, expected: bool = False) -> Difference:
+    a, b = _changed(a, b)
     return Difference(category=category, key=key, base=_show(a), candidate=_show(b), expected=expected)
 
 

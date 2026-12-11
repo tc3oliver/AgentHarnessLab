@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from agent_harness_lab.reporting.writers import read_results
 
 class HistoryEntry(BaseModel):
     name: str
+    """The directory name: what `compare` resolves."""
     path: str
     model: str
     suite: str | None
@@ -29,15 +31,21 @@ class HistoryEntry(BaseModel):
 
 
 def history(
-    root: Path, *, suite: str | None = None, profile: str | None = None, model: str | None = None
+    root: Path,
+    *,
+    suite: str | None = None,
+    profile: str | None = None,
+    model: str | None = None,
+    warn: Callable[[str], None] = lambda _: None,
 ) -> list[HistoryEntry]:
     entries = []
     for path in sorted(root.glob(f"*/{MANIFEST_FILE}")):
         run_dir = path.parent
         try:
             manifest = Manifest.read(run_dir)
-        except RunError:
-            continue  # not a readable run; do not hide the others
+        except RunError as exc:
+            warn(f"skipped {run_dir.name}: {exc}")  # do not hide the other runs
+            continue
         info = manifest.benchmark
         if (suite and (info is None or info.suite != suite)) or (
             profile and (info is None or info.profile != profile)
@@ -47,12 +55,13 @@ def history(
             continue
         try:
             first = [r for r in read_results(run_dir) if r.attempt == 1 and r.outcome.graded]
-        except RunError:
+        except RunError as exc:
+            warn(f"{run_dir.name}: solve rate unknown: {exc}")
             first = []
         solved = sum(r.outcome is Outcome.SOLVED for r in first)
         entries.append(
             HistoryEntry(
-                name=manifest.name,
+                name=run_dir.name,
                 path=str(run_dir),
                 model=manifest.config.model.id,
                 suite=info.suite if info else None,
@@ -69,8 +78,10 @@ def history(
 
 
 def resolve_run(spec: str, root: Path) -> Path:
-    """A run directory, or the name of one under `root`."""
-    for candidate in (Path(spec), root / spec):
-        if (candidate / MANIFEST_FILE).is_file():
-            return candidate
-    raise RunError(f"'{spec}' is not a run directory and no run of that name is under {root}")
+    """The run named `spec` under `root`, or the directory `spec`. Both existing and different is an error."""
+    found = [c for c in (root / spec, Path(spec)) if (c / MANIFEST_FILE).is_file()]
+    if len(found) == 2 and found[0].resolve() != found[1].resolve():
+        raise RunError(f"'{spec}' is ambiguous: both {found[0]} and ./{spec} are runs; pass one as a path")
+    if not found:
+        raise RunError(f"'{spec}' is not a run directory and no run of that name is under {root}")
+    return found[0]

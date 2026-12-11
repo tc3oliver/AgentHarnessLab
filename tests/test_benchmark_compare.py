@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -182,3 +183,90 @@ def test_cli_compares_against_a_historical_run_and_refuses_a_mismatch(
     assert forced.exit_code == 0 and "NOT comparable" in forced.output
     hist = cli.invoke(app, ["benchmark", "history", "--runs", str(tmp_path), "--suite", "s"])
     assert hist.exit_code == 0 and "old" in hist.output and "33.3% of 3" in hist.output
+
+
+def test_a_difference_names_only_what_changed(tasks: Path, tmp_path: Path, config: EvalConfig) -> None:
+    other = EvalConfig.model_validate(
+        eval_dict(
+            tasks,
+            tmp_path,
+            harnesses=[{"name": "pi", "version": "2.0.0"}, {"name": "opencode", "version": "1.0.0"}],
+            inference={"backend": "mock", "sampling": {"temperature": 0.5}},
+        )
+    )
+    found = {d.key: d for d in verdict(manifest(config, "a"), manifest(other, "b")).differences}
+    assert "temperature" in found["sampling"].candidate and "top_p" not in found["sampling"].candidate
+    assert "2.0.0" in found["harnesses"].candidate and "opencode" not in found["harnesses"].candidate
+
+
+def test_resolve_run_prefers_the_runs_dir_and_refuses_an_ambiguous_name(
+    tmp_path: Path, config: EvalConfig, results: list[TrialResult], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs, cwd = tmp_path / "runs", tmp_path / "cwd"
+    cwd.mkdir()
+    save(runs, manifest(config, "x"), results)
+    monkeypatch.chdir(cwd)
+    assert resolve_run("x", runs) == runs / "x"
+    save(cwd, manifest(config, "x"), results)
+    with pytest.raises(RunError, match="ambiguous"):
+        resolve_run("x", runs)
+    assert resolve_run(str(runs / "x"), runs) == runs / "x"
+
+
+def test_history_names_the_directory_and_warns_about_unreadable_runs(
+    tmp_path: Path, config: EvalConfig, results: list[TrialResult]
+) -> None:
+    save(tmp_path, manifest(config, "ok"), results)
+    (tmp_path / "ok").rename(tmp_path / "renamed")
+    (tmp_path / "bad").mkdir()
+    (tmp_path / "bad" / "manifest.json").write_text("{")
+    save(tmp_path, manifest(config, "norows"), results)
+    (tmp_path / "norows" / RESULTS_FILE).unlink()
+    warnings: list[str] = []
+    rows = history(tmp_path, warn=warnings.append)
+    assert sorted(r.name for r in rows) == ["norows", "renamed"]
+    assert any("skipped bad" in w for w in warnings) and any("norows" in w for w in warnings)
+
+
+def test_unknown_outcome_is_unclassified() -> None:
+    odd = real("t", "failed").model_copy(update={"outcome": "something_new"})
+    assert classify_failure(odd) == "unclassified" and failure_counts([odd])["unclassified"] == 1
+
+
+def test_jsonl_lines_parse_and_allow_mismatch_is_visible_in_the_report(
+    tmp_path: Path, config: EvalConfig, tasks: Path, results: list[TrialResult]
+) -> None:
+    save(tmp_path, manifest(config, "old", info()), results)
+    odd = EvalConfig.model_validate(
+        eval_dict(tasks, tmp_path, inference={"backend": "mock", "sampling": {"temperature": 0.9}})
+    )
+    save(tmp_path, manifest(odd, "odd", info()), results)
+    out, lines = tmp_path / "r.md", tmp_path / "r.jsonl"
+    cli = CliRunner().invoke(
+        app,
+        [
+            "compare",
+            "old",
+            "odd",
+            "--runs",
+            str(tmp_path),
+            "--allow-mismatch",
+            "-o",
+            str(out),
+            "--jsonl",
+            str(lines),
+        ],
+    )
+    assert cli.exit_code == 0, cli.output
+    assert out.read_text().startswith("> **NOT directly comparable.**") and "temperature" in out.read_text()
+    records = [json.loads(line) for line in lines.read_text().splitlines()]
+    assert records[0]["type"] == "comparison" and records[0]["comparable"] is False
+    assert {r["type"] for r in records} <= {"comparison", "cell", "pair"} and len(records) > 1
+
+
+def test_a_manifest_without_mode_loads_as_unlabelled(config: EvalConfig) -> None:
+    data = json.loads(manifest(config, "a", info()).model_dump_json())
+    del data["benchmark"]["mode"]
+    old = Manifest.model_validate(data)
+    assert old.benchmark is not None and old.benchmark.mode is None
+    assert verdict(old, manifest(config, "b", info())).comparable

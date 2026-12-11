@@ -18,6 +18,9 @@ uv run agentlab benchmark run --suite general-coding --profile quick \
   --mode controlled --name my-model-quick --dry-run     # drop --dry-run to run
 ```
 
+The sandbox cannot reach `localhost` (`sandbox_network` defaults to `inference_only`). If the endpoint is
+local, add `--agent-base-url http://ADDRESS_REACHABLE_FROM_THE_SANDBOX:8000/v1`.
+
 Result: `runs/my-model-quick/` with `manifest.json`, `results.jsonl` (one line per trial) and `report.md`.
 
 `--mode` is a label you declare, never inferred:
@@ -35,12 +38,15 @@ uv run agentlab compare OLD_RUN_NAME my-model-quick                        # nam
 uv run agentlab compare OLD_RUN_NAME my-model-quick --jsonl cmp.jsonl -o cmp.md
 ```
 
-The past run is read from disk and is not run again. `--runs DIR` changes where names are looked up.
+Runs with no `--mode` label compare only with other unlabelled runs; a labelled run against an unlabelled one
+needs `--allow-mismatch`. A name is looked up under `--runs` first; if a directory of the same name also
+exists in the current directory, `compare` stops as ambiguous (pass a path such as `./NAME`). `history` prints
+the directory name, which is what `compare` resolves. The past run is read from disk and is not run again. `--runs DIR` changes where names are looked up.
 
 If the runs are not comparable, `compare` stops and lists each difference by kind (`suite`, `profile`,
 `benchmarks`, `tasks_hash`, `harness`, `config`, `mode`), for example
 `config: sampling: base {...} / candidate {...}`. `--allow-mismatch` compares anyway, with a warning that
-lists the same differences.
+lists the same differences and is repeated at the top of the `-o` report.
 
 ## What the report contains
 
