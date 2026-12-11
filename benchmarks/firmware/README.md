@@ -160,9 +160,10 @@ per configured suite (`lib`, `dm`); the bootstd suites are not used.
 ## U-Boot sandbox (GPL-2.0-or-later)
 
 Three tasks (stack `uboot-sandbox`, verifier `tools/verify_uboot.py`): lmb allocation limit, UBI last-LEB size of
-static volumes, UBI VID header `data_size`; all 2026-11, contamination low. Rejected: `3158b8443` (SPL FIT test only
-runs in an SPL build), `7cf8ccaf7` (the bootstd suite aborts on this host), `3d09ec64e` and `c3c81951f` (not evaluated: the
-test diff only adjusts expected values or the test itself), `300cdfa08` (not evaluated).
+static volumes, UBI VID header `data_size`; all 2026-11, contamination low. Not admitted. Observed: `7cf8ccaf7` (the bootstd suite aborts on this host, so its test cannot be graded
+reliably); `3158b8443` (its test is in the `image` suite, which lists no tests in the sandbox build, so it would
+need an SPL build). Not evaluated, no verdict on their quality: `3d09ec64e`, `c3c81951f` (from the diff stat, the
+test change adjusts expected values or the test itself) and `300cdfa08`.
 
 ## edk2 candidates not admitted in this round
 
