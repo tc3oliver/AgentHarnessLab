@@ -299,7 +299,9 @@ def benchmark_pin(
     entry = cat.benchmarks[benchmark]
     typer.echo("hashes:")
     for profile in entry.profiles:
-        config = DatasetConfig.model_validate(dataset_data(entry, profile, pinned=False))
+        config = DatasetConfig.model_validate(
+            dataset_data(entry, profile, pinned=False, root=cat.root.parent)
+        )
         loaded = DATASETS.get(config.source.type)().load(config)
         typer.echo(f"  {profile}: {tasks_hash(loaded.tasks)}")
 
@@ -355,7 +357,7 @@ def benchmark_run(
         raise ConfigError("--mode is `controlled` or `native`")
     cat = Catalog(catalog)
     selection = select(cat, suite, profile)
-    run_name = name or re.sub(r"[^A-Za-z0-9._-]", "-", f"{model}-{suite}-{profile}")
+    run_name = name or re.sub(r"[^A-Za-z0-9._-]", "-", f"{model}-{suite}-{profile}").lstrip("._-")
     sampling = {
         k: v
         for k, v in {

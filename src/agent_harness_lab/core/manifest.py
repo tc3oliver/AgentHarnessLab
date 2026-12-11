@@ -73,6 +73,10 @@ class BenchmarkInfo(BaseModel):
 
 
 class Manifest(BaseModel):
+    """`schema_version` stays 1 because every field added since is optional with a default: a newer reader
+    accepts an older manifest. An older reader rejects a newer one (`extra="forbid"`) rather than ignoring
+    fields it does not know. Add a field only with a default; bump `schema_version` for anything else."""
+
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
