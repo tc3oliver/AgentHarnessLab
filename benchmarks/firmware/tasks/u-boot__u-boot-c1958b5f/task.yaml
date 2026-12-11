@@ -1,0 +1,29 @@
+id: u-boot__u-boot-c1958b5f
+stack: uboot-sandbox
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: u-boot/u-boot
+  base_commit: b90afd02311b54393a5f7c9a815bb4cecb36b472
+  gold_commit: c1958b5f6cce03956d309ce422b5d9f819955d4a
+  archive_sha256: 098e437328c4ffe9029d98c7864f1b66e2c9f4addd5bca21f66c71232c0d2036
+  author_date: '2026-11-13'
+  license: GPL-2.0-or-later
+submodules: []
+test_paths:
+- ^test/
+- ^include/test/
+tests:
+  runner: uboot-ut
+  dsc: []
+  ut_commands: [lib]
+  fail_to_pass:
+    - "lib::lmb_alloc_max_underflow"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800
