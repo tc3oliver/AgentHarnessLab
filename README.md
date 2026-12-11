@@ -57,6 +57,21 @@ Pi and OpenCode against your own endpoint: [EVALUATION_GUIDE.md](docs/EVALUATION
 | `agentlab audit --train D.yaml --eval D.yaml` | look for train/evaluation leakage in local datasets |
 | `agentlab train -c FILE` | validate a training config, then exit with code 3: not implemented |
 
+## Benchmark any model
+
+A model needs only an id and an OpenAI-compatible endpoint. See [docs/quickstart.md](docs/quickstart.md).
+
+```bash
+uv run agentlab benchmark list
+uv run agentlab benchmark info --suite general-coding
+uv run agentlab benchmark run --suite general-coding --profile quick --model MODEL_ID \
+  --base-url http://HOST:8000/v1 --harness pi --mode controlled
+uv run agentlab benchmark history --suite general-coding
+uv run agentlab compare PAST_RUN_NAME NEW_RUN_NAME
+```
+
+`compare` refuses runs that differ in suite, profile, tasks, harness or configuration, and says which.
+
 ## Research questions
 
 1. Can one LoRA adapter improve Pi and OpenCode at the same time?

@@ -1,0 +1,123 @@
+"""Say exactly why two runs are or are not comparable. Built on `Manifest.comparability()`; no inference.
+
+A run is *controlled* when it was made with the same harness and configuration as the run it is compared
+with, and *native* when each model ran with its own recommended settings. The label is declared at run time
+(`benchmark run --mode`) and stored in the manifest. Controlled and native results are never mixed. For two
+native runs the sampling and serving settings may differ (that is the point of native); everything else must
+still match.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from agent_harness_lab.core.manifest import Manifest
+
+Category = Literal[
+    "simulated", "mode", "suite", "profile", "benchmarks", "tasks_hash", "dataset", "harness", "config"
+]
+
+_NATIVE_FREE = {"sampling", "server_args"}
+_BENCHMARK_KEYS: dict[str, Category] = {
+    "suite": "suite",
+    "suite_version": "suite",
+    "profile": "profile",
+    "benchmarks": "benchmarks",
+}
+
+
+class Difference(BaseModel):
+    category: Category
+    key: str
+    base: str
+    candidate: str
+    expected: bool = False
+    """True for a difference that native mode allows; it is shown but does not block."""
+
+    def line(self) -> str:
+        note = " (expected for native runs)" if self.expected else ""
+        return f"{self.category}: {self.key}: base {self.base} / candidate {self.candidate}{note}"
+
+
+class Verdict(BaseModel):
+    base_mode: str
+    candidate_mode: str
+    differences: list[Difference]
+
+    @property
+    def blocking(self) -> list[Difference]:
+        return [d for d in self.differences if not d.expected]
+
+    @property
+    def comparable(self) -> bool:
+        return not self.blocking
+
+    @property
+    def mode(self) -> str:
+        return self.base_mode if self.base_mode == self.candidate_mode else "mixed"
+
+
+def _mode(manifest: Manifest) -> str:
+    return manifest.benchmark.mode if manifest.benchmark and manifest.benchmark.mode else "unlabelled"
+
+
+def _show(value: Any) -> str:
+    text = str(value)
+    return text if len(text) <= 80 else text[:77] + "..."
+
+
+def _diff(category: Category, key: str, a: Any, b: Any, *, expected: bool = False) -> Difference:
+    return Difference(category=category, key=key, base=_show(a), candidate=_show(b), expected=expected)
+
+
+def verdict(base: Manifest, candidate: Manifest) -> Verdict:
+    a, b = base.comparability(), candidate.comparability()
+    modes = (_mode(base), _mode(candidate))
+    native = modes == ("native", "native")
+    found: list[Difference] = []
+    if modes[0] != modes[1]:
+        found.append(_diff("mode", "mode", *modes))
+    for key in a:
+        if a[key] == b[key]:
+            continue
+        if key == "simulated":
+            found.append(_diff("simulated", key, a[key], b[key]))
+        elif key == "benchmark":
+            x, y = a[key] or {}, b[key] or {}
+            if not x or not y:
+                found.append(
+                    _diff("suite", "benchmark", "none" if not x else "set", "none" if not y else "set")
+                )
+                continue
+            found += [
+                _diff(_BENCHMARK_KEYS[k], k, x[k], y[k]) for k in _BENCHMARK_KEYS if x.get(k) != y.get(k)
+            ]
+        elif key == "datasets":
+            found += _datasets(a[key], b[key])
+        elif key in ("harnesses", "observed_harness_versions"):
+            found.append(_diff("harness", key, a[key], b[key]))
+        else:
+            found.append(_diff("config", key, a[key], b[key], expected=native and key in _NATIVE_FREE))
+    return Verdict(base_mode=modes[0], candidate_mode=modes[1], differences=found)
+
+
+def _datasets(a: list[tuple[str, ...]], b: list[tuple[str, ...]]) -> list[Difference]:
+    by_a, by_b = {x[0]: x for x in a}, {x[0]: x for x in b}
+    found = []
+    for name in sorted(by_a.keys() | by_b.keys()):
+        x, y = by_a.get(name), by_b.get(name)
+        if x == y:
+            continue
+        if x is None or y is None:
+            found.append(_diff("dataset", name, "present" if x else "absent", "present" if y else "absent"))
+        elif x[-1] != y[-1]:
+            found.append(_diff("tasks_hash", name, x[-1], y[-1]))
+        else:
+            found.append(_diff("dataset", name, x[1:4], y[1:4]))
+    return found
+
+
+def explain(v: Verdict) -> str:
+    return "\n".join(f"  - {d.line()}" for d in v.differences)

@@ -67,6 +67,9 @@ class BenchmarkInfo(BaseModel):
     profile: str
     benchmarks: list[str]
     skipped: dict[str, str] = {}
+    mode: Literal["controlled", "native"] | None = None
+    """Declared at run time. `controlled`: same harness and configuration for every model. `native`: each
+    model with its own recommended settings. Never inferred; absent means unlabelled."""
 
 
 class Manifest(BaseModel):

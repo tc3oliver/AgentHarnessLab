@@ -1,0 +1,59 @@
+# Quick start: benchmark a model and compare it with history
+
+Needs Docker, Harbor and an OpenAI-compatible endpoint. A model is described by its id and the endpoint
+only. For a check without a GPU or Docker, see the mock quick start in the README.
+
+## 1. Look
+
+```bash
+uv run agentlab benchmark list                       # suites, benchmarks, profiles
+uv run agentlab benchmark info --suite general-coding
+```
+
+## 2. Run
+
+```bash
+uv run agentlab benchmark run --suite general-coding --profile quick \
+  --model MODEL_ID --base-url http://HOST:8000/v1 --harness pi \
+  --mode controlled --name my-model-quick --dry-run     # drop --dry-run to run
+```
+
+Result: `runs/my-model-quick/` with `manifest.json`, `results.jsonl` (one line per trial) and `report.md`.
+
+`--mode` is a label you declare, never inferred:
+
+- `controlled`: every model runs with the same harness and settings. Compare these with each other.
+- `native`: each model runs with its own recommended settings (`--temperature`, `--top-p`, `--thinking`,
+  `--server-arg KEY=VALUE`). Compare native runs with native runs only. Sampling and serving settings may
+  differ between them; suite, profile, tasks and harness may not.
+
+## 3. Compare with history
+
+```bash
+uv run agentlab benchmark history --suite general-coding --profile quick   # name, model, date, solve rate, hash
+uv run agentlab compare OLD_RUN_NAME my-model-quick                        # names are looked up in runs/
+uv run agentlab compare OLD_RUN_NAME my-model-quick --jsonl cmp.jsonl -o cmp.md
+```
+
+The past run is read from disk and is not run again. `--runs DIR` changes where names are looked up.
+
+If the runs are not comparable, `compare` stops and lists each difference by kind (`suite`, `profile`,
+`benchmarks`, `tasks_hash`, `harness`, `config`, `mode`), for example
+`config: sampling: base {...} / candidate {...}`. `--allow-mismatch` compares anyway, with a warning that
+lists the same differences.
+
+## What the report contains
+
+- Paired pass@1 per dataset and harness, new and lost tasks, exact sign test (existing).
+- Wilson 95% interval for each side and a paired bootstrap interval for the difference. `n/a` when no graded
+  task is shared.
+- Failure classes per run, from the recorded outcome: Model (verifier rejected the work), Harness, Infra,
+  Invalid (verifier failed), Timeout, Resource (budget). `Tool` is never assigned because no recorded field
+  separates a tool failure; `unclassified` is an outcome the table does not know.
+- Infra and verifier errors are not counted as failures of the model.
+- No single leaderboard score is produced.
+
+## Known gaps
+
+- A stopped `benchmark run` cannot be resumed: rerun it with `--overwrite`. Training has its own resume.
+- No HTML report.
