@@ -49,7 +49,7 @@ def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
 # mocks) is restored first from /tests, so it cannot be rewritten to make a test pass.
 trusted_re = [re.compile(p) for p in CONFIG["trusted_paths"]]
 for root, dirs, files in os.walk(APP):
-    dirs[:] = [d for d in dirs if d not in (".git", "Build", "Conf")]
+    dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == APP and d in ("Build", "Conf"))]
     for name in files:
         rel = (Path(root) / name).relative_to(APP).as_posix()
         if any(rx.search(rel) for rx in trusted_re):
@@ -60,7 +60,7 @@ with tarfile.open("/tests/base_trusted.tar.gz") as pristine:
 # image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 for root, dirs, files in os.walk(APP):
-    dirs[:] = [d for d in dirs if d not in (".git", "Build", "Conf")]
+    dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == APP and d in ("Build", "Conf"))]
     for name in files:
         rel = (Path(root) / name).relative_to(APP).as_posix()
         if any(rx.search(rel) for rx in test_re):
