@@ -20,3 +20,20 @@ gold commit is not in the image. Upstream licences: OpenBMC repositories Apache-
 
 Admission rule: oracle must solve it and nop must not, on Harbor, before the task enters a profile. Method and
 yield estimates: [docs/reports/firmware-benchmark-feasibility.md](../../docs/reports/firmware-benchmark-feasibility.md).
+
+## Generate the tasks
+
+`generated/` is not committed, so a fresh checkout skips `firmware-*` in `agentlab benchmark run` ("tasks not
+generated"). Generate it from a local clone of each upstream repository:
+
+```bash
+git clone https://github.com/openbmc/sdbusplus <workdir>/sdbusplus
+for t in benchmarks/firmware/tasks/openbmc__sdbusplus-*/; do
+  uv run python benchmarks/firmware/tools/make_task.py --clone <workdir>/sdbusplus \
+    --out benchmarks/firmware/generated/tasks "$t"
+done
+uv run agentlab benchmark pin --benchmark firmware-bmc   # must equal the hashes in the catalog
+```
+
+The verifier replaces every file under the task's test paths with the pristine base-commit copy it ships in
+`tests/base_tests.tar.gz` (uploaded after the agent finished), so tests the agent edited or committed do not count.

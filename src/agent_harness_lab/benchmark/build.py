@@ -39,6 +39,14 @@ class Selection:
         )
 
 
+def _missing_local_source(entry: BenchmarkEntry) -> str | None:
+    """A local dataset directory that generated tasks should fill (see its README) but that is absent."""
+    assert entry.dataset is not None  # noqa: S101 (validated by the spec)
+    source = read_yaml(Path(entry.dataset)).get("source") or {}
+    path = source.get("path") if source.get("type") == "local" else None
+    return str(path) if path and not Path(path).is_dir() else None
+
+
 def select(catalog: Catalog, suite: str, profile: str) -> Selection:
     """Members that can run now. Skipped members are listed with the reason, never dropped silently."""
     if profile not in PROFILES:
@@ -51,6 +59,8 @@ def select(catalog: Catalog, suite: str, profile: str) -> Selection:
             skipped.append(Skipped(entry.name, "planned: no tasks yet"))
         elif profile not in entry.profiles:
             skipped.append(Skipped(entry.name, f"no '{profile}' profile"))
+        elif (missing := _missing_local_source(entry)) is not None:
+            skipped.append(Skipped(entry.name, f"tasks not generated: {missing} does not exist"))
         else:
             included.append(entry)
     if not included:

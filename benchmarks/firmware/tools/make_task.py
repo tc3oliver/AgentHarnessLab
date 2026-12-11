@@ -10,12 +10,15 @@ clone with `git diff base gold`, split by `test_paths`. Output is deterministic,
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.request
 from pathlib import Path
 
@@ -85,6 +88,25 @@ gpus = 0
 
 def git(clone: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(clone), *args], check=True, capture_output=True, text=True).stdout
+
+
+def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -> None:
+    """Pristine copy of every base-commit file under `test_paths`, for the verifier. It lives in /tests, which
+    is uploaded only after the agent finished, so nothing the agent does in /app can change it."""
+    names = [
+        f
+        for f in git(clone, "ls-tree", "-r", "--name-only", base).splitlines()
+        if any(re.search(p, f) for p in test_re)
+    ]
+    with gzip.GzipFile(target, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
+        for name in sorted(names):
+            data = subprocess.run(
+                ["git", "-C", str(clone), "show", f"{base}:{name}"], check=True, capture_output=True
+            ).stdout
+            mode = git(clone, "ls-tree", base, "--", name).split()[0]
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755 if mode == "100755" else 0o644
+            tar.addfile(info, io.BytesIO(data))
 
 
 def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tuple[str, str]:
@@ -162,8 +184,17 @@ def main() -> None:
         '#!/bin/bash\nset -e\ncd /app\ngit apply "$(dirname "$0")/gold.patch"\n'
     )
     (out / "tests" / "test.patch").write_text(test)
+    write_base_tests(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz")
     (out / "tests" / "config.json").write_text(
-        json.dumps({"fail_to_pass": meta["tests"]["fail_to_pass"], "pass_to_pass": p2p}, indent=2) + "\n"
+        json.dumps(
+            {
+                "fail_to_pass": meta["tests"]["fail_to_pass"],
+                "pass_to_pass": p2p,
+                "test_paths": meta["test_paths"],
+            },
+            indent=2,
+        )
+        + "\n"
     )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
