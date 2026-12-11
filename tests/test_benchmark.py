@@ -23,14 +23,21 @@ def test_suites_expand_without_duplicates(catalog: Catalog) -> None:
 
 def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog) -> None:
     selection = select(catalog, "all", "quick")
-    assert "firmware-bios" not in [b.name for b in selection.included]
-    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "terminal-bench-2.1"}
+    assert "terminal-bench-2.1" not in [b.name for b in selection.included]
+    assert {s.benchmark for s in selection.skipped} >= {"terminal-bench-2.1"}
     assert selection.info().skipped
 
 
-def test_nothing_runnable_is_an_error(catalog: Catalog) -> None:
+def test_nothing_runnable_is_an_error(tmp_path: Path) -> None:
+    (tmp_path / "catalog").mkdir()
+    (tmp_path / "suites").mkdir()
+    (tmp_path / "domains.yaml").write_text("domains: [{id: d, title: D}]\n")
+    (tmp_path / "catalog" / "p.yaml").write_text(
+        "name: p\ntitle: P\ndomain: d\ncoverage: proxy\nlevel: agent\nstatus: planned\nverification: x\n"
+    )
+    (tmp_path / "suites" / "s.yaml").write_text("name: s\nversion: 1\ndescription: d\nmembers: [p]\n")
     with pytest.raises(ConfigError, match="nothing to run"):
-        select(catalog, "bios", "quick")
+        select(Catalog(tmp_path), "s", "quick")
 
 
 def test_unknown_profile_and_suite(catalog: Catalog) -> None:
@@ -91,7 +98,7 @@ def test_local_profiles_are_pinned_by_hash(catalog: Catalog, monkeypatch: pytest
 
 def test_suite_goes_into_the_manifest_and_comparability(catalog: Catalog) -> None:
     info = select(catalog, "all", "quick").info()
-    assert info.suite == "all" and "firmware-bios" in info.skipped and "devbench" in info.benchmarks
+    assert info.suite == "all" and "terminal-bench-2.1" in info.skipped and "devbench" in info.benchmarks
 
 
 def test_local_dataset_not_generated_is_skipped_with_a_reason(tmp_path, monkeypatch):

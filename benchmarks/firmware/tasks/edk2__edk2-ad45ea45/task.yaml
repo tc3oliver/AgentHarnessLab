@@ -1,0 +1,38 @@
+id: edk2__edk2-ad45ea45
+stack: edk2-host
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: medium
+source:
+  repo: tianocore/edk2
+  base_commit: 9816c5cd6d79895342b19886afc0160878b71f4c
+  gold_commit: ad45ea459382920289b1c79999051f659d385813
+  archive_sha256: 0e8eeb7c2fffc2b1db6e3956b819ffee93afa657c1bd833a10701823cf615478
+  author_date: '2026-11-03'
+  license: BSD-2-Clause-Patent
+submodules:
+- UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+- UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+- UnitTestFrameworkPkg/Library/SubhookLib/subhook
+- BaseTools/Source/C/BrotliCompress/brotli
+- MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+- MdePkg/Library/MipiSysTLib/mipisyst
+- CryptoPkg/Library/OpensslLib/openssl
+- CryptoPkg/Library/MbedTlsLib/mbedtls
+test_paths:
+- /UnitTest/
+- HostTest\.dsc$
+tests:
+  runner: cmocka-edk2
+  dsc:
+  - UefiCpuPkg/Test/UefiCpuPkgHostTest.dsc
+  fail_to_pass:
+    - "AmdMmSaveStateUnitTestHost::Width=2 read must not write beyond 2 bytes (2-byte register, low path)"
+    - "AmdMmSaveStateUnitTestHost::Width=5 read must not write beyond 5 bytes (8-byte register, high path)"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800
