@@ -96,7 +96,7 @@ def main() -> None:
         sys.exit("task.yaml has no archive_sha256; run with --fill-hash and paste it")
     gold, test = split_patches(a.clone, src["base_commit"], src["gold_commit"], meta["test_paths"])
     p2p_file = a.task_dir / "p2p.txt"
-    p2p = p2p_file.read_text().split() if p2p_file.exists() else []
+    p2p = p2p_file.read_text().splitlines() if p2p_file.exists() else []
     out = a.out / meta["id"]
     if out.exists():
         shutil.rmtree(out)
@@ -112,9 +112,12 @@ def main() -> None:
         )
     )  # fmt: skip
     shutil.copy(a.task_dir / "problem.md", out / "instruction.md")
+    urls = meta.get("submodule_urls", {})  # override when the URL in .gitmodules no longer serves the commit
     subs = " \\\n".join(
-        "sub {} {} {};".format(p, *submodule(a.clone, src["base_commit"], p))
-        for p in meta.get("submodules", DEFAULT_SUBMODULES)
+        f"sub {p} {urls.get(p, url)} {sha};"
+        for p, (url, sha) in (
+            (p, submodule(a.clone, src["base_commit"], p)) for p in meta.get("submodules", DEFAULT_SUBMODULES)
+        )
     )
     (out / "environment" / "Dockerfile").write_text(
         DOCKERFILE.format(
@@ -132,6 +135,7 @@ def main() -> None:
             {
                 "dsc": meta["tests"]["dsc"],
                 "test_paths": meta["test_paths"],
+                "no_werror": bool(meta["tests"].get("no_werror")),
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
             },

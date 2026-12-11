@@ -49,10 +49,14 @@ if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
 run("rm -rf Build", 300)
-if (r := run("make -C BaseTools -j8 EXTRA_OPTFLAGS=-Wno-error", 900)).returncode != 0:
+if (
+    r := run('make -C BaseTools/Source/C -j8 EXTRA_OPTFLAGS=-Wno-error CC="gcc -std=gnu17"', 900)
+).returncode != 0:
     finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
 for dsc in CONFIG["dsc"]:
-    cmd = f"source edksetup.sh >/dev/null && build -p {dsc} -a X64 -t GCC -b NOOPT -n 8"
+    # Old trees trip warnings of newer compilers; `no_werror` drops -Werror from the toolchain flags only.
+    relax = " && sed -i 's/ -Werror//g' Conf/tools_def.txt" if CONFIG.get("no_werror") else ""
+    cmd = f"source edksetup.sh >/dev/null{relax} && build -p {dsc} -a X64 -t GCC -b NOOPT -n 8"
     if (r := run(cmd, 2400)).returncode != 0:
         finish(0.0, "build_failed", dsc=dsc, error=(r.stdout + r.stderr)[-1800:])
 
@@ -63,12 +67,30 @@ binaries = sorted(
 )
 
 
-def list_cases(binary: Path) -> list[str]:
-    proc = subprocess.run(
-        [str(binary), "--gtest_list_tests"], capture_output=True, text=True, env=ENV, timeout=120
-    )
+def probe(binary: Path) -> tuple[list[str], dict[str, str]]:
+    """GoogleTest binaries answer --gtest_list_tests with their cases. cmocka binaries (UnitTest framework)
+    ignore the flag and run all their tests once: read `[ RUN ]`/`[ OK ]`/`[ FAILED ]` lines from that run."""
+    try:
+        proc = subprocess.run(
+            [str(binary), "--gtest_list_tests"], cwd=APP, capture_output=True, text=True, env=ENV, timeout=300
+        )
+        out = proc.stdout
+    except subprocess.TimeoutExpired as exc:
+        out = (
+            (exc.stdout or b"").decode(errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else exc.stdout or ""
+        )
+    if "[==========] Running" in out or "[ RUN      ]" in out:
+        cmocka: dict[str, str] = {}
+        for line in out.splitlines():
+            m = re.match(r"\[ +(OK|FAILED) +\] (.+)$", line)
+            if m and not re.match(r"\d+ test\(s\)", m.group(2)):
+                name = f"{binary.name}::{m.group(2).strip()}"
+                cmocka[name] = "FAIL" if m.group(1) == "FAILED" or cmocka.get(name) == "FAIL" else "OK"
+        return [], cmocka
     cases, suite = [], ""
-    for line in proc.stdout.splitlines():
+    for line in out.splitlines():
         if not line.strip() or line.startswith("Running main"):
             continue
         name = line.split("#")[0].rstrip()
@@ -76,7 +98,7 @@ def list_cases(binary: Path) -> list[str]:
             suite = name.strip()
         elif suite.endswith("."):
             cases.append(suite + name.strip())
-    return [c for c in cases if "DISABLED_" not in c]
+    return [c for c in cases if "DISABLED_" not in c], {}
 
 
 def run_case(item: tuple[Path, str]) -> tuple[str, str]:
@@ -96,9 +118,12 @@ def run_case(item: tuple[Path, str]) -> tuple[str, str]:
     return key, "OK" if proc.returncode == 0 and "[  PASSED  ] 1 test" in proc.stdout else "FAIL"
 
 
-work = [(b, c) for b in binaries for c in list_cases(b)]
+probed = {b: probe(b) for b in binaries}
+work = [(b, c) for b, (cases, _) in probed.items() for c in cases]
 with ThreadPoolExecutor(max_workers=8) as pool:
     results = dict(pool.map(run_case, work))
+for _, cmocka in probed.values():
+    results.update(cmocka)
 details["binaries"] = [b.name for b in binaries]
 details["suites"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "OK"]
