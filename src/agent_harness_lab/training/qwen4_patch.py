@@ -158,10 +158,14 @@ _TEXT_CONFIGS: list[tuple[Any, list[str]]] = []
 def model_init_kwargs(config: Any) -> dict[str, Any]:
     """`from_pretrained` keywords for a checkpoint's `config.json` (a mapping): an FP8 checkpoint is
     dequantized to bf16 on load, since the LoRA trains on bf16 weights; a bf16 checkpoint needs nothing."""
-    if config.get("quantization_config"):
-        fp8 = {"quant_method": "fp8", "dequantize": True, "weight_block_size": [128, 128]}
-        return {"quantization_config": fp8}
-    return {}
+    quantization = config.get("quantization_config") or {}
+    if quantization.get("quant_method") != "fp8":
+        return {}
+    # The checkpoint's own settings (`modules_to_not_convert`, `activation_scheme`, block size) are kept.
+    from transformers import FineGrainedFP8Config
+
+    # transformers refuses a plain dict when the checkpoint is quantized: it wants the same config class.
+    return {"quantization_config": FineGrainedFP8Config.from_dict({**quantization, "dequantize": True})}
 
 
 def with_tree_layer_types(create_model: Any) -> Any:

@@ -374,23 +374,25 @@ def main() -> None:
         ),
         **RUN.trl_args(),
     )
-    trainer = HarnessAsyncGRPOTrainer(
-        model="/model",
-        harness_session_factory=factory,
-        args=config,
-        train_dataset=dataset,
-        processing_class=AutoTokenizer.from_pretrained(
-            "/model", **({"trust_remote_code": True} if RUN.trust_remote_code else {})
-        ),
-        rollout_reward_fn=verifier_reward,
-        callbacks=[PlanStop(out, specs)],
-        # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
-        # vision tower, whose modules vLLM rejects.
-        peft_config=LoraConfig(
-            r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
-        ),
-    )
-    qwen4_patch.restore_layer_types()  # nothing to do for other models
+    try:
+        trainer = HarnessAsyncGRPOTrainer(
+            model="/model",
+            harness_session_factory=factory,
+            args=config,
+            train_dataset=dataset,
+            processing_class=AutoTokenizer.from_pretrained(
+                "/model", **({"trust_remote_code": True} if RUN.trust_remote_code else {})
+            ),
+            rollout_reward_fn=verifier_reward,
+            callbacks=[PlanStop(out, specs)],
+            # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
+            # vision tower, whose modules vLLM rejects.
+            peft_config=LoraConfig(
+                r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
+            ),
+        )
+    finally:
+        qwen4_patch.restore_layer_types()  # TRL has checked the layer types; nothing to do for other models
 
     if INIT_ADAPTER:
         load_init_adapter(

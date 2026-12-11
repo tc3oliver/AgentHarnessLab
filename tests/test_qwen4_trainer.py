@@ -1,6 +1,7 @@
 """Qwen4-35B-A3B training: plan variant, targets, shell scripts and tree-packing patches (CPU only)."""
 
 import contextlib
+import json
 import os
 import subprocess
 from collections.abc import Iterator
@@ -17,6 +18,13 @@ ENGINE_ARGS = [
     "--logprobs-mode", "processed_logprobs", "--enable-lora", "--max-lora-rank", "32", "--max-loras", "4",
     "--max-model-len", "32768", "--trust-remote-code",
 ]  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def _undo_patches() -> Iterator[None]:
+    yield
+    qwen4_patch.restore()
+    qwen4_patch.restore_layer_types()
 
 
 def test_the_default_model_keeps_the_pre_registered_plan() -> None:
@@ -122,7 +130,7 @@ def test_the_trainer_script_builds_the_qwen4_pieces_from_the_plan() -> None:
     text = (ROOT / "scripts/rl/grpo_swe.py").read_text()
     assert "qwen4_patch.apply()" in text and "RUN.model == QWEN4_MODEL" in text
     assert "qwen4_patch.with_tree_layer_types(ag.create_model_from_path)" in text
-    assert "qwen4_patch.restore_layer_types()" in text
+    assert "finally:\n        qwen4_patch.restore_layer_types()" in text
     # the default path passes nothing new to the tokenizer or TRL's config
     assert '{"trust_remote_code": True} if RUN.trust_remote_code else {}' in text
     assert '"model_init_kwargs": MODEL_INIT_KWARGS}' in text and "if RUN.trust_remote_code" in text
@@ -248,10 +256,19 @@ def test_both_reasoning_switches_render_the_same_qwen4_prompt() -> None:
     assert off == legacy
 
 
-def test_model_init_kwargs_dequantize_an_fp8_checkpoint_only() -> None:
+def test_model_init_kwargs_dequantize_an_fp8_checkpoint_keeping_its_settings() -> None:
+    pytest.importorskip("transformers")
     assert qwen4_patch.model_init_kwargs({"model_type": "qwen4_moe"}) == {}
-    kwargs = qwen4_patch.model_init_kwargs({"quantization_config": {"quant_method": "fp8"}})
-    assert kwargs["quantization_config"]["dequantize"] is True
+    assert qwen4_patch.model_init_kwargs({"quantization_config": {"quant_method": "gptq"}}) == {}
+    kept = ["lm_head", "model.language_model.layers.0.linear_attn.in_proj_qkv"]
+    fp8 = {
+        "quant_method": "fp8", "activation_scheme": "dynamic", "weight_block_size": [128, 128],
+        "modules_to_not_convert": kept,
+    }  # fmt: skip
+    quantization = qwen4_patch.model_init_kwargs({"quantization_config": fp8})["quantization_config"]
+    assert quantization.dequantize is True and list(quantization.weight_block_size) == [128, 128]
+    assert quantization.modules_to_not_convert == fp8["modules_to_not_convert"]
+    assert quantization.activation_scheme == "dynamic"
 
 
 def test_tree_conv_sources_of_a_padded_row_give_padding_only_itself() -> None:
@@ -495,3 +512,60 @@ def test_the_tree_convolution_kernel_with_dilation_matches_the_reference() -> No
         assert out.shape == x.shape
         real = slice(0, sum(lengths))  # padding tokens only see themselves; their output is not used
         assert torch.allclose(out[..., real].float(), expected[..., real], atol=0.05, rtol=0.05), dilation
+
+
+def test_a_tiny_fp8_checkpoint_loads_as_bf16_through_model_init_kwargs(tmp_path: Path) -> None:
+    """The real path: an FP8 checkpoint with block scales, loaded with the keywords the trainer passes."""
+    torch = pytest.importorskip("torch")
+    safetensors_torch = pytest.importorskip("safetensors.torch")
+    modeling = pytest.importorskip("transformers.models.qwen4_moe.modeling_qwen4_moe")
+    config = pytest.importorskip("transformers.models.qwen4_moe.configuration_qwen4_moe")
+    text = {
+        "num_hidden_layers": 3, "hidden_size": 128,
+        "layer_types": ["linear_attention"] * 2 + ["full_attention"],
+        "vocab_size": 1000, "num_experts": 4, "num_experts_per_tok": 2, "moe_intermediate_size": 32,
+        "shared_expert_intermediate_size": 128, "ple_embed_dim": 64, "ngram_vocab_size_base": 1000,
+        "ple_layer_ids": [2], "eos_token_id": 1, "bos_token_id": 1, "num_attention_heads": 2,
+        "num_key_value_heads": 1,
+    }  # fmt: skip
+    vision = {"depth": 1, "hidden_size": 32, "num_heads": 2, "intermediate_size": 32, "out_hidden_size": 128}
+    torch.manual_seed(0)
+    model = modeling.Qwen4MoeForConditionalGeneration(
+        config.Qwen4MoeConfig(text_config=text, vision_config=vision)
+    )
+    model = model.to(torch.bfloat16)
+    model.save_pretrained(tmp_path)
+    state = safetensors_torch.load_file(str(tmp_path / "model.safetensors"))
+    packed, converted = {}, []
+    for key, value in state.items():
+        projection = (
+            "shared_expert.",
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.v_proj",
+            "self_attn.o_proj",
+        )
+        if key.endswith(".weight") and ".language_model." in key and any(p in key for p in projection):
+            out, inside = value.shape
+            blocks = value.float().reshape(out // 128, 128, inside // 128, 128)
+            scale = (blocks.abs().amax((1, 3)) / 448.0).clamp(min=1e-12)
+            packed[key] = (blocks / scale[:, None, :, None]).reshape(out, inside).to(torch.float8_e4m3fn)
+            packed[key.removesuffix(".weight") + ".weight_scale_inv"] = scale
+            converted.append(key.removesuffix(".weight"))
+        else:
+            packed[key] = value
+    safetensors_torch.save_file(packed, str(tmp_path / "model.safetensors"), metadata={"format": "pt"})
+    quantization = {
+        "quant_method": "fp8", "activation_scheme": "dynamic", "weight_block_size": [128, 128],
+        "modules_to_not_convert": [n for n, _ in model.named_modules() if n and n not in converted],
+    }  # fmt: skip
+    saved = json.loads((tmp_path / "config.json").read_text())
+    (tmp_path / "config.json").write_text(json.dumps({**saved, "quantization_config": quantization}))
+    kwargs = qwen4_patch.model_init_kwargs(json.loads((tmp_path / "config.json").read_text()))
+    loaded = modeling.Qwen4MoeForConditionalGeneration.from_pretrained(
+        tmp_path, dtype=torch.bfloat16, device_map=None, **kwargs
+    )
+    reference = model.model.language_model.layers[2].self_attn.q_proj.weight.float()
+    weight = loaded.model.language_model.layers[2].self_attn.q_proj.weight
+    assert {p.dtype for p in loaded.parameters()} == {torch.bfloat16}
+    assert (weight.float() - reference).abs().max() / reference.abs().max() < 0.1  # FP8 rounding only
