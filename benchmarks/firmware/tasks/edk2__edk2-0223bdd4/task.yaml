@@ -1,0 +1,40 @@
+id: edk2__edk2-0223bdd4
+stack: edk2-host
+domain: bios
+category: feature
+language:
+- c
+difficulty_estimate: medium
+source:
+  repo: tianocore/edk2
+  base_commit: 00bf6890a9c63692215d690b3e00454dbe21b71c
+  gold_commit: 0223bdd4e40975c427616761fb13c9454461b64d
+  archive_sha256: ab0c630dd3f300620705b4ca3d5ddd28a53fa820b39d19c65f83f9a22c4325ea
+  author_date: '2023-12-19'
+  license: BSD-2-Clause-Patent
+submodules:
+- UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+- UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+- UnitTestFrameworkPkg/Library/SubhookLib/subhook
+- BaseTools/Source/C/BrotliCompress/brotli
+- MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+- MdePkg/Library/MipiSysTLib/mipisyst
+- CryptoPkg/Library/OpensslLib/openssl
+- CryptoPkg/Library/MbedTlsLib/mbedtls
+test_paths:
+- /UnitTest/
+- HostTest\.dsc$
+tests:
+  runner: cmocka-edk2
+  dsc:
+  - FmpDevicePkg/Test/FmpDeviceHostPkgTest.dsc
+  no_werror: true
+  fail_to_pass:
+    - "FmpDependencyLibUnitTestsHost::Evaluate to True - 3"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800
+submodule_urls:
+  UnitTestFrameworkPkg/Library/SubhookLib/subhook: https://github.com/tianocore/edk2-subhook.git

@@ -7,12 +7,12 @@ status: available
 dataset: configs/datasets/firmware-bios.yaml
 license: BSD-2-Clause-Patent
 verification: EDK II host-based GoogleTest cases (ASan build) in a container; fail-to-pass and pass-to-pass per case
-notes: 4 tasks from public EDK II history (Dhcp6Dxe, IScsiDxe, Ip6Dxe, DXE/PEI core memory bin; oracle 4/4, nop 0/4 on Harbor 0.27.0). Host unit tests only; not an OVMF boot, not hardware; cmocka-based and sanitizer-leak-only fixes are out of scope. See docs/reports/firmware-benchmark-feasibility.md.
+notes: 8 tasks from public EDK II history (Dhcp6Dxe, IScsiDxe, Ip6Dxe, StandaloneMm, DXE/PEI core memory bin, MmSaveStateLib, TPM measured-boot image events, Fmp depex; oracle 8/8, nop 0/8 on Harbor 0.27.0). Host unit tests (GoogleTest and cmocka, ASan) only; not an OVMF boot, not hardware. Commit dates 2023-12 to 2026-11 are recorded per task in benchmarks/firmware/README.md. See docs/reports/firmware-benchmark-feasibility.md.
 profiles:
-  smoke: [edk2__edk2-9bf69ed7, edk2__edk2-2d7db606]
-  quick: [edk2__edk2-9bf69ed7, edk2__edk2-2d7db606, edk2__edk2-ae61e336]
+  smoke: [edk2__edk2-9bf69ed7, edk2__edk2-ad45ea45]
+  quick: [edk2__edk2-9bf69ed7, edk2__edk2-2d7db606, edk2__edk2-ae61e336, edk2__edk2-c7b27944, edk2__edk2-ad45ea45]
   full: all
 hashes:
-  smoke: sha256:ba0177200c380f457223f1a86e91421ec9782ba7cb00815d3e43f988b9e6f892
-  quick: sha256:dda23553c217f140e9efc60642f933568bc8cc71d6074f97df7264f2e4befafd
-  full: sha256:c1c632c9687b78f11064e40b04e55bbdff2fc2ffb4e4db498b5739a5044fbc68
+  smoke: sha256:37599ae3f53162d49fb1677950a89c48335d7b37167a3d5746d14e721970ccc8
+  quick: sha256:1c400662d4e0bcea1c17273a82a88182fc0118dba09b5e1a4f72c7459610b5c5
+  full: sha256:1d90d14c0ee9dd4ab223d05e438198378db4a7e690e55bf0bde4a4a6e80be50a

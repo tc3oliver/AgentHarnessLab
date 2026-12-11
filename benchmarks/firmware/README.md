@@ -44,3 +44,26 @@ uv run agentlab benchmark pin --benchmark firmware-bmc   # must equal the hashes
 
 The verifier replaces every file under the task's test paths with the pristine base-commit copy it ships in
 `tests/base_tests.tar.gz` (uploaded after the agent finished), so tests the agent edited or committed do not count.
+
+### EDK II task set (`firmware-bios`)
+
+Contamination risk is judged against a model whose training data ends in 2026-06: commits from 2026-07 on are
+`low`, earlier ones `medium` (2025 to 2026-06) or `high` (older). Range tasks take `base` and `gold` from two
+related commits (fix and test landed separately upstream).
+
+| Task | Area | Runner | Commit date | Contamination | Difficulty |
+|---|---|---|---|---|---|
+| `edk2__edk2-9bf69ed7` | NetworkPkg Dhcp6Dxe option bounds | GoogleTest | 2026-05-30 | medium | easy |
+| `edk2__edk2-c76be9ac` | NetworkPkg IScsiDxe RootPath parser | GoogleTest | 2026-08-06 | low | easy |
+| `edk2__edk2-2d7db606` | NetworkPkg Ip6Dxe extension headers | GoogleTest | 2026-09-09 | low | medium |
+| `edk2__edk2-ae61e336` | MdeModulePkg DXE/PEI core, resource HOB v2 | GoogleTest | 2026-07-28 | low | medium |
+| `edk2__edk2-c7b27944` | SecurityPkg Tpm2 measured boot, PE image event size | cmocka | 2024-01-12 | high | medium |
+| `edk2__edk2-ad45ea45` | UefiCpuPkg MmSaveStateLib OOB write (range) | cmocka | 2026-11-03 | low | medium |
+| `edk2__edk2-046b1471` | StandaloneMmPkg MmCommunicationDxe overflow (range) | GoogleTest | 2026-08-24 | low | easy |
+| `edk2__edk2-0223bdd4` | FmpDevicePkg capsule depex DECLARE_LENGTH | cmocka | 2023-12-19 | high | medium |
+
+Tamper control: `tools/tamper_control.sh <generated task>` commits emptied test files in the image and runs the
+verifier with no solution. Expected: reward 0.0 and the real tests run (`graded` with fail-to-pass failures);
+for `c7b27944`, whose tests need the new API, the result is `build_failed` on the restored pristine tests.
+cmocka binaries (UnitTest framework) are run once and parsed from `[ OK ]`/`[ FAILED ]` lines; their test ids
+are the test descriptions.
