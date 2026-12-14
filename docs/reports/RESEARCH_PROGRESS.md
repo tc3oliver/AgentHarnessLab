@@ -14,7 +14,7 @@ never committed.
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
 | Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)). **S3c** (GRPO from the reference adapter, 38-task band) ran 15 steps and stopped on its duration rule; the dev gate said go (final 14/36 against the reference's 13/36, CI spanning 0). An **RFT baseline** (2 epochs on the reference's own solved band rollouts) was evaluated on stratum A (below). The stratum A evaluation was interrupted by a host outage (2026-12-04 09:54Z to 2026-12-07) and rerun; **final (282 trials per arm): s3c - reference +4.3 pp, CI [0.0, +8.5] on A and +6.3 pp, CI [+1.6, +12.7] on B; the primary test (at least +5 pp with a CI excluding 0) and the +20% cost guard are not met on A**; s3c - base is +16.0 pp. RFT - reference is -0.7 pp (not significant). OpenCode (48 tasks, one attempt each, file watcher off, 34 of 93 graded trials hit the 1,800 s cap): reference - base +4.2 pp, CI [-8.3, +16.7], not significant. The joint Pi + OpenCode run `joint-g1` stopped on its duration rule after 10 steps; its dev evaluation found no difference from the reference (below). The larger screen is frozen at a 50-task band; S3d was cancelled. See the 2026-12-09 to 2026-12-11 entry |
-| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen: the Pi band gives 12 tasks (Amendment 14 asks for 16), the larger band is screened next; no Qwen4 adapter, S0 not run |
+| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate** (below); it shows the training path runs three steps, not that a trained Qwen4 adapter is better than the base. No Qwen4 adapter has been evaluated |
 
 ## Environment status (2026-12-02)
 
@@ -105,6 +105,33 @@ never committed.
 | — | #63 (an eval-side `maxTokens` option) was closed unmerged | — |
 
 ## Log
+
+### 2026-12-14: Qwen4 training screen frozen; S0 passed its gate (Amendment 14)
+
+The screen and S0 ran on 2026-12-11 and were recorded on 2026-12-14.
+
+Screen: stage 2 (50 tasks, 3 attempts each, 150 graded rows, no infra errors) found 26 tasks with a solve count of 1 or 2 out of 3 (distribution of solved attempts 0/1/2/3 over tasks: 9/11/15/15). Union with the stage 1 band (12 tasks): **38 tasks**. Band hashes (sha256) `8685b91c…4f83` (stage 1), `c5d494ea…d7f2` (stage 2); union index `78847c48…3067cc`.
+
+S0 (`s0-qwen4`, 3 steps, Pi only, 32,768 context, gradient accumulation 2, fresh LoRA with B = 0, rank 32): **gate PASS**, no trigger line. Gate limits were rebased on the measured engine floor F = 0.0905 (standard error 0.0121 from 8 prompts, may overestimate; limit 2F = 0.181, trigger 1.5F = 0.136, importance ratio at most 100). The run would also have passed at the original F = 0.07 (mean over steps 0.0363 against a trigger of 0.105), so the rebase does not decide the outcome.
+
+| Step | `sampling_logp_difference/mean` | importance ratio max | loss | grad norm | trainer `step_s` |
+|---|---|---|---|---|---|
+| 1 | 0.033 | 4.9 | 0.049 | 0.079 | 62.7 s |
+| 2 | 0.039 | 14.3 | 0.037 | 0.083 | 20.1 s |
+| 3 | 0.037 | 3.8 | -0.007 | 0.108 | 11.0 s |
+
+The trainer `step_s` excludes waiting for rollouts: `perf/step_s` was 239.6 s and 179.6 s for steps 2 and 3, of which 219 s and 164 s were rollout wait.
+
+What this shows: the Qwen4 trainer (layer-type rewrite, tree convolution, FP8 dequantised load, gradient checkpointing with LoRA) runs three steps mechanically with finite loss; vLLM accepted the dotted `target_modules` and loaded the adapter versions v1 to v4 at runtime; the adapter B norm grew from 0.0704 to 0.0889. Peak GPU memory was about 146 GB in two-minute `amd-smi` samples (no OOM; rows up to 30.6k tokens).
+
+What it does not show, and what is open:
+- **No trained-model quality.** Three steps on one fresh adapter say nothing about solve rate. Qwen4 base is 34.2% on stratum A against 40.1% for the Qwen3.8 reference adapter; whether a LoRA trained from scratch can learn the compact behaviour (base median 100 tool calls, capped at the call limit; the 40.1% and 34.2% are different models, not time-matched) is the open question.
+- Not done: the logprob comparison of adapter v1 against base and v2 against v1 on fixed prompts; `max_memory_allocated` was not logged (the 146 GB figure includes the allocator cache); the A matrices did not change at three decimals (norm 51.644 at both checkpoints), so gradient flow into A is not shown; the routed experts and MTP are not adapted.
+- The FP8 weight load took 14 min 26 s (plan: about 1 min), so every real run needs about 15 minutes of start-up unless a BF16 copy is written.
+- Eight rollouts ended with "rollout produced no capture" 14 s after training stopped. They were dispatched for a step that never ran and are a shutdown artifact (the 24 completed rollouts had 0 verifier failures and 0 without verdict), but a raw count over the last 32 rows would exceed the 20% no-verdict rule; a real run must stop dispatching after the last step or let the rule window skip closed rows.
+- Cost: S0 used about 1 GPU-hour; the training engine then sat idle for about 58 hours after the run ended because the run-end event was not acted on, and a screening engine sat idle for about 90 minutes. Real runs need an owner who acts on the run-end event.
+
+Next: Amendment 15 (a Qwen4 training run with its own budget and stop rules) before any real run; none has started.
 
 ### 2026-12-11: Qwen4 base measured on stratum A and B; training screen for Qwen4
 
