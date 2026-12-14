@@ -24,5 +24,8 @@ if [ -n "${PI_MAX_OUTPUT_TOKENS:-}" ]; then
   case $PI_MAX_OUTPUT_TOKENS in *[!0-9]*|0*) echo "PI_MAX_OUTPUT_TOKENS=$PI_MAX_OUTPUT_TOKENS: a positive integer is needed" >&2; exit 2;; esac
   export PI_MAX_OUTPUT_TOKENS
 fi
+# OPENENV_PID_FILE: this process id is written there (exec keeps it), which run_grpo_swe.sh STOP_SERVICES=1 reads at the end of a run.
+# `$!` of a backgrounded `setsid ... &` is not reliable (setsid forks when it is a group leader), so the script writes its own.
+[ -z "${OPENENV_PID_FILE:-}" ] || echo $$ > "$OPENENV_PID_FILE"
 exec "$VENV/bin/python" -I "$(dirname "$0")/serve_openenv.py" "$1" \
   --llm-url "${LLM_URL:-http://127.0.0.1:8110}/v1" --model "${AGENTLAB_MODEL:-Qwen/Qwen3.8-27B}" --port "${ENV_PORT:-8200}" --capture-port "${CAPTURE_PORT:-8300}" --max-output-tokens "${PI_MAX_OUTPUT_TOKENS:-4096}"

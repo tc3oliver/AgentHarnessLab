@@ -975,6 +975,30 @@ def test_the_openenv_server_admits_at_least_the_rollouts_in_flight(tmp_path: Pat
     assert serve(MAX_CONCURRENT_ENVS="many").returncode == 2
 
 
+def test_the_openenv_server_writes_its_own_pid_only_when_asked(tmp_path: Path) -> None:
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    fake = venv / "bin/python"
+    fake.write_text('#!/bin/bash\necho "pid=$$"\n')  # the exec keeps the process id
+    fake.chmod(0o755)
+    env = {"PATH": "/usr/bin:/bin", "VENV": str(venv), "AGENTLAB_API_KEY": "k"}
+
+    def serve(**extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603
+            ["bash", str(ROOT / "scripts/rl/serve_openenv.sh"), str(tmp_path)],  # noqa: S607
+            env={**env, **extra},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    pid_file = tmp_path / "openenv.pid"
+    done = serve(OPENENV_PID_FILE=str(pid_file))
+    assert done.returncode == 0 and pid_file.read_text().strip() == done.stdout.strip().removeprefix("pid=")
+    pid_file.unlink()
+    assert serve().returncode == 0 and not pid_file.exists()
+
+
 GRADED_EXIT = "[WARN] agent exited non-zero after a graded run: "
 
 
@@ -1489,6 +1513,24 @@ def test_run_end_with_stop_services_stops_the_engine_by_name_and_a_verified_open
     finally:
         openenv.kill()
         openenv.wait()
+
+
+def test_run_end_also_signals_a_server_still_inside_its_bash_script(tmp_path: Path) -> None:
+    script = tmp_path / "serve_openenv.sh"
+    script.write_text("#!/bin/bash\nsleep 60\nexit 0\n")  # before the exec: `bash .../serve_openenv.sh`
+    proc = subprocess.Popen(["bash", str(script)])  # noqa: S603, S607
+    time.sleep(0.5)
+    pid_file = tmp_path / "openenv.pid"
+    pid_file.write_text(str(proc.pid))
+    try:
+        done = shell(
+            {**fake_docker(tmp_path), "STOP_SERVICES": "1", "OPENENV_PID_FILE": str(pid_file)}, "run_end 0"
+        )
+        assert done.stdout.strip().endswith("openenv=stopped")
+        assert proc.wait(timeout=15) != 0
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def test_run_end_stops_nothing_unless_stop_services_is_set(tmp_path: Path) -> None:
