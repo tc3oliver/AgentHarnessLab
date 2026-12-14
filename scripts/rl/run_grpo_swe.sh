@@ -25,9 +25,10 @@
 #   so two servers can run side by side (see docs/RL_GUIDE.md, two engines). It reads the model
 #   from LLM_URL (default http://127.0.0.1:8110, the engine; set http://127.0.0.1:8100 to go through the monitoring proxy:
 #   the base policy needs no LoRA admin path). MODE=train always uses the engine directly.
-#   MODE=train, when the trainer container ends (finished, failed, stopped, wall limit): the engine container ENGINE_NAME is stopped, and
-#   so is the OpenEnv server whose PID is in the file OPENENV_PID_FILE (optional), by name and PID only; one `run-end` line goes to the
-#   log and to $EXP/out/NAME/run-end.log (scripts/rl/run_end.sh). KEEP_SERVICES=1 keeps both. A run refused before the launch stops nothing.
+#   MODE=train: STOP_SERVICES=1 stops the engine container ENGINE_NAME and the OpenEnv server whose PID is in the file OPENENV_PID_FILE
+#   (optional) when the trainer container has ended (finished, failed, stopped, wall limit, TERM to this script), by name and verified PID only.
+#   Unset, both are kept (S0 to S3 reuse one engine). One `run-end` line goes to the log and to $EXP/out/NAME/run-end.log (scripts/rl/run_end.sh).
+#   A run refused before the container exists, or whose `docker run` fails at once, stops nothing.
 # vLLM must mount $EXP/out at /adapters (serve_vllm_rocm.sh with LORA_DIR=$EXP/out BRIDGE=0), so that the adapters
 # TRL writes under /adapters/OUTPUT_NAME can be loaded by path; the trainer mounts the same directory at the same path.
 set -u
@@ -71,13 +72,15 @@ ENV_URL=http://127.0.0.1:${ENV_PORT:-8200}
 # The watchdog sleeps in short steps and keeps no pipe of this script open, so killing it leaves nothing behind for long.
 ( end=$((SECONDS + LIMIT + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 5; done; docker stop -t 60 "$NAME" ) >/dev/null 2>&1 &
 WATCHDOG=$!
-STARTED=0   # set when the trainer container is launched: a run refused before that leaves the engine alone
+. "$HERE/run_end.sh"
+RUN_END_LOG="$EXP/out/$NAME_OUT/run-end.log"
 finish() {
   local rc=$?
   kill $WATCHDOG 2>/dev/null
   if [ "$STARTED" = 1 ] && [ "$MODE" != screen ]; then run_end "$rc"; fi
 }
 trap finish EXIT
+trap stop_trainer TERM INT HUP   # before the container is launched: a signal then stops it by name once it exists
 if [ "$MODE" = screen ]; then
   DEVICE=(); SCRIPT=screen_swe.py; CONC=${CONCURRENCY:-16}
   [ "$CONC" -le 16 ] || { echo "CONCURRENCY above 16 loads the GPU more than the baseline plan allows" >&2; exit 2; }
@@ -129,8 +132,8 @@ IMAGE=agentlab-trainer:trl1.19.0-openenv0.14.0; MODEL_ENV=()
 if [ "${AGENTLAB_MODEL:-}" = Qwen/Qwen4-35B-A3B ]; then   # transformers >= 5.26 for qwen4_moe; its hub kernels are not fetched offline
   IMAGE=${TRAINER_IMAGE:-agentlab-trainer:trl1.19.0-openenv0.14.0-tf5.27.0}; MODEL_ENV=(-e AGENTLAB_MODEL -e USE_HUB_KERNELS=NO)
 fi
-. "$HERE/run_end.sh"; RUN_END_LOG="$EXP/out/$NAME_OUT/run-end.log"; STARTED=1
-# in the background so that a TERM or INT to this script stops the container (and then the run-end cleanup runs)
+[ "$SIGNALED" != 1 ] || exit 143   # stopped before the container was launched
+# in the background so that a TERM or INT to this script reaches the trap and stops the container
 docker run --rm --init --name "$NAME" "${DEVICE[@]}" "${MODEL_ENV[@]}" \
   --security-opt no-new-privileges --shm-size 16g --memory 220g --network host \
   -e AGENTLAB_API_KEY -e MAX_STEPS -e LIMIT -e MAX_CONCURRENT_ROLLOUTS -e GRAD_ACCUM -e SCREEN_MODEL -e HF_HUB_OFFLINE=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
@@ -142,7 +145,5 @@ docker run --rm --init --name "$NAME" "${DEVICE[@]}" "${MODEL_ENV[@]}" \
   "${INIT[@]}" -v "$OPENENV_ENVS_DIR":/openenv-envs:ro -v "$STAGED":"$STAGED":ro -v "$EXP/out":/adapters \
   --entrypoint timeout "$IMAGE" -s TERM -k 60 "$LIMIT" python3 -s "/work/$SCRIPT" "${ARGS[@]}" &
 CPID=$!
-trap 'docker stop -t 60 "$NAME" >/dev/null 2>&1' TERM INT HUP
-wait $CPID; rc=$?
-if [ "$rc" -gt 128 ] && kill -0 $CPID 2>/dev/null; then wait $CPID; rc=$?; fi
-exit $rc
+wait_for_trainer $CPID
+exit $TRAINER_RC

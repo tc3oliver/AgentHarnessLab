@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -1424,76 +1425,152 @@ def test_s3c_may_set_a_six_hour_limit_only_with_its_s0c_binding(tmp_path: Path) 
     assert grpo.Run1().wall_limit_s == 7200
 
 
-def run_end_script(
-    tmp_path: Path, env: dict[str, str], docker_stop_rc: int = 0
-) -> subprocess.CompletedProcess[str]:
-    """`run_end 3` of scripts/rl/run_end.sh with a fake `docker` that records its arguments."""
+def fake_docker(tmp_path: Path, *, stop_rc: int = 0, inspect_rc: int = 0) -> dict[str, str]:
+    """A `docker` that records its arguments; `stop` kills the PID in `trainer.pid`, if there is one."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     fake = bin_dir / "docker"
-    fake.write_text(f'#!/bin/bash\necho "$*" >> {tmp_path}/docker.log\nexit {docker_stop_rc}\n')
+    fake.write_text(
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/docker.log\n'
+        f'[ "$1" = stop ] && [ -s {tmp_path}/trainer.pid ]'
+        f' && kill "$(cat {tmp_path}/trainer.pid)" 2>/dev/null\n'
+        f'[ "$1" = stop ] && exit {stop_rc}\n[ "$1" = inspect ] && exit {inspect_rc}\nexit 0\n'
+    )
     fake.chmod(0o755)
-    base = {
+    return {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "NAME": "trainer-c",
         "ENGINE": "engine-c",
         "RUN_END_LOG": str(tmp_path / "run-end.log"),
     }
+
+
+def shell(env: dict[str, str], script: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
-        ["bash", "-c", f'. "{ROOT}/scripts/rl/run_end.sh"; run_end 3'],  # noqa: S607
-        env={**base, **env},
+        ["bash", "-c", f'. "{ROOT}/scripts/rl/run_end.sh"; {script}'],  # noqa: S607
+        env=env,
         capture_output=True,
         text=True,
         check=False,
     )
 
 
-def test_run_end_stops_the_engine_by_name_and_openenv_by_pid_and_writes_one_line(tmp_path: Path) -> None:
-    sleeper = subprocess.Popen(["sleep", "60"])  # noqa: S607
+def named_sleeper(name: str) -> subprocess.Popen[bytes]:
+    """A process whose command line contains `name` (what /proc/PID/cmdline shows)."""
+    proc = subprocess.Popen(["bash", "-c", f"exec -a {name} sleep 60"])  # noqa: S603, S607
+    time.sleep(0.3)
+    return proc
+
+
+def test_run_end_with_stop_services_stops_the_engine_by_name_and_a_verified_openenv_pid(
+    tmp_path: Path,
+) -> None:
+    openenv = named_sleeper("serve_openenv.py")
     pid_file = tmp_path / "openenv.pid"
-    pid_file.write_text(f"{sleeper.pid}\n")
+    pid_file.write_text(f"{openenv.pid}\n")
     try:
-        done = run_end_script(tmp_path, {"OPENENV_PID_FILE": str(pid_file)})
-        assert done.returncode == 0
-        assert sleeper.wait(timeout=10) != 0  # killed by the signal
+        env = {**fake_docker(tmp_path), "STOP_SERVICES": "1", "OPENENV_PID_FILE": str(pid_file)}
+        done = shell(env, "run_end 3")
+        assert openenv.wait(timeout=15) != 0  # gone, by the signal
         assert (tmp_path / "docker.log").read_text().strip() == "stop -t 60 engine-c"
         line = done.stdout.strip()
-        assert line.startswith("run-end 20") and line.endswith(
-            "run=trainer-c exit=3 engine=engine-c:stopped openenv=stopped"
-        )
+        assert line.startswith("run-end 20")
+        assert line.endswith("run=trainer-c exit=3 engine=engine-c:stopped openenv=stopped")
         assert (tmp_path / "run-end.log").read_text().strip() == line
     finally:
-        sleeper.kill()
-        sleeper.wait()
+        openenv.kill()
+        openenv.wait()
 
 
-def test_run_end_reports_what_it_could_not_stop_and_can_keep_the_services(tmp_path: Path) -> None:
-    failed = run_end_script(tmp_path, {"OPENENV_PID_FILE": str(tmp_path / "none.pid")}, docker_stop_rc=1)
-    assert failed.stdout.strip().endswith("engine=engine-c:stop-failed openenv=not-running")
-    pid_file = tmp_path / "bad.pid"
-    pid_file.write_text("1 2; echo hi\n")  # never used as a command or a pattern
-    assert (
-        run_end_script(tmp_path, {"OPENENV_PID_FILE": str(pid_file)})
-        .stdout.strip()
-        .endswith("openenv=not-running")
-    )
-    sleeper = subprocess.Popen(["sleep", "60"])  # noqa: S607
-    pid_file.write_text(str(sleeper.pid))
+def test_run_end_stops_nothing_unless_stop_services_is_set(tmp_path: Path) -> None:
+    openenv = named_sleeper("serve_openenv.py")
+    pid_file = tmp_path / "openenv.pid"
+    pid_file.write_text(str(openenv.pid))
     try:
-        kept = run_end_script(tmp_path, {"KEEP_SERVICES": "1", "OPENENV_PID_FILE": str(pid_file)})
-        assert kept.stdout.strip().endswith("engine=engine-c:kept openenv=kept")
-        assert sleeper.poll() is None  # still running
+        done = shell({**fake_docker(tmp_path), "OPENENV_PID_FILE": str(pid_file)}, "run_end 0")
+        assert done.stdout.strip().endswith("engine=engine-c:kept openenv=kept")
+        assert not (tmp_path / "docker.log").exists() and openenv.poll() is None
+        assert shell(fake_docker(tmp_path), "run_end 0").stdout.strip().endswith("engine-c:kept openenv=none")
     finally:
-        sleeper.kill()
-        sleeper.wait()
-    no_openenv = run_end_script(tmp_path, {})
-    assert no_openenv.stdout.strip().endswith("engine=engine-c:stopped openenv=none")
+        openenv.kill()
+        openenv.wait()
 
 
-def test_the_run_script_runs_the_end_cleanup_only_for_a_launched_training_run(tmp_path: Path) -> None:
+def test_run_end_signals_only_a_pid_that_is_an_openenv_server_of_this_user(tmp_path: Path) -> None:
+    other = named_sleeper("not-the-server")
+    env = {**fake_docker(tmp_path), "STOP_SERVICES": "1"}
+    try:
+        for content, label in [
+            ("0", "pid-mismatch"),  # `kill 0` would signal the whole process group
+            ("1", "pid-mismatch"),
+            ("-5", "pid-mismatch"),
+            ("12 3; echo hi", "pid-mismatch"),
+            (str(other.pid), "pid-mismatch"),  # a live process, but not serve_openenv
+            ("", "not-running"),
+            ("4194300", "not-running"),  # no such process
+        ]:
+            pid_file = tmp_path / "p.pid"
+            pid_file.write_text(content)
+            done = shell({**env, "OPENENV_PID_FILE": str(pid_file)}, "run_end 0")
+            assert done.stdout.strip().endswith(f"openenv={label}"), (content, done.stdout)
+        assert other.poll() is None  # never signalled
+        assert (
+            shell({**env, "OPENENV_PID_FILE": str(tmp_path / "missing.pid")}, "run_end 0")
+            .stdout.strip()
+            .endswith("openenv=not-running")
+        )
+    finally:
+        other.kill()
+        other.wait()
+    failed = shell({**fake_docker(tmp_path, stop_rc=1), "STOP_SERVICES": "1"}, "run_end 0")
+    assert "engine=engine-c:stop-failed" in failed.stdout
+
+
+def test_a_docker_run_that_fails_at_once_is_not_a_started_run(tmp_path: Path) -> None:
+    env = fake_docker(tmp_path, inspect_rc=0)  # inspect finds a container of that name: it is another run's
+    for rc in (125, 126, 127):
+        done = shell(env, f"bash -c 'exit {rc}' & wait_for_trainer $!; echo started=$STARTED rc=$TRAINER_RC")
+        assert done.stdout.strip() == f"started=0 rc={rc}"
+    ended = shell(
+        fake_docker(tmp_path, inspect_rc=1),
+        "bash -c 'exit 3' & wait_for_trainer $!; echo started=$STARTED rc=$TRAINER_RC",
+    )
+    assert ended.stdout.strip() == "started=1 rc=3"  # the run began and ended before inspect saw it
+    running = shell(
+        fake_docker(tmp_path), "(sleep 2; exit 0) & wait_for_trainer $!; echo started=$STARTED rc=$TRAINER_RC"
+    )
+    assert running.stdout.strip() == "started=1 rc=0"
+
+
+def test_a_term_to_the_script_stops_the_trainer_by_name_and_the_end_cleanup_runs(tmp_path: Path) -> None:
+    import signal
+
+    env = {**fake_docker(tmp_path), "STOP_SERVICES": "1"}
+    script = (
+        f'trap stop_trainer TERM INT HUP; sleep 60 & echo $! > "{tmp_path}/trainer.pid"; '
+        'wait_for_trainer $!; [ "$STARTED" = 1 ] && run_end $TRAINER_RC; echo started=$STARTED'
+    )
+    proc = subprocess.Popen(  # noqa: S603
+        ["bash", "-c", f'. "{ROOT}/scripts/rl/run_end.sh"; {script}'],  # noqa: S607
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    time.sleep(2)
+    proc.send_signal(signal.SIGTERM)
+    out, _ = proc.communicate(timeout=30)
+    log = (tmp_path / "docker.log").read_text().splitlines()
+    assert "stop -t 60 trainer-c" in log and "stop -t 60 engine-c" in log
+    assert "exit=143 engine=engine-c:stopped" in out and out.strip().endswith("started=1")
+
+
+def test_the_run_script_wires_the_end_cleanup_after_the_container_exists(tmp_path: Path) -> None:
     source = (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()
-    assert "trap finish EXIT" in source and 'run_end "$rc"' in source and "STARTED=1" in source
-    assert source.index("STARTED=1") > source.index("serving.json")  # after the engine checks that can refuse
+    assert "trap finish EXIT" in source and 'run_end "$rc"' in source and "wait_for_trainer $CPID" in source
+    assert "STARTED=1" not in source  # set by wait_for_trainer, never before the container exists
+    assert source.index("trap stop_trainer TERM INT HUP") < source.index(
+        'docker run --rm --init --name "$NAME"'
+    )
     refused = run_script(
         tmp_path, {"MAX_STEPS": "3"}
     )  # refused before launch: no run-end line, engine untouched
