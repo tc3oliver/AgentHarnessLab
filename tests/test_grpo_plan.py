@@ -1422,3 +1422,47 @@ def test_s3c_may_set_a_six_hour_limit_only_with_its_s0c_binding(tmp_path: Path) 
     # the default limit and the S0 smoke are unchanged
     assert grpo.run1_from_env({"LIMIT": "21600"})[0].wall_limit_s == 21600
     assert grpo.Run1().wall_limit_s == 7200
+
+
+class _FakeCuda:
+    def __init__(self):
+        self.reset_calls = 0
+
+    def max_memory_allocated(self):
+        return 146_250_000_000
+
+    def max_memory_reserved(self):
+        return 160_000_000_000
+
+    def reset_peak_memory_stats(self):
+        self.reset_calls += 1
+
+
+def test_the_memory_peak_goes_into_the_log_and_the_newest_history_entry_and_is_reset():
+    cuda, history = _FakeCuda(), [{"step": 1, "loss": 0.1}, {"step": 2, "loss": 0.2}]
+    logs = {"loss": 0.2}
+    grpo.add_memory_peak(history, logs, cuda)
+    for entry in (logs, history[-1]):
+        assert entry["perf/max_memory_allocated_gb"] == 146.25
+        assert entry["perf/max_memory_reserved_gb"] == 160.0
+    assert "perf/max_memory_allocated_gb" not in history[0]
+    assert cuda.reset_calls == 1
+
+
+def test_a_failing_memory_read_is_swallowed_and_empty_inputs_are_fine(caplog):
+    class Broken(_FakeCuda):
+        def max_memory_allocated(self):
+            raise RuntimeError("no device")
+
+    history = [{"step": 1}]
+    grpo.add_memory_peak(history, {}, Broken())
+    assert history == [{"step": 1}]
+    assert "could not read the GPU memory peak" in caplog.text
+    cuda = _FakeCuda()
+    grpo.add_memory_peak([], None, cuda)
+    assert cuda.reset_calls == 1
+
+
+def test_the_trainer_script_logs_the_memory_peak_on_every_log():
+    source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    assert "add_memory_peak(state.log_history, logs, torch.cuda)" in source
