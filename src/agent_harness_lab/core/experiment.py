@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_harness_lab.core.config import EvalConfig
+from agent_harness_lab.core.endpoint import probe_endpoint
 from agent_harness_lab.core.manifest import MANIFEST_FILE, BenchmarkInfo, Manifest, new_manifest
 from agent_harness_lab.core.registry import DATASETS, HARNESSES, RUNNERS
 from agent_harness_lab.core.results import TrialResult
@@ -74,7 +75,8 @@ def run_evaluation(
 
     run_dir = Path(config.output_dir) / config.name
     _prepare_dir(run_dir, overwrite)
-    manifest = new_manifest(config, loaded, len(plan), runner.simulated, runtime, benchmark)
+    endpoint = None if runner.simulated else probe_endpoint(config)
+    manifest = new_manifest(config, loaded, len(plan), runner.simulated, runtime, benchmark, endpoint)
     manifest.write(run_dir)
 
     results: list[TrialResult] = []

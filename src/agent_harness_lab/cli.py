@@ -113,6 +113,7 @@ def compare(
     base_dir, candidate_dir = resolve_run(base, runs), resolve_run(candidate, runs)
     a, b = Manifest.read(base_dir), Manifest.read(candidate_dir)
     found = verdict(a, b)
+    notice = ""
     if not found.comparable:
         reasons = explain(found)
         if not allow_mismatch:
@@ -120,9 +121,10 @@ def compare(
                 f"runs are not comparable:\n{reasons}\npass --allow-mismatch to compare anyway"
             )
         typer.echo(f"warning: runs are NOT comparable, compared anyway:\n{reasons}", err=True)
+        notice = f"> **NOT directly comparable.** Compared anyway (--allow-mismatch):\n{reasons}\n\n"
     a_results, b_results = read_results(base_dir), read_results(candidate_dir)
     result = compare_runs(a, a_results, b, b_results, allow_mismatch=True)
-    text = render_comparison(result) + "\n" + render_extras(found, result, a_results, b_results)
+    text = notice + render_comparison(result) + "\n" + render_extras(found, result, a_results, b_results)
     if output is not None:
         output.write_text(text, encoding="utf-8")
     if jsonl is not None:
@@ -274,7 +276,9 @@ def benchmark_history(
     jsonl: Annotated[Path | None, typer.Option("--jsonl", help="Also write JSON lines.")] = None,
 ) -> None:
     """List past runs: model, date, solve rate and manifest hash. Compare one with `agentlab compare`."""
-    entries = history(runs, suite=suite, profile=profile, model=model)
+    entries = history(
+        runs, suite=suite, profile=profile, model=model, warn=lambda m: typer.echo(f"warning: {m}", err=True)
+    )
     for e in entries:
         rate = "n/a" if e.solve_rate is None else f"{e.solve_rate:.1%} of {e.n_graded}"
         typer.echo(

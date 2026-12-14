@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, mo
 
 from agent_harness_lab import __version__
 from agent_harness_lab.core.config import EvalConfig, canonical_hash
+from agent_harness_lab.core.endpoint import EndpointInfo
 from agent_harness_lab.dataset.base import LoadedDataset, Provenance
 from agent_harness_lab.dataset.loaders import tasks_hash
 from agent_harness_lab.errors import RunError
@@ -101,6 +102,8 @@ class Manifest(BaseModel):
     """Versions reported by the runner at preflight: Harbor, Docker, served model, engine."""
     benchmark: BenchmarkInfo | None = None
     """Set by `agentlab benchmark run`; absent for runs made from a config file."""
+    endpoint: EndpointInfo | None = None
+    """What the serving endpoint reported at run start; absent for simulated runs and older manifests."""
 
     @model_validator(mode="before")
     @classmethod
@@ -210,6 +213,7 @@ def new_manifest(
     simulated: bool,
     runtime: dict[str, str],
     benchmark: BenchmarkInfo | None = None,
+    endpoint: EndpointInfo | None = None,
 ) -> Manifest:
     return Manifest(
         name=config.name,
@@ -240,4 +244,5 @@ def new_manifest(
         packages=installed_packages(),
         runtime=runtime,
         benchmark=benchmark,
+        endpoint=endpoint,
     )
