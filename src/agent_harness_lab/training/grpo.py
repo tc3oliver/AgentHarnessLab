@@ -65,11 +65,13 @@ QWEN4_MAX_WALL_LIMIT_S = 16200
 QWEN4_SAVE_STEPS = 10
 QWEN4_IMPORTANCE_RATIO_LIMIT = 100.0
 QWEN4_DURATION_WINDOW = 6
-QWEN4_DEFAULT_FLOOR = 0.07
+QWEN4_FLOOR = 0.07
+"""The engine's own prefill-vs-decode mean |log-prob difference| (Amendment 13 (d))."""
+FLOOR_TOLERANCE = 0.2
 QWEN4_LOGP_GAP_FACTOR = 2.0
 """Amendment 15 (q4-r1): a run of Qwen4 without SMOKE=1 may set `MAX_STEPS` up to 24 and `LIMIT` up to
 16,200 s (4.5 h); it saves every 10 steps; the importance ratio stops it above 100 (2 steps in a row); the
-sampling logp difference stops it above 2F (2 steps in a row, F = `SAMPLING_FLOOR`, default 0.07); the
+sampling logp difference stops it above 2F (2 steps in a row, F = `SAMPLING_FLOOR`, required); the
 duration stop looks at 6 groups (48 rollouts)."""
 
 
@@ -196,23 +198,46 @@ BOUNDED = {"gradient_accumulation_steps": (1, 8)}
 sets it records it in `plan.json` (`plan.gradient_accumulation_steps`, `overrides`)."""
 
 
+def effective_floor(measured: float | None) -> float:
+    """F for the limits: 0.07, unless the measured floor differs from it by more than 20% (Amendment 13 (d)4).
+    The trainer's stop rule and `scripts/rl/s0_gate.py` both use this function."""
+    if measured is None:
+        return QWEN4_FLOOR
+    if not math.isfinite(measured) or not 0 < measured <= 0.5:
+        raise ValueError(f"the measured floor must be a positive number, at most 0.5, got {measured}")
+    return measured if abs(measured - QWEN4_FLOOR) / QWEN4_FLOOR > FLOOR_TOLERANCE else QWEN4_FLOOR
+
+
 def qwen4_floor(environ: Mapping[str, str]) -> float:
-    """F of Amendment 13 (d): `SAMPLING_FLOOR` (the floor measured for the run's prompts), default 0.07."""
+    """F of the run: `effective_floor` of `SAMPLING_FLOOR`. Unset gives 0.07 here (the smoke of S0 had no
+    measurement); `qwen4_limits_problem` refuses a run without the smoke that does not set it."""
     raw = environ.get("SAMPLING_FLOOR")
-    if not raw:
-        return QWEN4_DEFAULT_FLOOR
-    value = float(raw)
-    if not 0.0 < value <= 0.5:
-        raise ValueError(f"SAMPLING_FLOOR must be above 0 and at most 0.5, got {raw}")
-    return value
+    return effective_floor(float(raw) if raw else None)
+
+
+def qwen4_floor_note(environ: Mapping[str, str]) -> str:
+    """One line for the log: the measured floor, the F used and the limit 2F."""
+    raw = environ.get("SAMPLING_FLOOR")
+    used = qwen4_floor(environ)
+    kept = "kept" if used == QWEN4_FLOOR else "used"
+    return (
+        f"SAMPLING_FLOOR {raw or 'unset'}: F = {used} {kept} ({FLOOR_TOLERANCE:.0%} tolerance around "
+        f"{QWEN4_FLOOR}); the logp stop limit is {round(QWEN4_LOGP_GAP_FACTOR * used, 6)}"
+    )
 
 
 def qwen4_limits_problem(environ: Mapping[str, str]) -> str | None:
-    """A Qwen4 run without SMOKE=1 may set `MAX_STEPS` and `LIMIT` up to Amendment 15's 24 steps and 16,200 s.
-    Returns why not (the caller refuses), or None when that holds or does not apply (another model, the
-    smoke)."""
+    """A Qwen4 run without SMOKE=1 must set `SAMPLING_FLOOR` and may set `MAX_STEPS` and `LIMIT` up to
+    Amendment 15's 24 steps and 16,200 s. Returns why not (the caller refuses), or None when that holds or
+    does not apply (another model, the smoke)."""
     if environ.get("AGENTLAB_MODEL") != QWEN4_MODEL or environ.get("SMOKE") == "1":
         return None
+    if not environ.get("SAMPLING_FLOOR"):
+        return "SAMPLING_FLOOR must be set to the floor measured for the run's prompts (Amendment 15: 0.0905)"
+    try:
+        qwen4_floor(environ)
+    except ValueError as error:
+        return str(error)
     for name, high in (("MAX_STEPS", QWEN4_MAX_STEPS), ("LIMIT", QWEN4_MAX_WALL_LIMIT_S)):
         raw = environ.get(name)
         if raw and int(raw) > high:
@@ -257,7 +282,7 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
             trust_remote_code=True,
             save_steps=QWEN4_SAVE_STEPS,
             importance_ratio_limit=QWEN4_IMPORTANCE_RATIO_LIMIT,
-            logp_gap_limit=QWEN4_LOGP_GAP_FACTOR * qwen4_floor(environ),
+            logp_gap_limit=round(QWEN4_LOGP_GAP_FACTOR * qwen4_floor(environ), 6),
             duration_window=QWEN4_DURATION_WINDOW,
         )
     elif model != default.model:
@@ -669,6 +694,18 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
             file.write(json.dumps(row) + "\n")
     except Exception:
         logging.exception("step %s: could not log the step time (training goes on)", step)
+
+
+def make_files_readable(directory: str) -> None:
+    """Add group and other read permission to the files directly in `directory` (the adapter written to
+    `final/` by the trainer container, which runs as root and writes mode 600, so that the evaluation can read
+    it). Bookkeeping: a failure is logged and swallowed."""
+    try:
+        for entry in Path(directory).iterdir():
+            if entry.is_file():
+                entry.chmod(entry.stat().st_mode | 0o044)
+    except Exception:
+        logging.exception("could not make %s readable (the adapter is saved)", directory)
 
 
 def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: Any) -> None:

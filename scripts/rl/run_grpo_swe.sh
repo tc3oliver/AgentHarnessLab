@@ -52,6 +52,10 @@ import os, sys
 from agent_harness_lab.training.grpo import qwen4_limits_problem
 problem = qwen4_limits_problem(os.environ)
 sys.exit(problem or 0)" || exit 2
+  PYTHONPATH="$SRC" python3 -c "
+import os
+from agent_harness_lab.training.grpo import qwen4_floor_note
+print(qwen4_floor_note(os.environ) if os.environ.get('AGENTLAB_MODEL') == 'Qwen/Qwen4-35B-A3B' else '')" | grep . || true
   Q4=$(PYTHONPATH="$SRC" python3 -c "import os; print(int(os.environ.get('AGENTLAB_MODEL') == 'Qwen/Qwen4-35B-A3B' and os.environ.get('SMOKE') != '1'))") || exit 2
   for o in $OVERRIDES; do
     [ "$o" = max_concurrent_rollouts ] || [ "$o" = gradient_accumulation_steps ] || { [ "$o" = wall_limit_s ] && [ "$S3C" = 1 ]; } || { [ "$Q4" = 1 ] && { [ "$o" = max_steps ] || [ "$o" = wall_limit_s ]; }; } || [ "${SMOKE:-}" = 1 ] || { echo "$o differs from Run1 (overrides: $OVERRIDES): that is the S0 smoke, set SMOKE=1 MAX_STEPS=3 LIMIT=10800" >&2; exit 2; }

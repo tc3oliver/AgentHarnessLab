@@ -48,6 +48,7 @@ from agent_harness_lab.training.grpo import (
     concurrency_report,
     ledgered,
     log_step,
+    make_files_readable,
     in_flight,
     adapter_sha1,
     init_adapter_from_env,
@@ -411,6 +412,7 @@ def main() -> None:
         write_history(trainer, out)
         try:
             trainer.save_model(os.path.join(out, "final"))
+            make_files_readable(os.path.join(out, "final"))
         except BaseException:
             logging.exception("saving the adapter on SIGTERM failed")
         sys.exit(143)
@@ -419,6 +421,7 @@ def main() -> None:
     try:
         trainer.train()
         trainer.save_model(os.path.join(out, "final"))
+        make_files_readable(os.path.join(out, "final"))
     finally:
         write_history(trainer, out)
 

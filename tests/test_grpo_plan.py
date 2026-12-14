@@ -1744,7 +1744,9 @@ def test_the_qwen4_plan_carries_amendment_15s_stop_rules_and_leaves_qwen3_8_alon
     q4, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
     assert q4.save_steps == 10 and q4.importance_ratio_limit == 100.0 and q4.duration_window == 6
     assert q4.logp_gap_limit == pytest.approx(0.181)
-    assert grpo.run1_from_env(QWEN4)[0].logp_gap_limit == pytest.approx(0.14)  # F = 0.07 unless measured
+    assert grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.075"})[0].logp_gap_limit == pytest.approx(0.14)
+    assert grpo.run1_from_env(QWEN4)[0].logp_gap_limit == pytest.approx(0.14)  # the smoke has no measurement
+    assert q4.trl_args()["save_steps"] == 10 and grpo.Run1().trl_args()["save_steps"] == 2
     base, _ = grpo.run1_from_env({})
     assert (base.save_steps, base.importance_ratio_limit, base.logp_gap_limit, base.duration_window) == (
         2,
@@ -1782,10 +1784,16 @@ def test_the_qwen4_stop_rules_need_two_steps_in_a_row_above_the_limits() -> None
 
 
 def test_a_qwen4_run_may_set_steps_and_the_limit_up_to_amendment_15_without_the_smoke() -> None:
-    assert grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "24", "LIMIT": "16200"}) is None
-    assert grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "12", "LIMIT": "7200"}) is None
-    assert "MAX_STEPS 25" in (grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "25"}) or "")
-    assert "LIMIT 16201" in (grpo.qwen4_limits_problem({**QWEN4, "LIMIT": "16201"}) or "")
+    q4 = {**QWEN4, "SAMPLING_FLOOR": "0.0905"}
+    assert grpo.qwen4_limits_problem({**q4, "MAX_STEPS": "24", "LIMIT": "16200"}) is None
+    assert grpo.qwen4_limits_problem({**q4, "MAX_STEPS": "12", "LIMIT": "7200"}) is None
+    assert "MAX_STEPS 25" in (grpo.qwen4_limits_problem({**q4, "MAX_STEPS": "25"}) or "")
+    assert "LIMIT 16201" in (grpo.qwen4_limits_problem({**q4, "LIMIT": "16201"}) or "")
+    assert "SAMPLING_FLOOR must be set" in (grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "24"}) or "")
+    for bad in ("0", "-1", "0.6", "nan"):
+        assert "floor must be a positive number" in (
+            grpo.qwen4_limits_problem({**QWEN4, "SAMPLING_FLOOR": bad}) or ""
+        )
     assert (
         grpo.qwen4_limits_problem({**QWEN4, "SMOKE": "1", "MAX_STEPS": "99"}) is None
     )  # the smoke has its own rules
@@ -1793,7 +1801,10 @@ def test_a_qwen4_run_may_set_steps_and_the_limit_up_to_amendment_15_without_the_
 
 
 def test_the_run_script_lets_q4_r1s_steps_and_limit_through_and_nothing_else(tmp_path: Path) -> None:
-    ok = {**QWEN4, "MAX_STEPS": "24", "LIMIT": "16200", "GRAD_ACCUM": "4", "MAX_CONCURRENT_ROLLOUTS": "8"}
+    ok = {**QWEN4, "SAMPLING_FLOOR": "0.0905", "MAX_STEPS": "24", "LIMIT": "16200", "GRAD_ACCUM": "4"}
+    ok["MAX_CONCURRENT_ROLLOUTS"] = "8"
+    no_floor = {k: v for k, v in ok.items() if k != "SAMPLING_FLOOR"}
+    assert "SAMPLING_FLOOR must be set" in run_script(tmp_path, no_floor).stderr
     got = run_script(tmp_path, ok)  # past the overrides: it stops at the S0 binding, which q4-r1 must name
     assert got.returncode == 2 and "S0_PLAN" in got.stderr and "differs from Run1" not in got.stderr
     too_long = run_script(tmp_path, {**ok, "LIMIT": "20000"})
@@ -1807,3 +1818,61 @@ def test_the_run_script_lets_q4_r1s_steps_and_limit_through_and_nothing_else(tmp
     )
     assert "differs from Run1" not in other.stderr
     assert "-e SAMPLING_FLOOR" in (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()
+
+
+def test_the_floor_rule_is_one_function_for_the_trainer_and_the_gate() -> None:
+    gate = load_script("s0_gate")
+    assert gate.effective_floor is grpo.effective_floor and gate.QWEN4_FLOOR == grpo.QWEN4_FLOOR == 0.07
+    for measured, used in [
+        (None, 0.07),
+        (0.075, 0.07),
+        (0.057, 0.07),
+        (0.05, 0.05),
+        (0.0905, 0.0905),
+        (0.15, 0.15),
+    ]:
+        assert grpo.effective_floor(measured) == used
+        env = {**QWEN4, "SAMPLING_FLOOR": str(measured)} if measured else QWEN4
+        assert grpo.qwen4_floor(env) == used
+        assert grpo.run1_from_env(env)[0].logp_gap_limit == round(2 * used, 6)
+    note = grpo.qwen4_floor_note({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    assert "F = 0.0905 used" in note and "0.181" in note
+    assert "F = 0.07 kept" in grpo.qwen4_floor_note({**QWEN4, "SAMPLING_FLOOR": "0.075"})
+
+
+def test_the_stop_limits_are_inclusive_at_the_boundary() -> None:
+    plan, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    ratio, gap = "sampling__importance_sampling_ratio__max", "sampling__sampling_logp_difference__mean"
+    limit = plan.logp_gap_limit
+    assert limit == 0.181
+    assert grpo.stop_reason(_steps(**{ratio: [100.0, 100.0]}), run=plan) is None  # exactly 100: no stop
+    assert grpo.stop_reason(_steps(**{ratio: [100.01, 100.01]}), run=plan) is not None
+    assert grpo.stop_reason(_steps(**{gap: [0.181, 0.181]}), run=plan) is None  # exactly 2F: no stop
+    assert grpo.stop_reason(_steps(**{gap: [0.1811, 0.1811]}), run=plan) is not None
+
+
+def test_the_qwen4_duration_stop_looks_at_48_rollouts_and_qwen3_8_at_24() -> None:
+    q4, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    rows = [{"harness": "pi", "wall_s": 100.0}] * 24 + [{"harness": "pi", "wall_s": 700.0}] * 24
+    timeouts = {"pi": 1200.0}
+    assert grpo.harness_duration_reason(rows, timeouts, grpo.Run1()) is not None  # the last 24 are slow
+    assert grpo.harness_duration_reason(rows, timeouts, q4) is None  # median of 48 is 400
+    assert grpo.harness_duration_reason(rows[1:], timeouts, q4) is None  # 47 rollouts: not enough yet
+    slower = [{"harness": "pi", "wall_s": 700.0}] * 30 + [{"harness": "pi", "wall_s": 100.0}] * 18
+    assert grpo.harness_duration_reason(slower[::-1], timeouts, q4) is not None  # 30 of the last 48 are slow
+
+
+def test_the_saved_adapter_files_are_made_readable_for_the_evaluation(tmp_path: Path) -> None:
+    final = tmp_path / "final"
+    final.mkdir()
+    weights = final / "adapter_model.safetensors"
+    weights.write_bytes(b"x")
+    weights.chmod(0o600)
+    (final / "sub").mkdir()
+    sub_mode = (final / "sub").stat().st_mode
+    grpo.make_files_readable(str(final))
+    assert weights.stat().st_mode & 0o777 == 0o644
+    assert (final / "sub").stat().st_mode == sub_mode  # directories are left alone
+    grpo.make_files_readable(str(tmp_path / "missing"))  # never raises
+    source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    assert source.count('make_files_readable(os.path.join(out, "final"))') == 2  # normal end and SIGTERM

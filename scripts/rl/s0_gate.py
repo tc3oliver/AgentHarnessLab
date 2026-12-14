@@ -30,14 +30,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # stdlib-only module of this repository
+from agent_harness_lab.training.grpo import FLOOR_TOLERANCE, QWEN4_FLOOR, effective_floor
+
 MAX_LOGP_DIFFERENCE = 0.02
 MAX_IMPORTANCE_RATIO = 10.0
 QWEN38_MODEL = "Qwen/Qwen3.8-27B"
 QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
-QWEN4_FLOOR = 0.07
-"""The engine's own prefill-vs-decode mean |log-prob difference| (Amendment 13 (d))."""
 QWEN4_MAX_IMPORTANCE_RATIO = 100.0
-FLOOR_TOLERANCE = 0.2
 GATE_MULTIPLE = 2.0
 TRIGGER_MULTIPLE = 1.5
 LOGP_KEY = "sampling/sampling_logp_difference/mean"
@@ -50,15 +50,6 @@ def load_history(path: Path) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError(f"{file} is not a list of log rows")
     return [row for row in data if isinstance(row, dict)]
-
-
-def effective_floor(measured: float | None) -> float:
-    """F for the limits: 0.07, unless the measured floor differs from it by more than 20% (Amendment 13 (d)4)."""
-    if measured is None:
-        return QWEN4_FLOOR
-    if not math.isfinite(measured) or measured <= 0:
-        raise ValueError(f"--floor must be a positive number, got {measured}")
-    return measured if abs(measured - QWEN4_FLOOR) / QWEN4_FLOOR > FLOOR_TOLERANCE else QWEN4_FLOOR
 
 
 def limits_for(model: str | None, floor: float | None = None) -> tuple[float, float]:
