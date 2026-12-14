@@ -42,6 +42,9 @@ class BenchmarkEntry(Strict):
     """Path of a dataset config (configs/datasets/*.yaml); required when available."""
     license: str | None = None
     notes: str = ""
+    image_lock: str | None = None
+    """Path of a file mapping task ids to the digest of their base image, for tasks whose Dockerfile builds
+    `FROM` a mutable tag. `benchmark run` checks the local image against it."""
     profiles: dict[Profile, list[str] | Literal["all"]] = Field(default_factory=dict)
     """Pinned task names per profile. `all` means the dataset config's whole task list. A profile that is
     not listed is not offered by this benchmark."""

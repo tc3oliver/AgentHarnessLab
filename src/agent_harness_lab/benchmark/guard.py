@@ -26,6 +26,7 @@ Category = Literal[
     "harness",
     "config",
     "endpoint",
+    "images",
 ]
 
 _NATIVE_FREE = {"sampling", "server_args"}
@@ -126,7 +127,7 @@ def verdict(base: Manifest, candidate: Manifest) -> Verdict:
             found.append(_diff("harness", key, a[key], b[key]))
         else:
             found.append(_diff("config", key, a[key], b[key], expected=native and key in _NATIVE_FREE))
-    found += _endpoint(base, candidate)
+    found += _endpoint(base, candidate) + _images(base, candidate)
     return Verdict(base_mode=modes[0], candidate_mode=modes[1], differences=found)
 
 
@@ -167,3 +168,27 @@ def _datasets(a: list[tuple[str, ...]], b: list[tuple[str, ...]]) -> list[Differ
 
 def explain(v: Verdict) -> str:
     return "\n".join(f"  - {d.line()}" for d in v.differences)
+
+
+def _images(base: Manifest, candidate: Manifest) -> list[Difference]:
+    """Base images of the same task with another digest, or pinned on one side only: a warning."""
+    a = base.benchmark.base_images if base.benchmark else {}
+    b = candidate.benchmark.base_images if candidate.benchmark else {}
+    found = [
+        Difference(
+            category="images", key=t, base=a[t].split("@")[-1], candidate=b[t].split("@")[-1], warning=True
+        )
+        for t in sorted(a.keys() & b.keys())
+        if a[t] != b[t]
+    ]
+    if a.keys() ^ b.keys():
+        found.append(
+            Difference(
+                category="images",
+                key="pinned tasks",
+                base=str(len(a)),
+                candidate=str(len(b)),
+                warning=True,
+            )
+        )
+    return found

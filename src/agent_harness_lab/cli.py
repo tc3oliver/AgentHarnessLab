@@ -12,6 +12,7 @@ from agent_harness_lab import __version__
 from agent_harness_lab.benchmark.build import build_config, dataset_data, select
 from agent_harness_lab.benchmark.guard import explain, verdict
 from agent_harness_lab.benchmark.history import history, resolve_run
+from agent_harness_lab.benchmark.lock import check_base_images, load_lock
 from agent_harness_lab.benchmark.report import render_extras, write_jsonl
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import (
@@ -412,8 +413,19 @@ def benchmark_run(
         tasks = [t for d in loaded for t in d.tasks]
         for tag, built in build_images(config.harnesses, tasks):
             typer.echo(f"{'built ' if built else 'exists'} {tag}")
+    info = selection.info().model_copy(update={"mode": mode})
+    locked = {e.name: load_lock(selection.root / e.image_lock) for e in selection.included if e.image_lock}
+    base_images: dict[str, str] = {}
+    for d in loaded:
+        if d.config.name in locked:
+            verified, unpinned = check_base_images(locked[d.config.name], d.tasks)
+            base_images.update(verified)
+            if unpinned:
+                typer.echo(
+                    f"warning: {len(unpinned)} {d.config.name} tasks have no pinned base image", err=True
+                )
     run_dir = run_evaluation(
-        config, overwrite=overwrite, benchmark=selection.info().model_copy(update={"mode": mode})
+        config, overwrite=overwrite, benchmark=info.model_copy(update={"base_images": base_images})
     )
     typer.echo(render_run(Manifest.read(run_dir), read_results(run_dir)))
     typer.echo(f"Wrote {run_dir}")
