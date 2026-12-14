@@ -1456,16 +1456,25 @@ def shell(env: dict[str, str], script: str) -> subprocess.CompletedProcess[str]:
 
 
 def named_sleeper(name: str) -> subprocess.Popen[bytes]:
-    """A process whose command line contains `name` (what /proc/PID/cmdline shows)."""
+    """A process whose argv[0] is `name` (what /proc/PID/cmdline starts with)."""
     proc = subprocess.Popen(["bash", "-c", f"exec -a {name} sleep 60"])  # noqa: S603, S607
     time.sleep(0.3)
+    return proc
+
+
+def openenv_like(tmp_path: Path, script: str = "serve_openenv.py") -> subprocess.Popen[bytes]:
+    """`python3 -I .../serve_openenv.py`, the shape serve_openenv.sh's exec gives the real server."""
+    path = tmp_path / script
+    path.write_text("import time\ntime.sleep(60)\n")
+    proc = subprocess.Popen([sys.executable, "-I", str(path)])  # noqa: S603
+    time.sleep(0.5)
     return proc
 
 
 def test_run_end_with_stop_services_stops_the_engine_by_name_and_a_verified_openenv_pid(
     tmp_path: Path,
 ) -> None:
-    openenv = named_sleeper("serve_openenv.py")
+    openenv = openenv_like(tmp_path)
     pid_file = tmp_path / "openenv.pid"
     pid_file.write_text(f"{openenv.pid}\n")
     try:
@@ -1483,7 +1492,7 @@ def test_run_end_with_stop_services_stops_the_engine_by_name_and_a_verified_open
 
 
 def test_run_end_stops_nothing_unless_stop_services_is_set(tmp_path: Path) -> None:
-    openenv = named_sleeper("serve_openenv.py")
+    openenv = openenv_like(tmp_path)
     pid_file = tmp_path / "openenv.pid"
     pid_file.write_text(str(openenv.pid))
     try:
@@ -1498,6 +1507,10 @@ def test_run_end_stops_nothing_unless_stop_services_is_set(tmp_path: Path) -> No
 
 def test_run_end_signals_only_a_pid_that_is_an_openenv_server_of_this_user(tmp_path: Path) -> None:
     other = named_sleeper("not-the-server")
+    (tmp_path / "serve_openenv.log").write_text("")
+    tail = subprocess.Popen(["tail", "-f", str(tmp_path / "serve_openenv.log")])  # noqa: S603, S607
+    looks_like = named_sleeper("serve_openenv.py")
+    time.sleep(0.3)
     env = {**fake_docker(tmp_path), "STOP_SERVICES": "1"}
     try:
         for content, label in [
@@ -1506,6 +1519,11 @@ def test_run_end_signals_only_a_pid_that_is_an_openenv_server_of_this_user(tmp_p
             ("-5", "pid-mismatch"),
             ("12 3; echo hi", "pid-mismatch"),
             (str(other.pid), "pid-mismatch"),  # a live process, but not serve_openenv
+            (
+                str(tail.pid),
+                "pid-mismatch",
+            ),  # `tail -f serve_openenv.log`: the name is in the command line, not the script
+            (str(looks_like.pid), "pid-mismatch"),  # argv[0] is not an interpreter
             ("", "not-running"),
             ("4194300", "not-running"),  # no such process
         ]:
@@ -1513,15 +1531,16 @@ def test_run_end_signals_only_a_pid_that_is_an_openenv_server_of_this_user(tmp_p
             pid_file.write_text(content)
             done = shell({**env, "OPENENV_PID_FILE": str(pid_file)}, "run_end 0")
             assert done.stdout.strip().endswith(f"openenv={label}"), (content, done.stdout)
-        assert other.poll() is None  # never signalled
+        assert other.poll() is None and tail.poll() is None and looks_like.poll() is None  # never signalled
         assert (
             shell({**env, "OPENENV_PID_FILE": str(tmp_path / "missing.pid")}, "run_end 0")
             .stdout.strip()
             .endswith("openenv=not-running")
         )
     finally:
-        other.kill()
-        other.wait()
+        for proc in (other, tail, looks_like):
+            proc.kill()
+            proc.wait()
     failed = shell({**fake_docker(tmp_path, stop_rc=1), "STOP_SERVICES": "1"}, "run_end 0")
     assert "engine=engine-c:stop-failed" in failed.stdout
 
@@ -1577,3 +1596,21 @@ def test_the_run_script_wires_the_end_cleanup_after_the_container_exists(tmp_pat
     assert refused.returncode == 2 and "run-end" not in refused.stdout + refused.stderr
     screen = run_script(tmp_path, {"MODE": "screen"})  # the fake docker run exits 99; the script passes it on
     assert screen.returncode == 99 and "run-end" not in screen.stdout
+
+
+def test_a_signal_that_landed_between_a_failed_stop_and_the_inspect_is_stopped_again(tmp_path: Path) -> None:
+    env = fake_docker(tmp_path)
+    stop_works_from_the_second_call = (  # the first `stop` found no container
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/docker.log\n'
+        f'[ "$1" = stop ] && [ "$(grep -c "^stop" {tmp_path}/docker.log)" -ge 2 ]'
+        f' && kill "$(cat {tmp_path}/trainer.pid)"\n'
+        "exit 0\n"
+    )
+    (tmp_path / "bin/docker").write_text(stop_works_from_the_second_call)
+    script = (
+        f'sleep 60 & echo $! > "{tmp_path}/trainer.pid"; SIGNALED=1; '
+        "wait_for_trainer $!; echo rc=$TRAINER_RC started=$STARTED"
+    )
+    done = shell(env, script)
+    assert done.stdout.strip() == "rc=143 started=1"
+    assert (tmp_path / "docker.log").read_text().count("stop -t 60 trainer-c") == 2
