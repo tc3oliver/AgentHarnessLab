@@ -5,6 +5,24 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
+## Amendment 16, 2026-12-14 (the v1 check of Amendment 15 (d)2 was invalid; q4-r1 stopped on it and is relaunched with a corrected check)
+
+**(a) What happened.** `q4-r1` was launched on 2026-12-14 and the trainer was stopped by the v1 check of Amendment 15 (d)2 before step 1: the mean absolute difference between adapter `v1` and the base on the 8 floor prompts was 0.851 against a limit of 0.181. No step was trained, no adapter was written. This is kept as a failed launch; the amendment's rule (stop, diagnose, no blind rerun) was followed.
+
+**(b) Diagnosis (engine only, about 0.08 GPU-hours, nothing else changed).**
+- The saved `v1` is the base: 500 tensors, B norm exactly 0.
+- The check measures noise, not the adapter. The same base request sent twice gives a mean difference of 0.845; base against a zero adapter gives 0.843.
+- On the 6,808-token prompt, the prompt log-probabilities of two identical requests are exactly equal for the first 2,048 positions and differ from position 2,049 on (mean 0.74 to 0.97, about 22% of tokens by more than 1 nat; low-probability tokens swing most). Base against a zero adapter is 0.0 exactly at 512, 1,024 and 2,048 tokens and 0.0098, 0.347, 0.461 and 0.628 at 2,100, 3,000, 4,096 and 6,808. Prefix caching is not the cause (salting the cache changed nothing). The pattern fits a non-deterministic top-k of the sparse attention beyond its 2,048-token budget; that is an inference, not shown on the engine side. This is one prompt; the finding is thin.
+- Sampled tokens are not affected: for 300 tokens sampled at T=1, the decode log-probabilities of base and zero adapter differ by 0.087 to 0.089 from the prefill ones, which is the floor and below 2F = 0.181; S0's trainer-against-engine gap (0.033 to 0.039) agrees.
+- So the engine's **prompt log-probabilities beyond 2,048 tokens are not reproducible between identical requests**. Nothing in the training path uses them: the policy gap is measured on sampled tokens.
+
+**(c) The check, replaced.** Amendment 15 (d)2 is replaced by two checks run once after `v1` is loaded; either failing stops the run before step 2 and is treated as a defect of the weight sync:
+1. **Equivalence at short length:** the prompt log-probabilities of the base and `v1` on the first 2,048 tokens of each of the 8 floor prompts: mean absolute difference at most 0.01 (expected 0.0, since the engine is exact up to 2,048 positions).
+2. **Sampled tokens:** 300 tokens sampled at T=1 from each of 4 of the floor prompts with `v1` and with the base, scored by prefill for the adapter and for the base: mean absolute difference between the two at most 2F = 0.181 (expected about 0.09, the floor).
+Nothing else in Amendment 15 changes: the settings, stop rules, evaluation and budget stand. The budget grows by the failed launch and the diagnosis (about 0.4 GPU-hours, inside the cap of 135).
+
+**(d) Not claimed.** That sparse attention is the cause of the non-reproducibility; that the sampled-token floor of 0.09 holds on long contexts other than those measured; that a run that passes these checks trains well.
+
 ## Amendment 15, 2026-12-14 (the first real Qwen4 training run, `q4-r1`; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
