@@ -293,6 +293,7 @@ many versions old.
   last three logged values. In S3b that was 238, 614 and 771 s for steps 2, 4 and 5 against a `wall_s` median of 256 s, so the stop reads a larger and noisier number than `wall_s`.
 - After every optimiser step the trainer logs `step N: step_s=... median_so_far=...` (the step time includes the wait for rollouts), a warning when a step takes more than twice the median of the steps before it (log only, never a stop), and
   how the rollouts so far ended; `out/<name>/step_times.jsonl` keeps one line per step with the same counts.
+- Every `log_history.json` entry also carries `perf/max_memory_allocated_gb` and `perf/max_memory_reserved_gb` (10^9 bytes): the GPU memory peak of that log's interval, reset after each log. The first interval includes the transient of the model load (and, for Qwen4, the FP8 dequantization), so read the later entries for the steady peak.
 
 ## Training Qwen4-35B-A3B (dense approximation)
 

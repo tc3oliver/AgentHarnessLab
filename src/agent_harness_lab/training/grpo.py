@@ -622,9 +622,10 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
 def add_memory_peak(log_history: list, logs: dict | None, cuda) -> None:
     """Add the GPU memory peak since the previous log to `logs` and to the newest `log_history` entry (the
     trainer appends it before `on_log` runs), as `perf/max_memory_allocated_gb` and
-    `perf/max_memory_reserved_gb` (10^9 bytes, the unit of amd-smi), then reset the peak so that the next
-    entry holds its own interval. `cuda` is `torch.cuda`. Bookkeeping: whatever goes wrong is logged and
-    swallowed."""
+    `perf/max_memory_reserved_gb` (10^9 bytes), then reset the peak so that the next entry holds its own
+    interval. The first interval includes the transient of the model load and the FP8 dequantization, so read
+    the later entries for the steady peak. `cuda` is `torch.cuda`. Bookkeeping: whatever goes wrong is logged
+    and swallowed."""
     try:
         peak = {
             "perf/max_memory_allocated_gb": round(cuda.max_memory_allocated() / 1e9, 2),
