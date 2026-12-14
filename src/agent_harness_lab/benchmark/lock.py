@@ -99,7 +99,8 @@ def check_base_images(
         have = None if reference is None else digests(reference)
         if have is None:
             raise ConfigError(
-                f"task {task.task_id}: base image {reference} could not be looked up; the lock cannot be checked"
+                f"task {task.task_id}: base image {reference} could not be looked up; "
+                "the lock cannot be checked"
             )
         if wanted not in have:
             raise ConfigError(
