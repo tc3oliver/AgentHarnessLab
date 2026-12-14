@@ -619,7 +619,7 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
         logging.exception("step %s: could not log the step time (training goes on)", step)
 
 
-def add_memory_peak(log_history: list, logs: dict | None, cuda) -> None:
+def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: Any) -> None:
     """Add the GPU memory peak since the previous log to `logs` and to the newest `log_history` entry (the
     trainer appends it before `on_log` runs), as `perf/max_memory_allocated_gb` and
     `perf/max_memory_reserved_gb` (10^9 bytes), then reset the peak so that the next entry holds its own
