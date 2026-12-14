@@ -5,6 +5,54 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
+## Amendment 15, 2026-12-14 (the first real Qwen4 training run, `q4-r1`; written before it runs)
+
+Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
+
+**(a) What the run is for.** S0 (Amendment 14) passed its gate on three steps: it showed that the Qwen4 trainer runs, not that training helps. `q4-r1` is the first run meant to produce an adapter that is evaluated. The question is whether GRPO on Qwen4 base moves it toward the compact behaviour the Qwen3.8 reference adapter had. Qwen4 base is 34.2% on stratum A, uses a median of 100 tool calls, and 48% of its trials use the whole 100-turn budget; the Qwen3.8 reference adapter solved 40.1% with a median of 14 tool calls. There is no Qwen4 reference adapter, so the LoRA starts from zero (`B = 0`, the first policy equals the base). The training limit of 64 model calls per rollout (the evaluation allows 100 turns) is the pressure toward fewer calls: a rollout that reaches it is still graded, on the state of the repository at that point, so one that spends its calls without finishing the fix scores 0. Whether that is enough is what the run tests. Qwen3.8's S3, a fresh LoRA trained for 19 steps, showed no measurable difference from its base, and the same empty result is possible here. Failure is a result and is kept.
+
+**(b) Settings: S0's, with three changes.** Same engine image and flags, trainer image, model, LoRA (rank 32, alpha 64, the ten projection suffixes of Amendment 13 (c)), Pi as the only harness, task set (the frozen 38-task union `staged-band-qwen4`, index sha256 `78847c48…3067cc`), learning rate 1e-5, 8 generations per task, 8 rollouts in flight, 32,768 tokens of context, 64 model calls, 1,200 s agent timeout, 8,192 output tokens per call, `max_staleness` 1, reasoning off. Changes:
+1. **Steps and group count:** 24 steps with gradient accumulation 4. S0's accumulation of 2 gave one group of 8 rollouts per step (two micro-batches per group), so 4 gives two groups, 16 rollouts, per step: about 384 rollouts in all, about 10 per task (and fewer trained on, since groups with equal rewards have no advantage and stale samples are dropped; S0 dropped 6). The step count is fixed; it is not extended on a good curve, and a stop rule ends it earlier. (Amendment 14 wrote "6 groups" for S0; S0 ran 3 groups of 8, one per step.)
+2. **Wall limit 16,200 s (4.5 hours)** including about 15 minutes of weight load (S0 took 14 min 26 s); `stop_margin_s` 900. Estimate for the training itself: S0's steps 2 and 3 took 180 to 240 s each at one group per step, so about 400 s at two groups, about 2.7 hours for 24 steps.
+3. **Checkpoints:** save at step 10 and at the end (`final/`), not every 2 steps.
+No other value is tuned; the learning rate and the group size stay as in S0 and are not searched on this run.
+
+**(c) Gate and stop rules.** The S0 gate with the floor measured for S0 (F = 0.0905: `sampling_logp_difference/mean` limit 2F = 0.181, trigger 1.5F = 0.136; `importance_sampling_ratio/max` at most 100) now acts as a stop rule: the run stops if the mean exceeds 2F in 2 steps in a row or the ratio max exceeds 100 in 2 steps in a row. The rules of Run 1 carry over: loss or gradient norm not finite; gradient norm above 50 for 3 steps; all groups with equal rewards for 3 steps; more than 20% of the last 50 rollouts without a verdict; more than 5% with `verifier_failed`; median agent wall time of the last 48 rollouts above 600 s; the wall limit. By reading the code, the stop-rule ledger already leaves rollouts with status `closed` (dispatched for a step that never runs) out of its windows (`_finish("closed", None)` records no verdict); S0's 8 such rows did not count toward the 20% rule. This is pinned by a unit test in the pre-launch change of (d)1, and analysis of `rollouts.jsonl` must leave those rows out too. On any stop the trainer saves the current weights as `final/` (the stop handler does this, as in S3c) and the result is described as it is; a stop before step 10 leaves no earlier checkpoint.
+
+**(d) Before the run, and at its end.**
+1. **Run-end handling.** S0's engine sat idle for about 58 hours because the run-end event was not acted on. The run script stops the engine and OpenEnv when the trainer exits, and a test pins that rollouts with status `closed` are not counted by the ledger (one small pull request with tests, merged before launch); the run owner reports the end within 15 minutes and releases the GPUs. The cleanup is opt-in (`STOP_SERVICES=1`, so the older flows that reuse one engine are unchanged); `q4-r1` is started with `STOP_SERVICES=1` and with `OPENENV_PID_FILE` set in the environment of the OpenEnv server, which writes its own process id to that file before it starts. One owner for the run; processes are stopped by process id or container name only.
+2. **Logprob check, once.** After adapter `v1` is loaded (equal to the base), compare its log-probabilities with the base's on the eight prompts of the floor measurement: the mean absolute difference must be at most 2F = 0.181 (the floor itself, 0.0905, is what the engine differs from itself by). If it is higher, the run stops before step 2 and the weight sync is treated as a defect. This was not done in S0.
+3. **Memory record.** The trainer logs `max_memory_allocated` at every step (S0 had only coarse GPU memory samples).
+4. A dry read of the run script's environment, ports, the sandbox subnet and the engine arguments, as for S0; a one-rollout smoke through the training seam.
+
+**(e) Evaluation (after the run, no tuning).** The final checkpoint (`final/`) on stratum A (141 tasks, 2 attempts) and stratum B (63 tasks, 1 attempt), with the settings and the task lists of `qwen4-base-final` (T=0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, Pi 1,800 s and 100 turns), served as a LoRA module on the same engine image. The step-10 checkpoint is not evaluated unless the run stopped before `final/` could be written. The dev set is not used and nothing is chosen from it.
+- **Comparison base:** `qwen4-base-final` (reused, one run, not time-paired with the adapter run; this is stated in every table). A fresh base arm alongside the adapter (about 7.7 GPU-hours) is not planned; the owner may ask for it.
+- **Primary:** final minus base on stratum A, paired by task, bootstrap 95% CI over tasks (10,000 resamples): lower bound above 0 reads "improvement shown"; otherwise "no improvement shown" with the interval. This is Run 1's criterion against the base, not Amendment 10's stricter test against an adapter (at least +5 pp with a CI excluding 0), because there is no Qwen4 adapter to beat; a gain below 5 pp is reported as small. Stratum B is reported with its interval; with 63 tasks it cannot show a regression below about 10 pp, so it is not a gate.
+- **Differences between the arms** (confounds, stated in every table): the base arm ran on an engine without LoRA, the adapter arm needs it enabled; the two runs are not simultaneous; the base arm was partly resumed after a host outage.
+- **Cost guard (reported):** median input tokens, wall time and tool calls per trial against base; the training aim is a fall, and a rise of more than 20% is called out.
+- **Also reported:** the gap to the Qwen3.8 reference adapter (40.1% on A) as context, not as a criterion; training reward and solve rate by step; the share of rollouts that end on the 64-call limit by step.
+- **Not claimed even on success:** transfer to other harnesses or benchmarks; that the approach beats the Qwen3.8 reference adapter unless the paired interval says so; that RL, not extra Pi-specific exposure, did it (no control run).
+
+**(f) Budget.** Training at most 2 GPUs x 4.5 h = 9 GPU-hours (estimate about 6), logprob check 0.1, evaluation of the final on A and B about 7.7 (what the base arm used). Total about 14 to 17.
+
+| Item | GPU-hours |
+|---|---|
+| Committed total of Amendment 13 (with the base evaluation at its 9 budget) | about 110 |
+| Base evaluation, actual 7.7 instead of 9 | about -1.3 |
+| Qwen4 screen (stage 1 retry and stage 2) | about 3 |
+| S0 (trainer 0.47, engine 0.55, probes) | about 1.2 |
+| **Spent and committed before this run** | **about 113** |
+| This run: training 6 to 9, logprob check 0.1, evaluation about 7.7 | 14 to 17 |
+| **Total** | **about 127 to 130** |
+
+Idle engine time after S0 (about 58 hours on one GPU, about 90 minutes on another) is not counted in the total but is recorded here; the run-end handling of (d)1 is there to stop it happening again.
+
+**The cap is raised to 135 GPU-hours** for this run and nothing else, on the same basis as Amendments 4, 10 and 12: the project owner's standing decisions, "不要因為那個時間卡到成果 就放寬就好 成果品質優先" (2026-12-03: don't let the time hold back the results, just relax it; result quality first) and "我當然同意 你只要朝目標 快速達到目的" (2026-12-04: of course I agree, just head for the goal and reach it quickly). The GPUs are local, so there is no external cost. The lead reports the new total to the owner when the run is launched; if the owner says stop, the run stops at its last checkpoint and the figures stay as recorded. A second run or a second evaluation arm needs a new amendment and a new decision on the cap.
+
+**(g) If something fails.** One change at a time, no blind rerun. A gate or stop-rule stop: the lead reports and a new amendment decides. Out of memory: no change of `max_context` or completion length without an amendment. Infrastructure failure: the existing rule, one restart, then the lead decides. No mixed groups for 3 steps: stop and report; the selection is not changed in this run.
+
+**(h) Not claimed.** That training helps on Qwen4, that the dense-attention approximation is adequate beyond S0's three steps, or that any Qwen4 adapter is better than the base until the evaluation of (e) says so.
+
 ## Amendment 14, 2026-12-11 (Qwen4 S0: the first training smoke on Qwen4-35B-A3B; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
