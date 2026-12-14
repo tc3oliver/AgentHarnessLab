@@ -100,3 +100,12 @@ def test_only_benchmarks_with_their_own_images_ask_for_them(catalog: Catalog) ->
         return bool(getattr(cfg.runner, "declared_images", False))
 
     assert runner_flag("terminal-bench-only") and not runner_flag("swebench-multilingual-only")
+
+
+@pytest.mark.parametrize("name", ["terminal-bench-2.1", "swebench-multilingual"])
+def test_the_image_lock_covers_exactly_the_quick_tasks(catalog: Catalog, name: str) -> None:
+    from agent_harness_lab.benchmark.lock import load_lock
+
+    entry = catalog.benchmarks[name]
+    assert entry.image_lock is not None
+    assert set(load_lock(ROOT / entry.image_lock)) == set(entry.profiles["quick"])

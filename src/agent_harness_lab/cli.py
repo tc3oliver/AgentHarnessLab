@@ -409,8 +409,6 @@ def benchmark_run(
     loaded = [DATASETS.get(d.source.type)().load(d) for d in config.datasets]
     for d in loaded:
         typer.echo(f"  {d.config.name}: {len(d.tasks)} tasks")
-    if dry_run:
-        return
     info = selection.info().model_copy(update={"mode": mode})
     locked = {e.name: load_lock(selection.root / e.image_lock) for e in selection.included if e.image_lock}
     base_images: dict[str, str] = {}
@@ -422,6 +420,8 @@ def benchmark_run(
                 typer.echo(
                     f"warning: {len(unpinned)} {d.config.name} tasks have no pinned base image", err=True
                 )
+    if dry_run:
+        return
     if not no_build:
         tasks = [t for d in loaded for t in d.tasks]
         for tag, built in build_images(
@@ -430,7 +430,7 @@ def benchmark_run(
             typer.echo(f"{'built ' if built else 'exists'} {tag}")
     for d in loaded:
         for t in d.tasks:
-            if (image := declared_image(t)) is not None:
+            if (image := declared_image(t)) is not None and t.task_id not in base_images:
                 found = docker_repo_digests(image) or []
                 repo = image.rsplit(":", 1)[0]
                 base_images[t.task_id] = next((x for x in found if x.startswith(f"{repo}@")), "unavailable")

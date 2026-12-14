@@ -17,6 +17,7 @@ import yaml
 
 from agent_harness_lab.dataset.base import TaskRef
 from agent_harness_lab.errors import ConfigError
+from agent_harness_lab.evaluation.images import declared_image
 
 RepoDigests = Callable[[str], list[str] | None]
 """Image reference to the digests the tag points at, or None when they cannot be found."""
@@ -44,7 +45,10 @@ def load_lock(path: Path) -> dict[str, str]:
 
 
 def base_image(task: TaskRef) -> str | None:
-    """The image of the first FROM line of the task's Dockerfile."""
+    """The image the task builds on: the one it names (`environment.docker_image`), else the first FROM line
+    of its Dockerfile."""
+    if (named := declared_image(task)) is not None:
+        return named
     text = (task.path / "environment" / "Dockerfile").read_text(encoding="utf-8")
     match = re.search(r"^FROM\s+(?:--\S+\s+)*(\S+)", text, re.MULTILINE | re.IGNORECASE)
     return match.group(1) if match else None
@@ -99,13 +103,16 @@ def check_base_images(
         have = None if reference is None else digests(reference)
         if have is None:
             raise ConfigError(
-                f"task {task.task_id}: base image {reference} could not be looked up; "
-                "the lock cannot be checked"
+                f"task {task.task_id}: base image {reference} could not be looked up; the lock cannot be "
+                f"checked (docker pull {wanted} gets the locked image)"
             )
-        if wanted not in have:
+        if wanted.split("@")[-1] not in {
+            h.split("@")[-1] for h in have
+        }:  # digest only: mirrors differ in repo
             raise ConfigError(
                 f"task {task.task_id}: {reference} is now {', '.join(have) or 'without a digest'}, "
-                f"the lock expects {wanted}; the tag moved: update the lock after checking the new image"
+                f"the lock expects {wanted}; the tag moved. To use the locked content: docker pull {wanted}; "
+                "otherwise update the lock after checking the new image"
             )
         verified[task.task_id] = wanted
     return verified, unpinned

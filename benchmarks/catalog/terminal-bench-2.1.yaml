@@ -7,6 +7,7 @@ status: available
 verification: Per-task test script in a Harbor verifier; no LLM judge
 dataset: configs/datasets/terminal-bench-2.1.yaml
 declared_images: true
+image_lock: benchmarks/locks/terminal-bench-2.1.yaml
 license: Apache-2.0
 notes: >-
   89 tasks, Apache-2.0, pinned to commit 7131e43 of harbor-framework/terminal-bench-2-1 (same task content as the
@@ -20,7 +21,7 @@ notes: >-
   rule) failed the oracle control on Harbor 0.27.0 in our sandbox and were replaced by the next task of the same
   category (custom-memory-heap-crash, make-mips-interpreter, nginx-request-logging, sqlite-with-gcov). Control on
   the 20 pinned tasks, Harbor 0.27.0: oracle 20 of 20 solved, nop 0 of 20. Smoke: the 3 quick tasks with the
-  lowest hash rank. Full (all 89) is pinned by hash but its oracle control was not run.
+  lowest hash rank. Full (all 89) is pinned by hash but its oracle control was not run. The dated image tags can be moved; benchmarks/locks/terminal-bench-2.1.yaml holds the digest of each quick task's image (2026-12-14), checked before a run, and recorded in the manifest. The oracle and nop controls ran before the lock existed.
 profiles:
   smoke:
     - crack-7z-hash
