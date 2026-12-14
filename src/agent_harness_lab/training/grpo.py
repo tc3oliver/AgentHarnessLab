@@ -696,16 +696,23 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
         logging.exception("step %s: could not log the step time (training goes on)", step)
 
 
-def make_files_readable(directory: str) -> None:
-    """Add group and other read permission to the files directly in `directory` (the adapter written to
-    `final/` by the trainer container, which runs as root and writes mode 600, so that the evaluation can read
-    it). Bookkeeping: a failure is logged and swallowed."""
+ADAPTER_FILES = ("adapter_model.safetensors", "adapter_config.json")
+
+
+def make_adapter_readable(out: str) -> None:
+    """Add group and other read permission to the adapter files (`ADAPTER_FILES`, nothing else) of `final/`
+    and of every `checkpoint-*/` under `out`: the trainer container runs as root and writes mode 600, so the
+    evaluation could not read them. Regular files only (a symbolic link is skipped, never followed); a missing
+    file or directory is fine. Bookkeeping: a failure is logged and swallowed."""
     try:
-        for entry in Path(directory).iterdir():
-            if entry.is_file():
-                entry.chmod(entry.stat().st_mode | 0o044)
+        root = Path(out)
+        for directory in [root / "final", *sorted(root.glob("checkpoint-*"))]:
+            for name in ADAPTER_FILES:
+                path = directory / name
+                if path.is_file() and not path.is_symlink():
+                    path.chmod(path.stat().st_mode | 0o044)
     except Exception:
-        logging.exception("could not make %s readable (the adapter is saved)", directory)
+        logging.exception("could not make the adapter files under %s readable (the adapter is saved)", out)
 
 
 def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: Any) -> None:

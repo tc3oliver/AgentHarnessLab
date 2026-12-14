@@ -1862,17 +1862,32 @@ def test_the_qwen4_duration_stop_looks_at_48_rollouts_and_qwen3_8_at_24() -> Non
     assert grpo.harness_duration_reason(slower[::-1], timeouts, q4) is not None  # 30 of the last 48 are slow
 
 
-def test_the_saved_adapter_files_are_made_readable_for_the_evaluation(tmp_path: Path) -> None:
-    final = tmp_path / "final"
-    final.mkdir()
-    weights = final / "adapter_model.safetensors"
-    weights.write_bytes(b"x")
-    weights.chmod(0o600)
-    (final / "sub").mkdir()
-    sub_mode = (final / "sub").stat().st_mode
-    grpo.make_files_readable(str(final))
-    assert weights.stat().st_mode & 0o777 == 0o644
-    assert (final / "sub").stat().st_mode == sub_mode  # directories are left alone
-    grpo.make_files_readable(str(tmp_path / "missing"))  # never raises
+def test_only_the_adapter_files_of_final_and_the_checkpoints_are_made_readable(tmp_path: Path) -> None:
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x")
+    outside.chmod(0o600)
+    for name in ("final", "checkpoint-10", "other"):
+        directory = tmp_path / "out" / name
+        directory.mkdir(parents=True)
+        for file in (*grpo.ADAPTER_FILES, "training_args.bin", "optimizer.pt"):
+            (directory / file).write_bytes(b"x")
+            (directory / file).chmod(0o600)
+        (directory / "sub").mkdir()
+    link = tmp_path / "out/checkpoint-10/adapter_config.json"
+    link.unlink()
+    link.symlink_to(outside)  # a link to a file outside the run directory
+    sub_mode = (tmp_path / "out/final/sub").stat().st_mode
+    grpo.make_adapter_readable(str(tmp_path / "out"))
+    mode = lambda p: (tmp_path / "out" / p).stat().st_mode & 0o777  # noqa: E731
+    assert mode("final/adapter_model.safetensors") == mode("final/adapter_config.json") == 0o644
+    assert mode("checkpoint-10/adapter_model.safetensors") == 0o644
+    assert outside.stat().st_mode & 0o777 == 0o600  # the link was not followed
+    for untouched in ("final/training_args.bin", "final/optimizer.pt", "checkpoint-10/optimizer.pt"):
+        assert mode(untouched) == 0o600
+    assert mode("other/adapter_model.safetensors") == 0o600  # not final/ or a checkpoint
+    assert (tmp_path / "out/final/sub").stat().st_mode == sub_mode
+    grpo.make_adapter_readable(str(tmp_path / "missing"))  # no directory, no files: nothing raised
+    (tmp_path / "out/final/adapter_model.safetensors").unlink()
+    grpo.make_adapter_readable(str(tmp_path / "out"))  # a missing file is fine
     source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
-    assert source.count('make_files_readable(os.path.join(out, "final"))') == 2  # normal end and SIGTERM
+    assert source.count("make_adapter_readable(") == 3 and "def on_save" in source  # end, SIGTERM, each save
