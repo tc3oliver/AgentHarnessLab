@@ -1735,3 +1735,75 @@ def test_a_failing_memory_read_is_swallowed_and_empty_inputs_are_fine(caplog):
 def test_the_trainer_script_logs_the_memory_peak_on_every_log():
     source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
     assert "add_memory_peak(state.log_history, logs, torch.cuda)" in source
+
+
+QWEN4 = {"AGENTLAB_MODEL": "Qwen/Qwen4-35B-A3B"}
+
+
+def test_the_qwen4_plan_carries_amendment_15s_stop_rules_and_leaves_qwen3_8_alone() -> None:
+    q4, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    assert q4.save_steps == 10 and q4.importance_ratio_limit == 100.0 and q4.duration_window == 6
+    assert q4.logp_gap_limit == pytest.approx(0.181)
+    assert grpo.run1_from_env(QWEN4)[0].logp_gap_limit == pytest.approx(0.14)  # F = 0.07 unless measured
+    base, _ = grpo.run1_from_env({})
+    assert (base.save_steps, base.importance_ratio_limit, base.logp_gap_limit, base.duration_window) == (
+        2,
+        20.0,
+        None,
+        3,
+    )
+    for bad in ("0", "-1", "0.6", "x"):
+        with pytest.raises(ValueError):
+            grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": bad})
+
+
+def _steps(**series: list[float]) -> list[dict[str, float]]:
+    n = len(next(iter(series.values())))
+    return [
+        {"loss": 0.1, "step": i + 1, **{k.replace("__", "/"): v[i] for k, v in series.items()}}
+        for i in range(n)
+    ]
+
+
+def test_the_qwen4_stop_rules_need_two_steps_in_a_row_above_the_limits() -> None:
+    plan, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    ratio, gap = "sampling__importance_sampling_ratio__max", "sampling__sampling_logp_difference__mean"
+    assert grpo.stop_reason(_steps(**{ratio: [50.0, 99.0, 50.0]}), run=plan) is None  # 20 is no limit here
+    reason = grpo.stop_reason(_steps(**{ratio: [5.0, 101.0, 150.0]}), run=plan)
+    assert reason and "importance ratio above 100 for 2 steps in a row" in reason
+    assert grpo.stop_reason(_steps(**{ratio: [101.0, 5.0, 101.0]}), run=plan) is None  # not in a row
+    assert grpo.stop_reason(_steps(**{gap: [0.18, 0.18, 0.18]}), run=plan) is None  # at most 2F = 0.181
+    assert grpo.stop_reason(_steps(**{gap: [0.2, 0.05, 0.2]}), run=plan) is None
+    reason = grpo.stop_reason(_steps(**{gap: [0.05, 0.19, 0.2]}), run=plan)
+    assert reason and "0.181 (2F) for 2 steps in a row" in reason
+    base = grpo.Run1()  # Qwen3.8: ratio 20, no logp rule
+    assert "importance ratio above 20" in (grpo.stop_reason(_steps(**{ratio: [21.0, 30.0]}), run=base) or "")
+    assert grpo.stop_reason(_steps(**{gap: [5.0, 5.0, 5.0]}), run=base) is None
+
+
+def test_a_qwen4_run_may_set_steps_and_the_limit_up_to_amendment_15_without_the_smoke() -> None:
+    assert grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "24", "LIMIT": "16200"}) is None
+    assert grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "12", "LIMIT": "7200"}) is None
+    assert "MAX_STEPS 25" in (grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "25"}) or "")
+    assert "LIMIT 16201" in (grpo.qwen4_limits_problem({**QWEN4, "LIMIT": "16201"}) or "")
+    assert (
+        grpo.qwen4_limits_problem({**QWEN4, "SMOKE": "1", "MAX_STEPS": "99"}) is None
+    )  # the smoke has its own rules
+    assert grpo.qwen4_limits_problem({"MAX_STEPS": "99"}) is None  # Qwen3.8: the old refusal applies instead
+
+
+def test_the_run_script_lets_q4_r1s_steps_and_limit_through_and_nothing_else(tmp_path: Path) -> None:
+    ok = {**QWEN4, "MAX_STEPS": "24", "LIMIT": "16200", "GRAD_ACCUM": "4", "MAX_CONCURRENT_ROLLOUTS": "8"}
+    got = run_script(tmp_path, ok)  # past the overrides: it stops at the S0 binding, which q4-r1 must name
+    assert got.returncode == 2 and "S0_PLAN" in got.stderr and "differs from Run1" not in got.stderr
+    too_long = run_script(tmp_path, {**ok, "LIMIT": "20000"})
+    assert too_long.returncode == 2 and "LIMIT 20000 is above the 16200" in too_long.stderr
+    assert "MAX_STEPS 30 is above the 24" in run_script(tmp_path, {**ok, "MAX_STEPS": "30"}).stderr
+    qwen3 = run_script(tmp_path, {"MAX_STEPS": "24", "LIMIT": "16200"})  # Qwen3.8 keeps the old refusal
+    assert qwen3.returncode == 2 and "differs from Run1" in qwen3.stderr
+    other = run_script(
+        tmp_path,
+        {**QWEN4, "MAX_STEPS": "24", "MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)},
+    )
+    assert "differs from Run1" not in other.stderr
+    assert "-e SAMPLING_FLOOR" in (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()

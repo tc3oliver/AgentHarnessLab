@@ -60,6 +60,17 @@ QWEN4_LORA_TARGETS = (
 matches a suffix at a module boundary, so the vision tower, the routed experts (fused tensors, not modules),
 the router and the sparse-attention indexer are not hit, which "all-linear" would not guarantee."""
 QWEN4_MAX_CONTEXT = 32768
+QWEN4_MAX_STEPS = 24
+QWEN4_MAX_WALL_LIMIT_S = 16200
+QWEN4_SAVE_STEPS = 10
+QWEN4_IMPORTANCE_RATIO_LIMIT = 100.0
+QWEN4_DURATION_WINDOW = 6
+QWEN4_DEFAULT_FLOOR = 0.07
+QWEN4_LOGP_GAP_FACTOR = 2.0
+"""Amendment 15 (q4-r1): a run of Qwen4 without SMOKE=1 may set `MAX_STEPS` up to 24 and `LIMIT` up to
+16,200 s (4.5 h); it saves every 10 steps; the importance ratio stops it above 100 (2 steps in a row); the
+sampling logp difference stops it above 2F (2 steps in a row, F = `SAMPLING_FLOOR`, default 0.07); the
+duration stop looks at 6 groups (48 rollouts)."""
 
 
 @dataclass(frozen=True)
@@ -113,6 +124,11 @@ class Run1:
     stop_margin_s: int = 900
     """The run stops itself, saves and writes its log this long before the wall limit (the hard stop). The
     margin grows to 1.2 times the longest step seen, so a step that starts at the limit still ends in time."""
+    importance_ratio_limit: float = 20.0
+    """Stop when `importance_sampling_ratio/max` is above this for 2 steps in a row (Qwen4: 100)."""
+    logp_gap_limit: float | None = None
+    """Stop when `sampling_logp_difference/mean` is above this for 2 steps in a row; None: no such rule
+    (Qwen4: 2F, Amendment 15)."""
     duration_stop_frac: float = 0.5
     duration_window: int = 3
     """Stop when the median agent `wall_s` of the last `duration_window * num_generations` logged
@@ -180,6 +196,30 @@ BOUNDED = {"gradient_accumulation_steps": (1, 8)}
 sets it records it in `plan.json` (`plan.gradient_accumulation_steps`, `overrides`)."""
 
 
+def qwen4_floor(environ: Mapping[str, str]) -> float:
+    """F of Amendment 13 (d): `SAMPLING_FLOOR` (the floor measured for the run's prompts), default 0.07."""
+    raw = environ.get("SAMPLING_FLOOR")
+    if not raw:
+        return QWEN4_DEFAULT_FLOOR
+    value = float(raw)
+    if not 0.0 < value <= 0.5:
+        raise ValueError(f"SAMPLING_FLOOR must be above 0 and at most 0.5, got {raw}")
+    return value
+
+
+def qwen4_limits_problem(environ: Mapping[str, str]) -> str | None:
+    """A Qwen4 run without SMOKE=1 may set `MAX_STEPS` and `LIMIT` up to Amendment 15's 24 steps and 16,200 s.
+    Returns why not (the caller refuses), or None when that holds or does not apply (another model, the
+    smoke)."""
+    if environ.get("AGENTLAB_MODEL") != QWEN4_MODEL or environ.get("SMOKE") == "1":
+        return None
+    for name, high in (("MAX_STEPS", QWEN4_MAX_STEPS), ("LIMIT", QWEN4_MAX_WALL_LIMIT_S)):
+        raw = environ.get(name)
+        if raw and int(raw) > high:
+            return f"{name} {raw} is above the {high} of Amendment 15"
+    return None
+
+
 def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
     """Run1 with the overrides (shortened `max_steps` and `wall_limit_s`, lowered `max_concurrent_rollouts`,
     `gradient_accumulation_steps` set to 1 to 8) and the values that differ from it.
@@ -215,6 +255,10 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
             max_context=QWEN4_MAX_CONTEXT,
             attention_backend=None,
             trust_remote_code=True,
+            save_steps=QWEN4_SAVE_STEPS,
+            importance_ratio_limit=QWEN4_IMPORTANCE_RATIO_LIMIT,
+            logp_gap_limit=QWEN4_LOGP_GAP_FACTOR * qwen4_floor(environ),
+            duration_window=QWEN4_DURATION_WINDOW,
         )
     elif model != default.model:
         raise ValueError(f"AGENTLAB_MODEL must be {default.model} or {QWEN4_MODEL}, got {model}")
@@ -444,9 +488,17 @@ def stop_reason(
     if len(steps) >= 3 and all(_number(h, "grad_norm") > 50.0 for h in steps[-3:]):
         return "grad_norm above 50 for 3 steps in a row"
     if len(steps) >= 2 and all(
-        _number(h, "sampling/importance_sampling_ratio/max") > 20.0 for h in steps[-2:]
+        _number(h, "sampling/importance_sampling_ratio/max") > plan.importance_ratio_limit for h in steps[-2:]
     ):
-        return "importance ratio above 20 for 2 steps in a row"
+        return f"importance ratio above {plan.importance_ratio_limit:g} for 2 steps in a row"
+    if (
+        plan.logp_gap_limit is not None
+        and len(steps) >= 2
+        and all(
+            _number(h, "sampling/sampling_logp_difference/mean") > plan.logp_gap_limit for h in steps[-2:]
+        )
+    ):
+        return f"sampling logp difference above {plan.logp_gap_limit:.3f} (2F) for 2 steps in a row"
     if len(steps) >= 3 and all(_number(h, "frac_zero_std_groups", 0.0) >= 1.0 for h in steps[-3:]):
         return "every group had the same rewards for 3 steps in a row: nothing to learn from"
     durations = [
