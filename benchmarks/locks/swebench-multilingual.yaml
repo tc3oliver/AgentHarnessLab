@@ -1,6 +1,6 @@
 # Digests of the base image each pinned task builds on (FROM line of its environment/Dockerfile), resolved from
-# Docker Hub on 2026-12-14. The Dockerfiles say `:latest`; `benchmark run` refuses to start when the local image
-# behind that tag has another digest. Tasks not listed (the rest of the full profile) are not pinned.
+# Docker Hub on 2026-12-14. The Dockerfiles say `:latest`; `benchmark run` refuses to start when the registry tag
+# points at another digest. Tasks not listed (the rest of the full profile) are not pinned.
 images:
   apache__druid-15402: swebench/sweb.eval.x86_64.apache_1776_druid-15402@sha256:977cbf925225e125e62fd158d71a08bdf68bd8131ebe7cbd9dceddfafce5bd73
   apache__lucene-12626: swebench/sweb.eval.x86_64.apache_1776_lucene-12626@sha256:ef5d7f5118562783861caf29d0df442adb2774516aec0449770f2a4342214aed

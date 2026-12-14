@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import urllib.request
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -18,7 +19,16 @@ from agent_harness_lab.dataset.base import TaskRef
 from agent_harness_lab.errors import ConfigError
 
 RepoDigests = Callable[[str], list[str] | None]
-"""Image reference to the digests of the local image behind it, or None when there is no such image."""
+"""Image reference to the digests the tag points at, or None when they cannot be found."""
+
+_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+    )
+)
 
 
 def load_lock(path: Path) -> dict[str, str]:
@@ -50,11 +60,34 @@ def docker_repo_digests(reference: str) -> list[str] | None:
     return json.loads(done.stdout) if done.returncode == 0 else None
 
 
+def registry_digests(reference: str, timeout: float = 20.0) -> list[str] | None:
+    """The digest a Docker Hub tag points at now, from the registry (anonymous HEAD, no pull, no credentials).
+    `docker build` does not keep its base image in the local store, so the registry is what can be checked."""
+    repo, _, tag = reference.partition(":")
+    if "." in repo.split("/")[0] or not tag:  # another registry, or no tag: not looked up
+        return None
+    if "/" not in repo:
+        repo = f"library/{repo}"
+    try:
+        token_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
+        with urllib.request.urlopen(token_url, timeout=timeout) as response:
+            token = json.load(response)["token"]
+        request = urllib.request.Request(
+            f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}",
+            method="HEAD",
+            headers={"Authorization": f"Bearer {token}", "Accept": _ACCEPT},
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return [f"{reference.partition(':')[0]}@{response.headers['Docker-Content-Digest']}"]
+    except (OSError, KeyError, ValueError):
+        return None
+
+
 def check_base_images(
-    lock: dict[str, str], tasks: Sequence[TaskRef], digests: RepoDigests = docker_repo_digests
+    lock: dict[str, str], tasks: Sequence[TaskRef], digests: RepoDigests = registry_digests
 ) -> tuple[dict[str, str], list[str]]:
     """The locked digest of each task that is in the lock and matches, and the ids of tasks not in the lock.
-    A task whose local image is missing or has another digest raises."""
+    A task whose tag cannot be looked up or points at another digest raises."""
     verified: dict[str, str] = {}
     unpinned: list[str] = []
     for task in tasks:
@@ -65,11 +98,13 @@ def check_base_images(
         reference = base_image(task)
         have = None if reference is None else digests(reference)
         if have is None:
-            raise ConfigError(f"task {task.task_id}: base image {reference} is not available locally")
+            raise ConfigError(
+                f"task {task.task_id}: base image {reference} could not be looked up; the lock cannot be checked"
+            )
         if wanted not in have:
             raise ConfigError(
-                f"task {task.task_id}: {reference} is {', '.join(have) or 'without a digest'}, "
-                f"the lock expects {wanted}; the tag moved, remove the local image or update the lock"
+                f"task {task.task_id}: {reference} is now {', '.join(have) or 'without a digest'}, "
+                f"the lock expects {wanted}; the tag moved: update the lock after checking the new image"
             )
         verified[task.task_id] = wanted
     return verified, unpinned

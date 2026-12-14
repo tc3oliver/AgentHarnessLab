@@ -76,7 +76,7 @@ Reproducibility of the general-coding benchmarks:
 
 - Task lists are pinned by commit and by `tasks_hash` per profile. SWE-bench Multilingual tasks build `FROM`
   a mutable `:latest` image; `benchmarks/locks/swebench-multilingual.yaml` holds its digest for the smoke and
-  quick tasks, `benchmark run` refuses to start when the local image differs and records the digests in the
+  quick tasks, `benchmark run` refuses to start when the tag points at another digest and records the digests in the
   manifest, and `compare` warns when two runs used other digests. Tasks outside smoke and quick are not pinned.
 - Terminal-Bench 2.1 quick is chosen by a fixed rule (category strata, hash order). Four tasks the rule picked
   (`build-cython-ext`, `qemu-alpine-ssh`, `qemu-startup`, `torch-pipeline-parallelism`) failed the oracle

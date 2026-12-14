@@ -411,12 +411,6 @@ def benchmark_run(
         typer.echo(f"  {d.config.name}: {len(d.tasks)} tasks")
     if dry_run:
         return
-    if not no_build:
-        tasks = [t for d in loaded for t in d.tasks]
-        for tag, built in build_images(
-            config.harnesses, tasks, getattr(config.runner, "declared_images", False)
-        ):
-            typer.echo(f"{'built ' if built else 'exists'} {tag}")
     info = selection.info().model_copy(update={"mode": mode})
     locked = {e.name: load_lock(selection.root / e.image_lock) for e in selection.included if e.image_lock}
     base_images: dict[str, str] = {}
@@ -428,6 +422,12 @@ def benchmark_run(
                 typer.echo(
                     f"warning: {len(unpinned)} {d.config.name} tasks have no pinned base image", err=True
                 )
+    if not no_build:
+        tasks = [t for d in loaded for t in d.tasks]
+        for tag, built in build_images(
+            config.harnesses, tasks, getattr(config.runner, "declared_images", False)
+        ):
+            typer.echo(f"{'built ' if built else 'exists'} {tag}")
     for d in loaded:
         for t in d.tasks:
             if (image := declared_image(t)) is not None:

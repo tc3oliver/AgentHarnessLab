@@ -35,7 +35,7 @@ def test_a_moved_tag_or_a_missing_image_refuses(tmp_path: Path) -> None:
     tasks = [task(tmp_path, "a")]
     with pytest.raises(ConfigError, match="the tag moved"):
         check_base_images({"a": D1}, tasks, lambda ref: [D2])
-    with pytest.raises(ConfigError, match="not available locally"):
+    with pytest.raises(ConfigError, match="could not be looked up"):
         check_base_images({"a": D1}, tasks, lambda ref: None)
 
 
