@@ -272,6 +272,41 @@ def test_a_rollout_that_finished_but_never_reached_verify_counts_as_none(tmp_pat
     assert list(ledger.recent) == [True]
 
 
+def test_sessions_closed_after_the_last_step_do_not_trigger_the_no_verdict_rule(tmp_path: Path) -> None:
+    """S0 of the Qwen4 run: 24 graded rollouts, then the 8 sessions dispatched for a step that never ran
+    were closed while the trainer stopped. Counted as no verdict they would read as 8 of 32 (25%, above
+    the 20% rule)."""
+    stop, log = tmp_path / "STOP", tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(stop), window=32, limit=0.2, log_file=str(log))
+    calls: list[bool] = []
+    real_record = ledger.record
+
+    def spy(verdict: bool, *args: object, **kwargs: object) -> None:
+        calls.append(verdict)
+        real_record(verdict, *args, **kwargs)  # type: ignore[arg-type]
+
+    ledger.record = spy  # type: ignore[method-assign]
+    graded = grpo.ledgered(lambda: FakeFactory(["ok"] * 24), ledger)
+    for _ in range(24):
+        rollout(graded)
+    closing = grpo.ledgered(lambda: FakeFactory(["ok"] * 8), ledger)
+    for session in [closing.create("p") for _ in range(8)]:
+        session.close()  # never waited: the trainer is stopping
+    assert calls == [True] * 24  # the closed sessions never reached ledger.record
+    assert list(ledger.recent) == [False] * 24 and not stop.exists()
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [r["status"] for r in rows].count("closed") == 8  # still logged, as closed with no verdict
+    assert all("reward" not in r for r in rows if r["status"] == "closed")
+
+    # the control: the same 8 counted as no verdict do fill the window past 20% and stop the run
+    counted = grpo.RewardLedger(str(tmp_path / "STOP2"), window=32, limit=0.2)
+    for _ in range(24):
+        counted.record(True)
+    for _ in range(8):
+        counted.record(False)
+    assert (tmp_path / "STOP2").exists()
+
+
 def test_a_session_closed_during_a_blocked_wait_is_not_blamed(tmp_path: Path) -> None:
     import threading
 
@@ -1656,3 +1691,47 @@ def test_a_signal_that_landed_between_a_failed_stop_and_the_inspect_is_stopped_a
     done = shell(env, script)
     assert done.stdout.strip() == "rc=143 started=1"
     assert (tmp_path / "docker.log").read_text().count("stop -t 60 trainer-c") == 2
+
+
+class _FakeCuda:
+    def __init__(self):
+        self.reset_calls = 0
+
+    def max_memory_allocated(self):
+        return 146_250_000_000
+
+    def max_memory_reserved(self):
+        return 160_000_000_000
+
+    def reset_peak_memory_stats(self):
+        self.reset_calls += 1
+
+
+def test_the_memory_peak_goes_into_the_log_and_the_newest_history_entry_and_is_reset():
+    cuda, history = _FakeCuda(), [{"step": 1, "loss": 0.1}, {"step": 2, "loss": 0.2}]
+    logs = {"loss": 0.2}
+    grpo.add_memory_peak(history, logs, cuda)
+    for entry in (logs, history[-1]):
+        assert entry["perf/max_memory_allocated_gb"] == 146.25
+        assert entry["perf/max_memory_reserved_gb"] == 160.0
+    assert "perf/max_memory_allocated_gb" not in history[0]
+    assert cuda.reset_calls == 1
+
+
+def test_a_failing_memory_read_is_swallowed_and_empty_inputs_are_fine(caplog):
+    class Broken(_FakeCuda):
+        def max_memory_allocated(self):
+            raise RuntimeError("no device")
+
+    history = [{"step": 1}]
+    grpo.add_memory_peak(history, {}, Broken())
+    assert history == [{"step": 1}]
+    assert "could not read the GPU memory peak" in caplog.text
+    cuda = _FakeCuda()
+    grpo.add_memory_peak([], None, cuda)
+    assert cuda.reset_calls == 1
+
+
+def test_the_trainer_script_logs_the_memory_peak_on_every_log():
+    source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    assert "add_memory_peak(state.log_history, logs, torch.cuda)" in source

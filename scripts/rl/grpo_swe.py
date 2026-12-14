@@ -42,6 +42,7 @@ from agent_harness_lab.training.grpo import (
     QWEN4_MODEL,
     RewardLedger,
     StepClock,
+    add_memory_peak,
     harness_duration_reason,
     CONCURRENCY_DELAY_S,
     concurrency_report,
@@ -179,6 +180,10 @@ class PlanStop(TrainerCallback):
             control.should_save = True
 
     def on_log(self, args, state, control, logs=None, **kwargs):
+        import torch
+
+        # the peak of this log's interval goes into log_history.json
+        add_memory_peak(state.log_history, logs, torch.cuda)
         self._check(state, control)
 
     def _report_harnesses(self, step, end_time):

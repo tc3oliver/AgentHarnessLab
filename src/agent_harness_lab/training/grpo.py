@@ -619,6 +619,27 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
         logging.exception("step %s: could not log the step time (training goes on)", step)
 
 
+def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: Any) -> None:
+    """Add the GPU memory peak since the previous log to `logs` and to the newest `log_history` entry (the
+    trainer appends it before `on_log` runs), as `perf/max_memory_allocated_gb` and
+    `perf/max_memory_reserved_gb` (10^9 bytes), then reset the peak so that the next entry holds its own
+    interval. The first interval includes the transient of the model load and the FP8 dequantization, so read
+    the later entries for the steady peak. `cuda` is `torch.cuda`. Bookkeeping: whatever goes wrong is logged
+    and swallowed."""
+    try:
+        peak = {
+            "perf/max_memory_allocated_gb": round(cuda.max_memory_allocated() / 1e9, 2),
+            "perf/max_memory_reserved_gb": round(cuda.max_memory_reserved() / 1e9, 2),
+        }
+        if isinstance(logs, dict):
+            logs.update(peak)
+        if log_history and isinstance(log_history[-1], dict):
+            log_history[-1].update(peak)
+        cuda.reset_peak_memory_stats()
+    except Exception:
+        logging.exception("could not read the GPU memory peak (training goes on)")
+
+
 @dataclass(frozen=True)
 class StopWindow:
     """The no-verdict and verifier-failed stop windows of one harness (`RewardLedger`)."""
