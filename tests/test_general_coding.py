@@ -1,0 +1,85 @@
+import hashlib
+import tomllib
+from pathlib import Path
+
+import pytest
+from conftest import ROOT
+
+from agent_harness_lab.benchmark.spec import Catalog
+
+CACHE = Path.home() / ".cache/agent-harness-lab/datasets/git"
+
+
+@pytest.fixture(scope="module")
+def catalog() -> Catalog:
+    return Catalog(ROOT / "benchmarks")
+
+
+@pytest.mark.parametrize("name", ["terminal-bench-2.1", "swebench-multilingual"])
+def test_profiles_are_nested_and_pinned(catalog: Catalog, name: str) -> None:
+    entry = catalog.benchmarks[name]
+    smoke, quick = entry.profiles["smoke"], entry.profiles["quick"]
+    assert isinstance(smoke, list) and isinstance(quick, list) and entry.profiles["full"] == "all"
+    assert len(quick) == 20 and set(smoke) <= set(quick) and len(smoke) == 3
+    assert set(entry.hashes) == {"smoke", "quick", "full"}
+
+
+def test_the_suite_has_all_three_benchmarks(catalog: Catalog) -> None:
+    assert [b.name for b in catalog.expand("general-coding")] == [
+        "devbench",
+        "terminal-bench-2.1",
+        "swebench-multilingual",
+    ]
+
+
+def _tasks_dir(commit: str, sub: str) -> Path | None:
+    return next(iter(CACHE.glob(f"*/{commit}/{sub}")), None)
+
+
+def _rank(task: str) -> str:
+    return hashlib.sha256(f"agentlab-quick-v1:{task}".encode()).hexdigest()
+
+
+def _strata(root: Path, key: str) -> dict[str, list[str]]:
+    by: dict[str, list[str]] = {}
+    for p in sorted(root.glob("*/task.toml")):
+        meta = tomllib.loads(p.read_text())["metadata"]
+        by.setdefault(meta["category"] if key == "category" else meta["tags"][-1], []).append(p.parent.name)
+    return by
+
+
+@pytest.mark.parametrize(
+    ("name", "commit", "sub", "key", "replaced"),
+    [
+        (
+            "terminal-bench-2.1",
+            "7131e4375048a0e408a8fb404b5f499d726b695b",
+            "tasks",
+            "category",
+            {"build-cython-ext", "qemu-alpine-ssh", "qemu-startup", "torch-pipeline-parallelism"},
+        ),
+        (
+            "swebench-multilingual",
+            "37db108843a49bb31a592e37a75e2c40dc3f9749",
+            "datasets/swebench_multilingual",
+            "language",
+            set(),
+        ),
+    ],
+)
+def test_quick_follows_the_documented_rule(
+    catalog: Catalog, name: str, commit: str, sub: str, key: str, replaced: set[str]
+) -> None:
+    root = _tasks_dir(commit, sub)
+    if root is None:
+        pytest.skip("dataset not in the local cache")
+    by = _strata(root, key)
+    total = sum(map(len, by.values()))
+    quota = {c: 20 * len(v) / total for c, v in by.items()}
+    alloc = {c: int(q) for c, q in quota.items()}
+    for c in sorted(by, key=lambda c: (-(quota[c] - alloc[c]), c))[: 20 - sum(alloc.values())]:
+        alloc[c] += 1
+    expected = sorted(
+        t for c in by for t in [t for t in sorted(by[c], key=_rank) if t not in replaced][: alloc[c]]
+    )
+    assert sorted(catalog.benchmarks[name].profiles["quick"]) == expected

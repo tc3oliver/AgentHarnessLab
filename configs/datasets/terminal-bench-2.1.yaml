@@ -1,8 +1,9 @@
 name: terminal-bench-2.1
 source:
-  type: huggingface
-  repo: harborframework/terminal-bench-2.1
-  revision: 3e235dff6880252a587fa479c09bcb1e16edf2eb
+  type: git
+  url: https://github.com/harbor-framework/terminal-bench-2-1.git
+  commit: 7131e4375048a0e408a8fb404b5f499d726b695b
+  path: tasks
 split: test
 license: Apache-2.0
-notes: 89 tasks with training canaries. Never train on it.
+notes: 89 tasks with training canaries. Never train on it. Same content as the Hugging Face mirror harborframework/terminal-bench-2.1 at 3e235df; the GitHub repository is the primary source.

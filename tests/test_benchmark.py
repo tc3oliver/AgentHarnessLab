@@ -29,7 +29,7 @@ def test_suites_expand_without_duplicates(catalog: Catalog) -> None:
 def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog) -> None:
     selection = select(catalog, "all", "quick")
     assert "firmware-bios" not in [b.name for b in selection.included]
-    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc", "terminal-bench-2.1"}
+    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc"}
     assert selection.info().skipped
 
 

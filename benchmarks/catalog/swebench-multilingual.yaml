@@ -1,0 +1,51 @@
+name: swebench-multilingual
+title: SWE-bench Multilingual (repository issues in 8 languages)
+domain: general-coding
+coverage: direct
+level: agent
+status: available
+verification: SWE-bench fail-to-pass and pass-to-pass tests in a Harbor verifier; no LLM judge
+dataset: configs/datasets/swebench-multilingual.yaml
+license: MIT
+notes: >-
+  300 tasks, 42 repositories, Ruby, Java, Rust, JavaScript, PHP, Go, C and C++, from the Harbor adapter
+  `swebench_multilingual` (harbor-datasets commit 37db108). Licence MIT is the SWE-bench Multilingual dataset
+  card; each repository keeps its own licence and harbor-datasets declares none. Each task builds on the
+  upstream image `swebench/sweb.eval.x86_64.<repo>_<n>:latest`, a mutable tag, so the environment is pinned by
+  the task files and not by image digest; images are large and are pulled per task. Needs network for the
+  image pull and sandbox_network open. Quick (20 tasks): stratified by language (last tag of task.toml),
+  proportional with largest remainder, inside a language ordered by sha256("agentlab-quick-v1:" + task id); chosen
+  without looking at any model result. Smoke: the 3 tasks with the lowest hash rank among the first of each
+  language. Control on the 20 quick tasks (which include the smoke tasks), Harbor 0.27.0: oracle 20 of 20 solved,
+  nop 0 of 20. Full (all 300) is pinned by hash; its oracle control was not run.
+profiles:
+  smoke:
+    - axios__axios-5892
+    - jqlang__jq-2658
+    - prometheus__prometheus-15142
+  quick:
+    - apache__druid-15402
+    - apache__lucene-12626
+    - axios__axios-5892
+    - briannesbitt__carbon-2813
+    - caddyserver__caddy-4943
+    - facebook__docusaurus-8927
+    - fmtlib__fmt-3863
+    - jekyll__jekyll-8761
+    - jqlang__jq-2658
+    - laravel__framework-48573
+    - micropython__micropython-13039
+    - phpoffice__phpspreadsheet-3463
+    - preactjs__preact-3010
+    - projectlombok__lombok-3594
+    - prometheus__prometheus-15142
+    - rubocop__rubocop-13627
+    - rubocop__rubocop-13668
+    - sharkdp__bat-2835
+    - tokio-rs__tokio-6603
+    - uutils__coreutils-6682
+  full: all
+hashes:
+  smoke: sha256:9b09102d3815224294a863a1f3898bbc301bab197ee595b7cf26bb255b5c4543
+  quick: sha256:227b6bca56c053512d913f627441c42797af38a8f628961bbd576193d7f002f7
+  full: sha256:c139a661bcff376fde27b578286db9098e41e2abc665013f74943bdcb7d1d128
