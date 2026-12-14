@@ -83,3 +83,20 @@ def test_quick_follows_the_documented_rule(
         t for c in by for t in [t for t in sorted(by[c], key=_rank) if t not in replaced][: alloc[c]]
     )
     assert sorted(catalog.benchmarks[name].profiles["quick"]) == expected
+
+
+def test_only_benchmarks_with_their_own_images_ask_for_them(catalog: Catalog) -> None:
+    from agent_harness_lab.benchmark.build import build_config, select
+
+    def runner_flag(suite: str) -> bool:
+        cfg = build_config(
+            select(catalog, suite, "quick"),
+            name="x",
+            model="m",
+            base_url="http://h:1/v1",
+            agent_base_url=None,
+            harnesses=["pi"],
+        )
+        return bool(getattr(cfg.runner, "declared_images", False))
+
+    assert runner_flag("terminal-bench-only") and not runner_flag("swebench-multilingual-only")

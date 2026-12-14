@@ -469,3 +469,82 @@ def test_staging_can_write_the_allowed_hosts_into_the_task(tmp_path: Path) -> No
     }
     plain = images.stage_task(ref, tmp_path / "out" / "u", inference_only=True)
     assert "allowed_hosts" not in tomllib.loads((plain / "task.toml").read_text())["environment"]
+
+
+class StubDocker:
+    """Records docker calls; `fail_pull` makes the pull fail like a rate limit."""
+
+    def __init__(self, fail_pull: bool = False) -> None:
+        self.calls: list[list[str]] = []
+        self.fail_pull = fail_pull
+        self.present: set[str] = set()
+
+    def run(self, args: Any, *, stdin: str | None = None) -> str:
+        self.calls.append(list(args))
+        if args[0] == "pull" and self.fail_pull:
+            raise RunError("docker pull failed: toomanyrequests")
+        if args[:2] == ["image", "inspect"]:
+            return "root"
+        return ""
+
+    def image_id(self, tag: str) -> str | None:
+        return tag if tag in self.present else None
+
+
+@pytest.fixture
+def stub(monkeypatch: pytest.MonkeyPatch) -> StubDocker:
+    docker = StubDocker()
+    monkeypatch.setattr(images, "_docker", docker.run)
+    monkeypatch.setattr(images, "image_id", docker.image_id)
+    return docker
+
+
+DECLARED = '[environment]\ndocker_image = "alexgshaw/t:20251031"\n'
+
+
+def test_a_task_with_its_own_image_is_pulled_and_tagged_without_building(
+    tmp_path: Path, stub: StubDocker
+) -> None:
+    ref = task(tmp_path, toml=DECLARED)
+    with pytest.raises(ConfigError, match="already uses"):
+        list(images.build_images([], [ref]))  # off by default
+    assert not stub.calls
+    list(images.build_images([], [ref], declared_images=True))
+    verbs = [c[0] for c in stub.calls]
+    assert verbs == ["pull", "tag", "image"] and "build" not in verbs
+    assert stub.calls[0][-1] == "alexgshaw/t:20251031" and stub.calls[1][1] == "alexgshaw/t:20251031"
+    assert stub.calls[1][2].startswith("agentlab/base-t:")
+    assert images._base_tag(ref) != images._base_tag(task(tmp_path, "u", toml=DECLARED.replace("t:", "u:")))
+
+
+def test_a_failed_pull_is_an_infrastructure_failure_and_never_builds_the_dockerfile(
+    tmp_path: Path, stub: StubDocker
+) -> None:
+    stub.fail_pull = True
+    with pytest.raises(
+        RunError, match=r"infrastructure failure: cannot pull alexgshaw/t:20251031.*toomanyrequests"
+    ):
+        list(images.build_images([], [task(tmp_path, toml=DECLARED)], declared_images=True))
+    assert all(c[0] != "build" for c in stub.calls)
+
+
+def test_an_existing_base_is_not_pulled_again(tmp_path: Path, stub: StubDocker) -> None:
+    ref = task(tmp_path, toml=DECLARED)
+    stub.present.add(images._base_tag(ref))
+    list(images.build_images([], [ref], declared_images=True))
+    assert [c[0] for c in stub.calls] == ["image"]
+
+
+def test_a_task_without_its_own_image_takes_the_old_path(tmp_path: Path, stub: StubDocker) -> None:
+    ref = task(tmp_path)
+    for flag in (False, True):
+        stub.calls.clear()
+        list(images.build_images([], [ref], declared_images=flag))
+        assert [c[0] for c in stub.calls] == ["build", "image"] and "pull" not in {c[0] for c in stub.calls}
+    assert images._base_tag(ref) == f"agentlab/base-t:{images.hash_task(ref.path / 'environment')[:16]}"
+
+
+def test_staging_replaces_the_tasks_own_image(tmp_path: Path) -> None:
+    ref = task(tmp_path, toml=DECLARED)
+    copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc")
+    assert tomllib.loads((copy / "task.toml").read_text())["environment"]["docker_image"] == "sha256:abc"

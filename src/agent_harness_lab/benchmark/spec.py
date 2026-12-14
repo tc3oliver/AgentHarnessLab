@@ -42,6 +42,8 @@ class BenchmarkEntry(Strict):
     """Path of a dataset config (configs/datasets/*.yaml); required when available."""
     license: str | None = None
     notes: str = ""
+    declared_images: bool = False
+    """The tasks name their own published image (`environment.docker_image`); the run uses it as the base."""
     image_lock: str | None = None
     """Path of a file mapping task ids to the digest of their base image, for tasks whose Dockerfile builds
     `FROM` a mutable tag. `benchmark run` checks the local image against it."""

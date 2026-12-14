@@ -269,6 +269,9 @@ class HarborRunnerConfig(Strict):
     n_concurrent: int = Field(1, gt=0)
     prebuilt: bool = False
     """Use images from `agentlab images` instead of installing the harness in every trial."""
+    declared_images: bool = False
+    """With `prebuilt`: a task that names its own image (`environment.docker_image`) uses that published image
+    as its base, pulled once, instead of being refused. Its Dockerfile is not built."""
     reward_key: str = "reward"
     pass_threshold: float = Field(1.0, gt=0)
     sandbox_network: Literal["inference_only", "open"] = "inference_only"

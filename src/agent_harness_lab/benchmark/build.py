@@ -133,6 +133,8 @@ def build_config(
     }
     if harbor_command:
         runner["command"] = harbor_command
+    if any(e.declared_images for e in selection.included):
+        runner["declared_images"] = True
     if trial_subnets:
         runner["trial_subnets"] = trial_subnets
     inference: dict[str, Any] = {"backend": backend, "base_url": base_url, "served_model": model}

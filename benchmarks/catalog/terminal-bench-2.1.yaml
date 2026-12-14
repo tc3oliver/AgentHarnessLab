@@ -6,6 +6,7 @@ level: agent
 status: available
 verification: Per-task test script in a Harbor verifier; no LLM judge
 dataset: configs/datasets/terminal-bench-2.1.yaml
+declared_images: true
 license: Apache-2.0
 notes: >-
   89 tasks, Apache-2.0, pinned to commit 7131e43 of harbor-framework/terminal-bench-2-1 (same task content as the

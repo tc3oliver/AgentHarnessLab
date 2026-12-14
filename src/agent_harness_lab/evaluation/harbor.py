@@ -303,7 +303,7 @@ class HarborRunner:
             if _prebuilt(config, harness.name):
                 used = {s.task.path: s.task for s in plan if s.harness.name == harness.name}
                 for task in used.values():
-                    images.check_task(task)
+                    images.check_task(task, _harbor(config).declared_images)
                 runtime[f"image.{harness.name}"] = images.required_id(images.harness_tag(harness))
                 ids = sorted(f"{t.task_id}={images.prebuilt_image(t, harness)}" for t in used.values())
                 runtime[f"task_images.{harness.name}"] = canonical_hash(ids)
@@ -339,7 +339,9 @@ class HarborRunner:
         runner = _harbor(config)
         # Look up every image before the first job, and pin ids: a tag could move while the run is going on.
         pinned = {
-            (s.harness.name, s.task.task_id, s.dataset): images.prebuilt_image(s.task, s.harness)
+            (s.harness.name, s.task.task_id, s.dataset): images.prebuilt_image(
+                s.task, s.harness, runner.declared_images
+            )
             for s in plan
             if _prebuilt(config, s.harness.name)
         }

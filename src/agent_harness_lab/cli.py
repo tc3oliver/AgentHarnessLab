@@ -12,7 +12,7 @@ from agent_harness_lab import __version__
 from agent_harness_lab.benchmark.build import build_config, dataset_data, select
 from agent_harness_lab.benchmark.guard import explain, verdict
 from agent_harness_lab.benchmark.history import history, resolve_run
-from agent_harness_lab.benchmark.lock import check_base_images, load_lock
+from agent_harness_lab.benchmark.lock import check_base_images, docker_repo_digests, load_lock
 from agent_harness_lab.benchmark.report import render_extras, write_jsonl
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import (
@@ -33,7 +33,7 @@ from agent_harness_lab.errors import AgentLabError, ComparisonError, ConfigError
 from agent_harness_lab.evaluation.analysis import Attempts, Run
 from agent_harness_lab.evaluation.analysis import analyze as analyze_runs
 from agent_harness_lab.evaluation.compare import compare as compare_runs
-from agent_harness_lab.evaluation.images import build_images
+from agent_harness_lab.evaluation.images import build_images, declared_image
 from agent_harness_lab.reporting.writers import read_results, render_analysis, render_comparison, render_run
 
 app = typer.Typer(
@@ -78,7 +78,9 @@ def images(config: ConfigOption) -> None:
     if not isinstance(experiment, EvalConfig):
         raise ConfigError(f"{config} is a training config")
     tasks = [t for d in experiment.datasets for t in DATASETS.get(d.source.type)().load(d).tasks]
-    for tag, built in build_images(experiment.harnesses, tasks):
+    for tag, built in build_images(
+        experiment.harnesses, tasks, getattr(experiment.runner, "declared_images", False)
+    ):
         typer.echo(f"{'built ' if built else 'exists'} {tag}")
 
 
@@ -411,7 +413,9 @@ def benchmark_run(
         return
     if not no_build:
         tasks = [t for d in loaded for t in d.tasks]
-        for tag, built in build_images(config.harnesses, tasks):
+        for tag, built in build_images(
+            config.harnesses, tasks, getattr(config.runner, "declared_images", False)
+        ):
             typer.echo(f"{'built ' if built else 'exists'} {tag}")
     info = selection.info().model_copy(update={"mode": mode})
     locked = {e.name: load_lock(selection.root / e.image_lock) for e in selection.included if e.image_lock}
@@ -424,6 +428,12 @@ def benchmark_run(
                 typer.echo(
                     f"warning: {len(unpinned)} {d.config.name} tasks have no pinned base image", err=True
                 )
+    for d in loaded:
+        for t in d.tasks:
+            if (image := declared_image(t)) is not None:
+                found = docker_repo_digests(image) or []
+                repo = image.rsplit(":", 1)[0]
+                base_images[t.task_id] = next((x for x in found if x.startswith(f"{repo}@")), "unavailable")
     run_dir = run_evaluation(
         config, overwrite=overwrite, benchmark=info.model_copy(update={"base_images": base_images})
     )

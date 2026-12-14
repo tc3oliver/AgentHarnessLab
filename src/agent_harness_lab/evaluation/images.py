@@ -82,8 +82,19 @@ def harness_tag(harness: HarnessConfig) -> str:
     return f"agentlab/harness-{harness.name}:{_tag_part(harness.version)}-{recipe}"
 
 
+def declared_image(task: TaskRef) -> str | None:
+    """`environment.docker_image` of the task, the image its authors published. None when it builds from a
+    Dockerfile."""
+    meta = tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))
+    image = meta.get("environment", {}).get("docker_image")
+    return image if isinstance(image, str) and image else None
+
+
 def _base_tag(task: TaskRef) -> str:
-    return f"agentlab/base-{_tag_part(task.task_id)}:{hash_task(task.path / 'environment')[:16]}"
+    content = hash_task(task.path / "environment")
+    if (declared := declared_image(task)) is not None:
+        content = _digest(content, declared)  # a different published image is a different base
+    return f"agentlab/base-{_tag_part(task.task_id)}:{content[:16]}"
 
 
 def task_tag(task: TaskRef, harness: HarnessConfig) -> str:
@@ -108,11 +119,17 @@ def _refuse_verifier_environment_files(task: TaskRef) -> None:
                 )
 
 
-def check_task(task: TaskRef) -> None:
-    """Refuse what the recipe would get wrong instead of evaluating something else."""
+def check_task(task: TaskRef, declared_images: bool = False) -> None:
+    """Refuse what the recipe would get wrong instead of evaluating something else.
+
+    A task that names its own image (`environment.docker_image`) is refused unless `declared_images`: the
+    published image is then used as the base, which the Dockerfile of such a task does not reproduce."""
     _refuse_verifier_environment_files(task)
     environment = task.path / "environment"
-    if not (environment / "Dockerfile").is_file():
+    named = declared_image(task) is not None
+    if named and not declared_images:
+        raise ConfigError(f"task {task.task_id}: already uses environment.docker_image")
+    if not named and not (environment / "Dockerfile").is_file():
         raise ConfigError(f"task {task.task_id}: prebuilt images need environment/Dockerfile")
     if any(environment.glob("*compose*.y*ml")):
         raise ConfigError(f"task {task.task_id}: prebuilt images do not support compose tasks")
@@ -120,8 +137,6 @@ def check_task(task: TaskRef) -> None:
     if any(p.name in IGNORED for p in environment.rglob("*")):
         raise ConfigError(f"task {task.task_id}: remove {' and '.join(sorted(IGNORED))} from environment/")
     meta = tomllib.loads((task.path / "task.toml").read_text(encoding="utf-8"))
-    if meta.get("environment", {}).get("docker_image"):
-        raise ConfigError(f"task {task.task_id}: already uses environment.docker_image")
     if meta.get("agent", {}).get("user") not in {None, "root", 0, "0"}:
         raise ConfigError(f"task {task.task_id}: the agent is not root; harnesses are installed for root")
 
@@ -197,7 +212,10 @@ def stage_task(
     before = tomllib.loads(text)
     env = dict(before.get("environment", {}))
     if image is not None:
-        text = _add(text, before, "environment", f'docker_image = "{image}"')
+        if "docker_image" in env:  # a task that names its own image: replace it, TOML has no duplicate keys
+            text = re.sub(r"(?m)^docker_image\s*=.*$", lambda _: f'docker_image = "{image}"', text, count=1)
+        else:
+            text = _add(text, before, "environment", f'docker_image = "{image}"')
         env["docker_image"] = image
     if inference_only:
         text = _add(text, tomllib.loads(text), "environment", 'network_mode = "allowlist"')
@@ -299,9 +317,9 @@ def required_id(tag: str) -> str:
     return found
 
 
-def prebuilt_image(task: TaskRef, harness: HarnessConfig) -> str:
+def prebuilt_image(task: TaskRef, harness: HarnessConfig, declared_images: bool = False) -> str:
     """The image id to run a task with. Raise if the task is unsupported or the image was not built."""
-    check_task(task)
+    check_task(task, declared_images)
     return required_id(task_tag(task, harness))
 
 
@@ -310,10 +328,24 @@ def _build(tag: str, args: dict[str, str], dockerfile: str) -> None:
     _docker(["build", "--quiet", "--pull=false", "-t", tag, *flags, "-"], stdin=dockerfile)
 
 
-def build_images(harnesses: Sequence[HarnessConfig], tasks: Sequence[TaskRef]) -> Iterator[tuple[str, bool]]:
-    """Yield (tag, built). Existing images are kept."""
+def _pull_declared(task: TaskRef, declared: str, base: str) -> None:
+    """Use the image the task's authors published, as `base`. No fallback to the Dockerfile: that would build
+    something else under the same task name."""
+    try:
+        _docker(["pull", "--quiet", declared])
+    except RunError as exc:
+        raise RunError(
+            f"infrastructure failure: cannot pull {declared} for task {task.task_id}: {exc}"
+        ) from exc
+    _docker(["tag", declared, base])
+
+
+def build_images(
+    harnesses: Sequence[HarnessConfig], tasks: Sequence[TaskRef], declared_images: bool = False
+) -> Iterator[tuple[str, bool]]:
+    """Yield (tag, built). Existing images are kept. Images are pulled one at a time."""
     for task in tasks:
-        check_task(task)
+        check_task(task, declared_images)
     for harness in harnesses:
         if harness.name not in RECIPES:
             continue
@@ -324,7 +356,10 @@ def build_images(harnesses: Sequence[HarnessConfig], tasks: Sequence[TaskRef]) -
     for task in tasks:
         base = _base_tag(task)
         if missing := image_id(base) is None:
-            _docker(["build", "--quiet", "-t", base, str(task.path / "environment")])
+            if (declared := declared_image(task)) is not None:
+                _pull_declared(task, declared, base)
+            else:
+                _docker(["build", "--quiet", "-t", base, str(task.path / "environment")])
         yield base, missing
         user = _docker(["image", "inspect", "--format", "{{.Config.User}}", base])
         if user not in {"", "root", "0", "0:0", "root:root"}:
