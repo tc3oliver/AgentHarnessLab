@@ -48,6 +48,7 @@ from agent_harness_lab.training.grpo import (
     concurrency_report,
     ledgered,
     log_step,
+    make_adapter_readable,
     in_flight,
     adapter_sha1,
     init_adapter_from_env,
@@ -178,6 +179,11 @@ class PlanStop(TrainerCallback):
                 f.write(reason + "\n")
             control.should_training_stop = True
             control.should_save = True
+
+    def on_save(self, args, state, control, **kwargs):
+        make_adapter_readable(
+            self.out
+        )  # the step-10 checkpoint, for an evaluation if final/ is never written
 
     def on_log(self, args, state, control, logs=None, **kwargs):
         import torch
@@ -411,6 +417,7 @@ def main() -> None:
         write_history(trainer, out)
         try:
             trainer.save_model(os.path.join(out, "final"))
+            make_adapter_readable(out)
         except BaseException:
             logging.exception("saving the adapter on SIGTERM failed")
         sys.exit(143)
@@ -419,6 +426,7 @@ def main() -> None:
     try:
         trainer.train()
         trainer.save_model(os.path.join(out, "final"))
+        make_adapter_readable(out)
     finally:
         write_history(trainer, out)
 
