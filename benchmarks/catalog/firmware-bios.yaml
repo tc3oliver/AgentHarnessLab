@@ -14,6 +14,10 @@ notes: >-
   Not covered: boot, OVMF/QEMU, real hardware or platform code, PE/COFF loading, FV/FFS, BaseLib, variable
   services, interactions between drivers. Most tasks are bounds or overflow checks in network and MM code. Commit
   dates (2023-12 to 2026-11) and contamination risk per task are in benchmarks/firmware/README.md.
+prepare:
+  - repo: https://github.com/tianocore/edk2
+    generator: benchmarks/firmware/tools/make_edk2_task.py
+    tasks: benchmarks/firmware/tasks/edk2__edk2-*
 profiles:
   smoke: [edk2__edk2-c76be9ac, edk2__edk2-046b1471]
   quick: [edk2__edk2-9bf69ed7, edk2__edk2-c76be9ac, edk2__edk2-2d7db606, edk2__edk2-ae61e336, edk2__edk2-ad45ea45, edk2__edk2-046b1471]

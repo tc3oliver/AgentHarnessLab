@@ -22,11 +22,10 @@ DSC (`-b NOOPT`, built with AddressSanitizer) and runs every GoogleTest case in 
 fails only that case. Test ids are `binary::Suite.Case`. Leak detection is off (`detect_leaks=0`). cmocka-based
 binaries (UnitTest framework) are run once and read from the XML report cmocka writes.
 
-Generate an EDK II task (needs a blobless clone of tianocore/edk2 for the patches and submodule pins):
+Author an EDK II task (generating the pinned set is `uv run agentlab benchmark prepare --suite bios`; the commands below are for adding or checking a task, with `generated/bios-tasks/` filled by `prepare` or by hand):
 
 ```bash
 python tools/make_edk2_task.py tasks/<id> --clone <edk2-clone> --fill-hash   # once: pin the archive sha256
-python tools/make_edk2_task.py tasks/<id> --clone <edk2-clone> --out generated/bios-tasks
 tools/discover_edk2.sh generated/bios-tasks/<id>   # fail-to-pass candidates
 tools/derive_p2p.sh generated/bios-tasks/<id> 3    # pass-to-pass from 3 runs, flaky cases drop out
 tools/tamper_control.sh generated/bios-tasks/<id>  # emptied tests and headers must not survive
@@ -44,7 +43,7 @@ yield estimates: [docs/reports/firmware-benchmark-feasibility.md](../../docs/rep
 generated"). Generate them with one command:
 
 ```bash
-uv run agentlab benchmark prepare --suite bmc   # clones upstream into .cache/benchmark-sources, then checks the pins
+uv run agentlab benchmark prepare --suite bmc   # (or `--suite bios`) clones upstream into .cache/benchmark-sources, then checks the pins
 ```
 
 Each catalog entry lists its `prepare:` steps (upstream repository, generator script, task spec glob). The command
