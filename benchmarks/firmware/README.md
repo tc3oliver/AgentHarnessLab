@@ -130,7 +130,7 @@ reason.
 
 Four tasks from public coreboot history, stack `coreboot-host` in `tools/make_edk2_task.py`, verifier
 `tools/verify_coreboot.py`. Generate with
-`python3 tools/make_edk2_task.py tasks/<id> --clone <coreboot clone> --out generated/coreboot-tasks`.
+`uv run agentlab benchmark prepare --suite bios`.
 The image fetches the base commit archive (sha256-checked) plus the `3rdparty/vboot` and `3rdparty/cmocka`
 submodules by commit; the GPL-2.0-only source is never committed. `tests/` and the cmocka submodule are restored
 from pristine tarballs before the hidden patch is applied, and verdicts are read from the cmocka XML report.
