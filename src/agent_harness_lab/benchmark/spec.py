@@ -44,6 +44,9 @@ class BenchmarkEntry(Strict):
     notes: str = ""
     declared_images: bool = False
     """The tasks name their own published image (`environment.docker_image`); the run uses it as the base."""
+    sandbox_network: Literal["inference_only", "open"] = "inference_only"
+    """What the agent can reach. `open` only for a benchmark whose tasks need the internet (Terminal-Bench);
+    its results are labelled and never mixed with `inference_only` ones."""
     verifier_prep: Literal["uv-offline"] | None = None
     """Layer added to each task image at build time so the verifier works without network."""
     image_lock: str | None = None

@@ -598,6 +598,11 @@ def convert(
     if marker and graded and not _printed(trial_dir / "verifier" / "test-stdout.txt", marker):
         outcome = Outcome.VERIFIER_ERROR
         error = f"verifier printed no result (no '{marker}' in test-stdout.txt)"
+    if dataset is not None and dataset.contamination_patterns and outcome.graded:
+        found = _mentioned(trial_dir / "agent", dataset.contamination_patterns)
+        if found is not None:
+            outcome = Outcome.VERIFIER_ERROR
+            error = f"possible contamination: the agent log mentions '{found}'"
     version = trial.observed_version
     if trial.agent_info.name != spec.harness.name:
         raise RunError(f"asked Harbor for '{spec.harness.name}', got '{trial.agent_info.name}'")
@@ -640,6 +645,22 @@ def convert(
         # Harnesses report 0 for models they have no price for, so only configured prices are used.
         cost_usd=price(config.cost, input_tokens, output_tokens),
     )
+
+
+def _mentioned(agent_dir: Path, patterns: Sequence[str]) -> str | None:
+    """The first pattern found in the agent's logs (trajectory and harness output), ignoring case."""
+    wanted = [p.lower() for p in patterns]
+    for path in sorted(agent_dir.rglob("*")):
+        if (
+            not path.is_file()
+            or "setup" in path.relative_to(agent_dir).parts
+            or path.stat().st_size > 50_000_000
+        ):
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        if hit := next((p for p in wanted if p in text), None):
+            return hit
+    return None
 
 
 def _printed(path: Path, marker: str) -> bool:

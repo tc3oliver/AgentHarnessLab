@@ -291,7 +291,8 @@ def benchmark_history(
         rate = "n/a" if e.solve_rate is None else f"{e.solve_rate:.1%} of {e.n_graded}"
         typer.echo(
             f"{e.created_at:%Y-%m-%d %H:%M}  {e.name}  {e.model}  {e.suite or '-'}/{e.profile or '-'}"
-            f"  {e.mode or 'unlabelled'}  {e.status}  solve {rate}  {e.manifest_hash[:12]}"
+            f"  {e.mode or 'unlabelled'}  net={e.network or '-'}  {e.status}"
+            f"  solve {rate}  {e.manifest_hash[:12]}"
         )
     if not entries:
         typer.echo(f"no matching runs under {runs}")

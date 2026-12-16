@@ -118,6 +118,14 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]
     return [line(header), line(["---"] * len(header)), *(line(r) for r in rows)]
 
 
+def _network(manifest: Manifest) -> list[str]:
+    runner = manifest.config.runner
+    mode = getattr(runner, "sandbox_network", None)
+    if mode == "open":
+        return ["- Sandbox network: **open** (agent has internet; not comparable with inference_only)"]
+    return [] if mode is None else [f"- Sandbox network: {mode}"]
+
+
 def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
     model = manifest.config.model
     adapter = f"{model.adapter.id}@{model.adapter.revision[:12]}" if model.adapter else "none"
@@ -130,6 +138,7 @@ def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
         f"- Status: {manifest.status} ({manifest.n_recorded} of {manifest.n_planned} trials)",
         f"- Model: `{model.id}@{revision}`, adapter: `{adapter}`",
         f"- Seed: {manifest.seed}",
+        *_network(manifest),
         f"- Code: `{commit}`" + (" (uncommitted changes)" if manifest.code.dirty else ""),
         f"- Config hash: `{manifest.config_hash}`",
         "",

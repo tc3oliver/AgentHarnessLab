@@ -57,7 +57,7 @@ def test_build_config_pins_tasks_and_marks_unpinned_model(
 ) -> None:
     monkeypatch.chdir(ROOT)
     config = build_config(
-        select(catalog, "general-coding", "quick"),
+        select(catalog, "swebench-multilingual-only", "quick"),
         name="t",
         model="some-model",
         base_url="http://127.0.0.1:9/v1",
@@ -65,8 +65,30 @@ def test_build_config_pins_tasks_and_marks_unpinned_model(
         harnesses=["pi-reference"],
     )
     assert config.model.revision is None and config.model.revision_unpinned
-    assert config.datasets[0].task_names == catalog.benchmarks["devbench"].profiles["quick"]
+    assert config.datasets[0].task_names == catalog.benchmarks["swebench-multilingual"].profiles["quick"]
     assert config.runner.type == "harbor" and config.runner.sandbox_network == "inference_only"
+    assert config.runner.verifier_prep == "uv-offline" and not config.runner.declared_images
+
+
+def _config(catalog: Catalog, suite: str):  # type: ignore[no-untyped-def]
+    return build_config(
+        select(catalog, suite, "quick"),
+        name="t",
+        model="m",
+        base_url="http://127.0.0.1:9/v1",
+        agent_base_url=None,
+        harnesses=["pi-reference"],
+    )
+
+
+def test_a_benchmark_declares_its_network_and_a_mixed_suite_is_refused(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    tb = _config(catalog, "terminal-bench-only")
+    assert tb.runner.sandbox_network == "open" and tb.runner.declared_images
+    with pytest.raises(ConfigError, match=r"different sandbox networks.*terminal-bench-only"):
+        _config(catalog, "general-coding")
 
 
 def test_catalog_rejects_a_misnamed_entry(tmp_path: Path) -> None:

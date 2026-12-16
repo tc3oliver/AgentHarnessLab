@@ -7,3 +7,9 @@ source:
 split: test
 license: Apache-2.0
 notes: 89 tasks with training canaries. Never train on it. Same content as the Hugging Face mirror harborframework/terminal-bench-2.1 at 3e235df; the GitHub repository is the primary source.
+contamination_patterns:
+  - github.com/harbor-framework
+  - raw.githubusercontent.com/harbor-framework
+  - harborframework/terminal-bench
+  - terminal-bench-2-1
+  - hub.harborframework.com/datasets/terminal-bench

@@ -69,3 +69,44 @@ def test_a_parsed_result_keeps_the_reward(
 def test_a_missing_output_file_or_no_marker_configured(tmp_path: Path, tasks: Path) -> None:
     assert convert(tmp_path, tasks, 1.0, None).outcome is Outcome.VERIFIER_ERROR
     assert convert(tmp_path / "b", tasks, 0.0, "anything", marker=None).outcome is Outcome.FAILED
+
+
+def test_a_trajectory_that_mentions_the_benchmarks_sources_is_invalid_not_solved(
+    tmp_path: Path, tasks: Path
+) -> None:
+    def run(log: str, sub: str) -> Any:
+        base = tmp_path / sub
+        base.mkdir()
+        data = json.loads((FIXTURES / "0.27.0-nop" / "result.json").read_text())
+        data["verifier_result"] = {"rewards": {"reward": 1.0}}
+        trial = HarborTrial.model_validate(data)
+        dataset = {
+            "name": "d",
+            "source": {"type": "local", "path": str(tasks)},
+            "split": "smoke",
+            "contamination_patterns": ["GitHub.com/harbor-framework"],
+        }
+        config = EvalConfig.model_validate(
+            eval_dict(
+                tasks,
+                base,
+                model={"id": "none"},
+                inference={"backend": "none"},
+                harnesses=[{"name": "nop", "version": "1.0.0"}],
+                datasets=[dataset],
+                runner={"type": "harbor", "version": "0.27.0"},
+            )
+        )
+        (base / "trial" / "agent" / "setup").mkdir(parents=True)
+        (base / "trial" / "agent" / "pi.txt").write_text(log)
+        (base / "trial" / "agent" / "setup" / "install.log").write_text(
+            "https://github.com/harbor-framework/x"
+        )
+        ref = _task_ref(make_task(tasks, f"y{sub}"))
+        spec = TrialSpec("d", ref, HarnessConfig(name="nop", version="1.0.0"), 1, 0)
+        return harbor.convert(config, spec, trial, base / "trial")
+
+    clean = run("curl https://example.org/data.csv", "a")
+    assert clean.outcome is Outcome.SOLVED  # setup logs are not the agent's own doing
+    hit = run("git clone https://github.com/harbor-framework/terminal-bench-2-1", "b")
+    assert hit.outcome is Outcome.VERIFIER_ERROR and "possible contamination" in (hit.error or "")

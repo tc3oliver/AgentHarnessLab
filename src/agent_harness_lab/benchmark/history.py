@@ -23,6 +23,8 @@ class HistoryEntry(BaseModel):
     profile: str | None
     mode: str | None
     status: str
+    network: str | None = None
+    """`sandbox_network` of the run; `open` results are not comparable with `inference_only` ones."""
     created_at: datetime
     n_graded: int | None
     solve_rate: float | None
@@ -68,6 +70,7 @@ def history(
                 profile=info.profile if info else None,
                 mode=info.mode if info else None,
                 status=manifest.status,
+                network=getattr(manifest.config.runner, "sandbox_network", None),
                 created_at=manifest.created_at,
                 n_graded=len(first) if first else None,
                 solve_rate=solved / len(first) if first else None,

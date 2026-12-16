@@ -197,6 +197,10 @@ class DatasetConfig(Strict):
     n_tasks: int | None = Field(None, gt=0)
     tasks_hash: str | None = Field(None, pattern=r"^sha256:[0-9a-f]{64}$")
     """Expected hash of the loaded task list; a different list is an error."""
+    contamination_patterns: list[str] = Field(default_factory=list)
+    """Texts (case-insensitive) that mean the agent looked at this benchmark's public sources, for example its
+    repository URL. A trial whose agent log contains one is a `verifier_error` ("invalid"), never a solve. A
+    text search only reduces the risk: an agent can fetch the same files in a way that leaves no such text."""
     verifier_marker: str | None = None
     """A line the verifier of this dataset always prints once it has parsed the test results. A trial whose
     verifier output lacks it did not get a verdict: it is a `verifier_error`, whatever reward was written."""

@@ -284,3 +284,26 @@ def test_a_different_harness_name_or_version_is_not_comparable(
     other = EvalConfig.model_validate(eval_dict(tasks, tmp_path, harnesses=[harness]))
     v = verdict(manifest(base, "a", info()), manifest(other, "b", info()))
     assert not v.comparable and {d.category for d in v.blocking} == {"harness"}
+
+
+def test_open_and_inference_only_runs_are_not_comparable_and_the_report_says_which(
+    tasks: Path, tmp_path: Path
+) -> None:
+    from agent_harness_lab.reporting.writers import render_run
+
+    def cfg(mode: str) -> EvalConfig:
+        return EvalConfig.model_validate(
+            eval_dict(
+                tasks,
+                tmp_path,
+                inference={"backend": "openai_compatible", "base_url": "http://h:1/v1"},
+                model={"id": "m", "revision_unpinned": True},
+                runner={"type": "harbor", "version": "0.27.0", "sandbox_network": mode},
+            )
+        )
+
+    a, b = manifest(cfg("open"), "a", info()), manifest(cfg("inference_only"), "b", info())
+    v = verdict(a, b)
+    assert not v.comparable and any("sandbox_network" in d.base + d.candidate for d in v.blocking)
+    assert "Sandbox network: **open**" in render_run(a, [])
+    assert "Sandbox network: inference_only" in render_run(b, [])
