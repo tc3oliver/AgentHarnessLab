@@ -14,7 +14,7 @@ never committed.
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
 | Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)). **S3c** (GRPO from the reference adapter, 38-task band) ran 15 steps and stopped on its duration rule; the dev gate said go (final 14/36 against the reference's 13/36, CI spanning 0). An **RFT baseline** (2 epochs on the reference's own solved band rollouts) was evaluated on stratum A (below). The stratum A evaluation was interrupted by a host outage (2026-12-04 09:54Z to 2026-12-07) and rerun; **final (282 trials per arm): s3c - reference +4.3 pp, CI [0.0, +8.5] on A and +6.3 pp, CI [+1.6, +12.7] on B; the primary test (at least +5 pp with a CI excluding 0) and the +20% cost guard are not met on A**; s3c - base is +16.0 pp. RFT - reference is -0.7 pp (not significant). OpenCode (48 tasks, one attempt each, file watcher off, 34 of 93 graded trials hit the 1,800 s cap): reference - base +4.2 pp, CI [-8.3, +16.7], not significant. The joint Pi + OpenCode run `joint-g1` stopped on its duration rule after 10 steps; its dev evaluation found no difference from the reference (below). The larger screen is frozen at a 50-task band; S3d was cancelled. See the 2026-12-09 to 2026-12-11 entry |
-| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate**. **`q4-r1` trained 24 of 24 steps on its fifth attempt (2026-12-16)**; its evaluation on stratum A and B is running. No Qwen4 adapter has been evaluated yet |
+| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate**. **`q4-r1` trained 24 of 24 steps on its fifth attempt (2026-12-16)** with **no improvement shown over Qwen4 base**: -0.7 pp on A, CI [-5.0, +3.9]; 0.0 on B; still about 100 tool calls per trial (below) |
 
 ## Environment status (2026-12-02)
 
@@ -116,6 +116,38 @@ never committed.
 
 ## Log
 
+### 2026-12-16: `q4-r1` evaluated: no improvement shown over Qwen4 base
+
+The final adapter of `q4-r1` (24 steps, sha1 `1f3b5c45…bfc5`) was evaluated as in Amendment 15 (e): stratum A (141 tasks x 2) and B (63 x 1), Pi, the settings of `qwen4-base-final`, served as a LoRA module; the adapter was checked to change the output before any trial. Run `q4r1-final` (directory `q4r1-eval`; engines 10:47Z to about 15:15Z on two GPUs, about 9 GPU-hours), 345 trials, all graded, no infrastructure error.
+
+**Primary (A, paired by task, bootstrap 10,000): q4r1 - Qwen4 base = -0.7 pp, 95% CI [-5.0, +3.9]: no improvement shown.** Per-task rates 33.3% against 34.0% (trial rates 94/282 = 33.3% and 96/281 = 34.2%); 14 tasks better, 17 worse, 110 tied.
+
+| Pair | Stratum | Difference | 95% CI |
+|---|---|---|---|
+| q4r1 - Qwen4 base | A | -0.7 pp | [-5.0, +3.9] |
+| q4r1 - Qwen4 base | B | +0.0 pp | [-7.9, +7.9] |
+| q4r1 - Qwen3.8 reference adapter (context) | A | -6.7 pp | [-12.4, -1.1] |
+| q4r1 - Qwen3.8 S3c final (context) | A | -11.0 pp | [-17.0, -5.3] |
+
+Confounds for every table here: the base arm ran on 2026-12-11 and was not repeated, so it is paired by task only and no run-to-run noise was measured; base A was partly resumed after a host outage; the base engine served no LoRA; the adapter was trained at 32,768 tokens, 64 calls and T 1.0 and is evaluated at 131,072 tokens, 100 calls and T 0.8; the adapter covers only part of the model's modules (attention, linear-attention projections and shared experts).
+
+Cost against Qwen4 base (medians per trial; the arms ran at different times, the adapter on a LoRA engine):
+
+| | A: q4r1 / base | B: q4r1 / base |
+|---|---|---|
+| Model calls | 86 / 98 | 28 / 24 |
+| Tool calls | 98 / 100 | 30 / 24 |
+| Input tokens | 2.13M / 2.39M | 225k / 157k |
+| Latency (s) | 262 / 176 | 73 / 46 |
+
+What this says:
+- 24 steps of GRPO from a fresh LoRA showed no change in Qwen4's solve rate (on A a gain of 5 pp or more is excluded; B's interval is about ±8 pp), and did not make it compact: the median trial on A still uses about 100 tool calls (the Qwen3.8 reference uses 14), and 45% of A trials still reach the 100-call limit (base 48%). Model calls and input tokens on A fell by 11 to 12%, but on B input tokens (+43%) and tool calls (+25%) rose by more than 20% (the cost guard of Amendment 15 (e) calls that out; model calls +17%), and latency rose on both, part of which is LoRA serving; no cost gain is claimed.
+- The number of calls did not fall in 24 steps; why is not tested, nor whether more steps, a reward for length, or a start from imitation would change it.
+- The best adapter in this project remains the Qwen3.8 S3c final (44.3% on A).
+- What `q4-r1` did deliver is a training path for Qwen4 that runs 24 steps without an infrastructure stop, after the four defects of the entry below were fixed.
+
+Total about 136 GPU-hours against the cap of 145. Amendment 18 (e) names RFT as the next method if GRPO is not pursued; nothing further is started without the owner.
+
 ### 2026-12-14 to 2026-12-16: `q4-r1`, the first full Qwen4 training run, after four stopped attempts
 
 `q4-r1` is GRPO on Qwen4 base with a fresh LoRA (rank 32), Pi only, the 38-task band, 24 steps of two groups of 8 rollouts, learning rate 1e-5, 64 model calls and 32,768 tokens per rollout (Amendment 15). It took five attempts; every failed one is kept with its output and logs.
@@ -136,7 +168,7 @@ What was learned about the harness, beyond this run:
 - The resets that stopped attempt 4 were not load: a dropped connection between the sandbox's egress sidecar and its inference forwarder on subnets that still had leftover per-address drop rules. Reproduced with plain Docker, no GPU. How the rules were left behind is not known. The resets of attempt 2 and those the evaluation runner had rerun as infrastructure errors in the base evaluation look the same (their subnets were not checked).
 - Two diagnoses in this period were wrong at first and were corrected in the plan: "all attempt 3 failures were compaction" (8 of 11 were the unloaded adapter) and "the resets are load or timing".
 
-Cost: about 126.9 GPU-hours spent by the end of attempt 5 against a cap of 145 (Amendment 18 (f)); the evaluation of the final adapter (stratum A 141 x 2, stratum B 63 x 1, against `qwen4-base-final`, Amendment 15 (e)) started at 10:50Z (evaluation log, `q4r1-eval`) and is expected to add 7.7 to 10. Its result will be logged here; none is claimed yet.
+Cost: about 126.9 GPU-hours spent by the end of attempt 5 against a cap of 145 (Amendment 18 (f)); the evaluation of the final adapter (stratum A 141 x 2, stratum B 63 x 1, against `qwen4-base-final`, Amendment 15 (e)) started at 10:50Z (run `q4r1-final`) and added about 8.9. Its result is in the entry above.
 
 ### 2026-12-14: Qwen4 training screen frozen; S0 passed its gate (Amendment 14)
 
