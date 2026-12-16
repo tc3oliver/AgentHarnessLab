@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import http.client
 import json
 import logging
 import math
@@ -778,7 +779,13 @@ class EngineModels:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
                 return {str(model["id"]) for model in json.load(response)["data"]}
-        except (OSError, ValueError, KeyError, TypeError):
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+        ):  # IncompleteRead is no OSError
             return None
 
 
@@ -818,6 +825,7 @@ class RewardLedger:
         step_limits: Mapping[str, int] | None = None,
         loaded_models: Callable[[], set[str] | None] | None = None,
     ) -> None:
+        self._no_model_warned = False
         self.loaded_models = (
             loaded_models  # None: a rollout whose adapter was unloaded is counted like any other
         )
@@ -841,6 +849,15 @@ class RewardLedger:
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
         self._lock = threading.Lock()
+
+    def warn_no_model(self) -> None:
+        """Once per ledger: a session of a run that checks adapters carries no model name. The check reads the
+        findings, so it still works; this says that TRL's per-rollout adapter name (set on the factory, passed
+        to `HarborSession._model`) did not reach the session, which is not what a LoRA run expects."""
+        with self._lock:
+            warned, self._no_model_warned = self._no_model_warned, True
+        if not warned:
+            logger.warning("a session has no `_model`: TRL's per-rollout adapter name did not reach it")
 
     def step_limit_for(self, harness: str | None) -> int | None:
         return self.step_limits.get(harness or "", self.step_limit)
@@ -907,6 +924,8 @@ class LedgeredSession:
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
         self._row: dict[str, Any] | None = None
+        if ledger.loaded_models is not None and not getattr(session, "_model", None):
+            ledger.warn_no_model()  # TRL names the adapter on the factory; a session without it is not on one
 
     def _finish(self, status: str, verdict: bool | None, **row: Any) -> bool:
         """The one outcome of this rollout: counted by the ledger now (`verdict` None: not counted, the

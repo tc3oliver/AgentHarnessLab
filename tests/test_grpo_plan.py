@@ -2003,9 +2003,10 @@ def test_the_reason_a_rollout_is_counted_is_logged(tmp_path: Path, caplog: pytes
     ):
         ledger = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda loaded=loaded: loaded)  # type: ignore[misc]
         waited(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), findings).close()
-    assert [r.levelname for r in caplog.records] == ["INFO", "WARNING", "INFO"]
-    assert "no 404" in caplog.records[0].message and "could not be read" in caplog.records[1].message
-    assert "still serves" in caplog.records[2].message
+    reasons = [r for r in caplog.records if "_model" not in r.message]  # not the warning about the session
+    assert [r.levelname for r in reasons] == ["INFO", "WARNING", "INFO"]
+    assert "no 404" in reasons[0].message and "could not be read" in reasons[1].message
+    assert "still serves" in reasons[2].message
 
 
 def test_the_engine_models_are_read_from_v1_models_and_none_on_failure(tmp_path: Path) -> None:
@@ -2015,6 +2016,13 @@ def test_the_engine_models_are_read_from_v1_models_and_none_on_failure(tmp_path:
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            if self.path.startswith("/truncated"):  # promises 500 bytes, sends 10, closes: IncompleteRead
+                self.send_response(200)
+                self.send_header("Content-Length", "500")
+                self.end_headers()
+                self.wfile.write(b'{"data": [')
+                self.close_connection = True
+                return
             ok = self.path == "/v1/models" and self.headers["Authorization"] == "Bearer k"
             self.send_response(200 if ok else 401)
             self.end_headers()
@@ -2030,8 +2038,37 @@ def test_the_engine_models_are_read_from_v1_models_and_none_on_failure(tmp_path:
         base = f"http://127.0.0.1:{server.server_address[1]}"
         assert grpo.EngineModels(base, "k")() == {"a", "trl-policy-v2"}
         assert grpo.EngineModels(base, "wrong")() is None  # 401
+        assert grpo.EngineModels(base + "/truncated", "k")() is None  # IncompleteRead, which is no OSError
         copy = pickle.loads(pickle.dumps(grpo.EngineModels(base, "k")))  # noqa: S301
         assert copy() == {"a", "trl-policy-v2"}
     finally:
         server.shutdown()
     assert grpo.EngineModels(base, "k", timeout=0.5)() is None  # nothing listens any more
+
+
+def test_a_session_without_a_model_name_is_warned_about_once_on_a_checking_run(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("WARNING", logger=grpo.logger.name)
+    checking = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda: set())
+    factory = grpo.ledgered(lambda: FakeFactory(["ok"] * 3), checking)
+    factory.create("p")  # FakeSession has no `_model`
+    factory.create("p")
+    assert [r.levelname for r in caplog.records] == ["WARNING"] and "_model" in caplog.records[0].message
+    caplog.clear()
+    named = grpo.ledgered(lambda: FakeFactory(["ok"]), checking)
+    session = named.create("p")
+    assert not caplog.records  # warned once per ledger already
+    fresh = grpo.RewardLedger(str(tmp_path / "S2"), loaded_models=lambda: set())
+    factory = grpo.ledgered(lambda: FakeFactory(["ok"]), fresh)
+    factory._factory.create = lambda *a, **k: _with_model(FakeSession("ok"))  # type: ignore[method-assign]
+    factory.create("p")
+    assert not caplog.records  # a session that has its model name: nothing to say
+    plain = grpo.ledgered(lambda: FakeFactory(["ok"]), grpo.RewardLedger(str(tmp_path / "S3")))
+    plain.create("p")
+    assert not caplog.records and session  # a run that does not check adapters (Qwen3.8): silent
+
+
+def _with_model(session: FakeSession) -> FakeSession:
+    session._model = "trl-policy-v1"  # type: ignore[attr-defined]
+    return session
