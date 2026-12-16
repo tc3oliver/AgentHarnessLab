@@ -36,9 +36,8 @@ def test_a_rollout_gets_one_finding_per_model_its_session_was_refused() -> None:
         grpo.not_served_finding("trl-policy-v4"),
         grpo.not_served_finding("trl-policy-v3"),
     ]
-    assert grpo.names_model(result.findings, "trl-policy-v4") and not grpo.names_model(
-        result.findings, "trl-policy-v"
-    )
+    assert grpo.not_served_models(result.findings) == ["trl-policy-v4", "trl-policy-v3"]
+    assert grpo.not_served_models(["[WARN] other", "[WARN] model_not_served: garbled"]) == []
     assert handler.annotate(result) == []  # taken once
     other = SimpleNamespace(session_id="sB", findings=[])
     assert handler.annotate(other) == ["trl-policy-v4"]

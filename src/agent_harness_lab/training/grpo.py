@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import statistics
 import threading
 import time
@@ -737,6 +738,8 @@ def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: A
         logging.exception("could not read the GPU memory peak (training goes on)")
 
 
+logger = logging.getLogger(__name__)
+
 NOT_SERVED_PREFIX = "[WARN] model_not_served:"
 """Our finding (`training.model_not_served`, written by the OpenEnv server): a 404 for a model."""
 
@@ -745,9 +748,16 @@ def not_served_finding(model: str) -> str:
     return f"{NOT_SERVED_PREFIX} upstream returned 404: the model `{model}` does not exist"
 
 
-def names_model(findings: Iterable[Any], model: str) -> bool:
-    """Whether a rollout's findings record a 404 for exactly this model name."""
-    return not_served_finding(model) in {str(f) for f in findings}
+def not_served_models(findings: Iterable[Any]) -> list[str]:
+    """The model names that a rollout's findings record a 404 for (`not_served_finding`), in order."""
+    names = []
+    for finding in findings:
+        text = str(finding)
+        if text.startswith(NOT_SERVED_PREFIX):
+            found = re.search(r"the model `([^`]+)` does not exist", text)
+            if found:
+                names.append(found.group(1))
+    return names
 
 
 POLICY_PREFIX = "trl-policy-"
@@ -1000,26 +1010,36 @@ class LedgeredSession:
         return result
 
     def _lost_adapter(self) -> str | None:
-        """The policy adapter this rollout started on if the engine no longer serves it and gave it a 404.
+        """The policy adapter the engine refused this rollout (404) and no longer serves, else None.
 
         TRL's weight sync unloads `trl-policy-v{N - max_staleness - 1}` when it loads v{N}: a rollout that
         spans more syncs than `max_staleness` loses its adapter (404 on its next model call) and its sample
-        is dropped as stale whatever happens to it. That is no infrastructure failure. A failure with the
-        adapter still loaded, a name that is not a policy adapter, an engine that cannot be asked, or a
-        failure with no 404 for that adapter in the rollout's findings (a reset, no model call) counts as
-        before.
+        is dropped as stale whatever happens to it. That is no infrastructure failure. The name comes from
+        the rollout's own findings (the 404 record of `training.model_not_served`), not from the session; it
+        must be a policy adapter that `/v1/models` no longer lists. An adapter that is still served, a name
+        that is not a policy adapter, an engine that cannot be asked, or a failure with no such 404 (a reset,
+        no model call) counts as before.
         """
         if self._ledger.loaded_models is None:
             return None
-        model = str(getattr(self._session, "_model", "") or "").rsplit("/", 1)[-1]
-        if not model.startswith(POLICY_PREFIX):
+        result = getattr(self._session, "result", None)
+        names = [
+            name.rsplit("/", 1)[-1]
+            for name in not_served_models(list(getattr(result, "findings", None) or []))
+        ]
+        names = [name for name in names if name.startswith(POLICY_PREFIX)]
+        if not names:
+            logger.info("rollout without a verdict has no 404 for a policy adapter in its findings: counted")
             return None
         loaded = self._ledger.loaded_models()
-        if loaded is None or model in loaded:
+        if loaded is None:
+            logger.warning("the engine's models could not be read: a rollout refused %s is counted", names)
             return None
-        # The adapter being gone is not enough: the rollout's own record must say the engine refused it (404)
-        result = getattr(self._session, "result", None)
-        return model if names_model(list(getattr(result, "findings", None) or []), model) else None
+        gone = [name for name in names if name not in loaded]
+        if not gone:
+            logger.info("the engine still serves %s, the rollout's 404 is counted", names)
+            return None
+        return gone[0]
 
     def close(self) -> None:
         self._closed = True

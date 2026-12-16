@@ -1908,12 +1908,10 @@ class FakeEngine:
         return set(self.loaded)
 
 
-def started_on(
-    factory: grpo.LedgeredFactory, model: str, findings: list[str] | None = None
-) -> grpo.LedgeredSession:
-    """A waited session on `model`; `findings`: what OpenEnv's result says (the engine's 404, a FATAL)."""
+def waited(factory: grpo.LedgeredFactory, findings: list[str] | None = None) -> grpo.LedgeredSession:
+    """A waited session; `findings`: what OpenEnv's result says (the 404, a FATAL). It has no model name:
+    the ledger takes the adapter from the findings."""
     session = factory.create("p")
-    session._session._model = model  # type: ignore[attr-defined]  # TRL sets the adapter per rollout
     session._session.result.findings = list(findings or [])  # type: ignore[attr-defined]
     session.wait_for_completion()
     return session
@@ -1939,7 +1937,7 @@ def test_a_rollout_whose_adapter_a_sync_unloaded_is_stale_not_a_failure(tmp_path
     for _ in range(40):
         rollout(graded)
     in_flight = grpo.ledgered(lambda: FakeFactory(["ok"] * 8), ledger)
-    sessions = [started_on(in_flight, "trl-policy-v4", refused("trl-policy-v4")) for _ in range(8)]
+    sessions = [waited(in_flight, refused("trl-policy-v4")) for _ in range(8)]
     engine.sync()
     engine.sync()  # v5 then v6: v3 and v4 are gone
     assert engine.models() == {"Qwen/Qwen4-35B-A3B", "trl-policy-v5", "trl-policy-v6"}
@@ -1958,7 +1956,7 @@ def test_without_the_check_the_same_rollouts_stop_the_run(tmp_path: Path) -> Non
     for _ in range(40):
         rollout(graded)
     lost = grpo.ledgered(lambda: FakeFactory(["ok"] * 11), ledger)
-    for session in [started_on(lost, "trl-policy-v4", refused("trl-policy-v4")) for _ in range(11)]:
+    for session in [waited(lost, refused("trl-policy-v4")) for _ in range(11)]:
         session.close()
     assert stop.exists() and "11 of the last 50" in stop.read_text()
 
@@ -1967,30 +1965,47 @@ NO_TURNS = ["[FATAL] no_turns: the intercept saw no model calls: the agent never
 
 
 @pytest.mark.parametrize(
-    ("model", "loaded", "findings", "counted"),
+    ("loaded", "findings", "counted"),
     [
-        ("trl-policy-v4", {"trl-policy-v4", "trl-policy-v5"}, refused("trl-policy-v4"), True),  # still served
-        ("trl-policy-v4", None, refused("trl-policy-v4"), True),  # the engine cannot be asked
+        ({"trl-policy-v4", "trl-policy-v5"}, refused("trl-policy-v4"), True),  # still served
+        (None, refused("trl-policy-v4"), True),  # the engine cannot be asked
         (
-            "Qwen/Qwen4-35B-A3B",
             {"trl-policy-v5"},
             refused("Qwen/Qwen4-35B-A3B"),
             True,
-        ),  # not a policy adapter
-        ("trl-policy-v4", {"trl-policy-v5"}, NO_TURNS, True),  # gone, but the failure is a reset: no 404
-        ("trl-policy-v4", {"trl-policy-v5"}, [], True),  # gone, nothing recorded
-        ("trl-policy-v4", {"trl-policy-v5"}, refused("trl-policy-v3"), True),  # a 404 for another adapter
-        ("trl-policy-v4", {"trl-policy-v5"}, refused("trl-policy-v4"), False),
-        ("intercept/trl-policy-v4", {"trl-policy-v5"}, refused("trl-policy-v4"), False),  # provider prefix
+        ),  # a 404 for a name that is no policy adapter
+        ({"trl-policy-v5"}, NO_TURNS, True),  # the adapter is gone, but the failure is a reset: no 404
+        ({"trl-policy-v5"}, [], True),  # gone, nothing recorded
+        (
+            {"trl-policy-v3", "trl-policy-v5"},
+            refused("trl-policy-v3"),
+            True,
+        ),  # the 404 names a served adapter
+        ({"trl-policy-v5"}, refused("trl-policy-v4"), False),
+        ({"trl-policy-v5"}, refused("intercept/trl-policy-v4"), False),  # a provider prefix does not hide it
     ],
 )
 def test_only_a_missing_policy_adapter_with_its_own_404_is_uncounted(
-    tmp_path: Path, model: str, loaded: set[str] | None, findings: list[str], counted: bool
+    tmp_path: Path, loaded: set[str] | None, findings: list[str], counted: bool
 ) -> None:
     ledger = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda: loaded)
-    session = started_on(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), model, findings)
+    session = waited(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), findings)
     session.close()
     assert list(ledger.recent) == ([True] if counted else [])
+
+
+def test_the_reason_a_rollout_is_counted_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger=grpo.logger.name)
+    for loaded, findings in (
+        ({"trl-policy-v5"}, NO_TURNS),
+        (None, refused("trl-policy-v4")),
+        ({"trl-policy-v4"}, refused("trl-policy-v4")),
+    ):
+        ledger = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda loaded=loaded: loaded)  # type: ignore[misc]
+        waited(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), findings).close()
+    assert [r.levelname for r in caplog.records] == ["INFO", "WARNING", "INFO"]
+    assert "no 404" in caplog.records[0].message and "could not be read" in caplog.records[1].message
+    assert "still serves" in caplog.records[2].message
 
 
 def test_the_engine_models_are_read_from_v1_models_and_none_on_failure(tmp_path: Path) -> None:
