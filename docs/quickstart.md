@@ -14,9 +14,12 @@ uv run agentlab benchmark info --suite general-coding
 
 ```bash
 uv run agentlab benchmark run --suite general-coding --profile quick \
-  --model MODEL_ID --base-url http://HOST:8000/v1 --harness pi \
+  --model MODEL_ID --base-url http://HOST:8000/v1 --harness pi-reference \
   --mode controlled --name my-model-quick --dry-run     # drop --dry-run to run
 ```
+
+`pi-reference` (`configs/harnesses/pi-reference.yaml`) is the harness the published baselines use. A run with
+another harness config, such as `pi`, is a different harness to `compare`.
 
 The sandbox cannot reach `localhost` (`sandbox_network` defaults to `inference_only`). If the endpoint is
 local, add `--agent-base-url http://ADDRESS_REACHABLE_FROM_THE_SANDBOX:8000/v1`.
