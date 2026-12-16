@@ -77,6 +77,7 @@ from agent_harness_lab.training.openenv_net import NOT_VERIFIED, TrialNetworks, 
 from agent_harness_lab.training.opencode_v2 import describe as describe_seam
 from agent_harness_lab.training.opencode_v2 import register as register_opencode_v2
 from agent_harness_lab.training.opencode_v2 import fatal_means_not_ok, reject_multi_root
+from agent_harness_lab.training.pi_compaction import install as install_pi_compaction
 
 # Next to the staged tasks, so that a rollout's copy of a task is made of hard links (same file system).
 STAGED = Path(sys.argv[1]).resolve()
@@ -138,6 +139,11 @@ async def run_trial(trial, on_trial_created):
 # (ENABLE_OPENCODE_V2=1), replacing any seam of that name, and the seam that serves each harness is logged at startup.
 _log = logging.getLogger("serve_openenv")
 register_opencode_v2(seams.SEAMS, seams.Seam, seams.OPENCODE_PROVIDER, os.environ, _log.warning)
+# Pi's automatic compaction adds a model call that the capture does not see: such a rollout fails the capture check. Off for training rollouts only.
+if not install_pi_compaction(seams.SEAMS, _log.error):
+    sys.exit(
+        "pi: automatic compaction could not be switched off for training rollouts (see the line above); not starting"
+    )
 for _name in ("pi", "opencode", "opencode-v2"):
     if _name in seams.SEAMS:
         _log.warning("%s", describe_seam(_name, seams.get(_name)))
