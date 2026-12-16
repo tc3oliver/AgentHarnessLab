@@ -4,7 +4,7 @@ A running log, newest first. Every result names its run directory (under
 `$AGENTLAB_EXPERIMENTS_DIR`, not in git), config and commit. Large logs, checkpoints and weights are
 never committed.
 
-## Current state (2026-12-11)
+## Current state (2026-12-16)
 
 | Area | Status |
 |---|---|
@@ -14,7 +14,7 @@ never committed.
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
 | Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)). **S3c** (GRPO from the reference adapter, 38-task band) ran 15 steps and stopped on its duration rule; the dev gate said go (final 14/36 against the reference's 13/36, CI spanning 0). An **RFT baseline** (2 epochs on the reference's own solved band rollouts) was evaluated on stratum A (below). The stratum A evaluation was interrupted by a host outage (2026-12-04 09:54Z to 2026-12-07) and rerun; **final (282 trials per arm): s3c - reference +4.3 pp, CI [0.0, +8.5] on A and +6.3 pp, CI [+1.6, +12.7] on B; the primary test (at least +5 pp with a CI excluding 0) and the +20% cost guard are not met on A**; s3c - base is +16.0 pp. RFT - reference is -0.7 pp (not significant). OpenCode (48 tasks, one attempt each, file watcher off, 34 of 93 graded trials hit the 1,800 s cap): reference - base +4.2 pp, CI [-8.3, +16.7], not significant. The joint Pi + OpenCode run `joint-g1` stopped on its duration rule after 10 steps; its dev evaluation found no difference from the reference (below). The larger screen is frozen at a 50-task band; S3d was cancelled. See the 2026-12-09 to 2026-12-11 entry |
-| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate** (below); it shows the training path runs three steps, not that a trained Qwen4 adapter is better than the base. No Qwen4 adapter has been evaluated |
+| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate**. **`q4-r1` trained 24 of 24 steps on its fifth attempt (2026-12-16)**; its evaluation on stratum A and B is running. No Qwen4 adapter has been evaluated yet |
 
 ## Environment status (2026-12-02)
 
@@ -102,9 +102,41 @@ never committed.
 | #66, #67 | Log updates: S3c start and OpenCode unblock; call-limit and oracle corrections | `432d869`, `c4319fa` |
 | #68 | `HarnessConfig.env` passed to the Harbor agent (secrets rejected); `opencode-v2-noweb-nowatch` config | `5f70f20` |
 | #69 | Amendment 12: joint runs, S3d, cap 120 GPU-hours | `27c2aae` |
+| #84 | Log: Qwen4 screen frozen, S0 gate passed | `a89c0d8` |
+| #85 | GPU memory peak logged per log interval | `7bf4b49` |
+| #86, #88, #89 | Amendment 15: the first Qwen4 training run `q4-r1`, and how it is started | `af2da1a`, `1639563`, `b00e453` |
+| #87 | Engine and OpenEnv stopped when a training run ends (`STOP_SERVICES=1`) | `813d52d` |
+| #90 | Qwen4 run limits and stop rules of Amendment 15 | `11f3b60` |
+| #91, #92 | Amendments 16 (a corrected v1 check) and 17 (attempt 3 unchanged) | `bd08b89`, `9cec7d5` |
+| #93 | Pi's automatic compaction off in the training seam | `47acca1` |
+| #94 | Amendment 18: two harness fixes, cap 145 GPU-hours | `30baacf` |
+| #95 | A rollout whose adapter a weight sync unloaded (404 on record) is `stale_adapter`, not "no verdict" | `5159a4b` |
+| #96 | Amendment 19: the reset cause, attempt 5 | `82293ae` |
 | — | #63 (an eval-side `maxTokens` option) was closed unmerged | — |
 
 ## Log
+
+### 2026-12-14 to 2026-12-16: `q4-r1`, the first full Qwen4 training run, after four stopped attempts
+
+`q4-r1` is GRPO on Qwen4 base with a fresh LoRA (rank 32), Pi only, the 38-task band, 24 steps of two groups of 8 rollouts, learning rate 1e-5, 64 model calls and 32,768 tokens per rollout (Amendment 15). It took five attempts; every failed one is kept with its output and logs.
+
+| Attempt | Steps | Stopped by | Cause | Fixed by |
+|---|---|---|---|---|
+| 1 | 0 | the v1 logprob check | the check measured engine noise: prompt log-probabilities beyond 2,048 tokens are not reproducible between identical requests | Amendment 16: a check on 2,000-token prefixes and on sampled tokens |
+| 2 | 11 | no verdict, 13 of 50 | 10 `no_turns` (connection resets) and 6 rollouts refused after Pi compacted its context | (resets misread as load, Amendment 17) |
+| 3 | 6 | no verdict, 11 of 50 | 3 compaction; 8 rollouts whose adapter a weight sync unloaded (404) | Amendment 18: compaction off in training (#93); such rollouts recorded as `stale_adapter` (#95) |
+| 4 | 14 | no verdict, 14 of 50 | 14 `no_turns`: stale Docker drop rules in the host firewall for the subnets reached after about 100 rollouts | Amendment 19: the rules removed on the owner's approval, a launch check, a probe that passed on all 4,096 training subnets (Amendment 19 (c) asked for 1,024) |
+| 5 | **24 of 24** | — | — | — |
+
+Attempt 5 (`out/q4-r1`, code `82293ae`, 2026-12-16 08:33Z to 10:46Z): 248 rollouts, 235 graded, 5 `stale_adapter`, 8 closed, **0 without a verdict**; no gate came near its limit (sampling log-probability difference 0.024 to 0.043 against 0.181, importance ratio at most 18.7 against 100, gradient norm at most 0.26). Final adapter sha1 `1f3b5c45…bfc5`. The step-11, step-6 and step-14 adapters of attempts 2 to 4 are kept and not evaluated.
+
+What was learned about the harness, beyond this run:
+- The capture check refuses a rollout in which Pi compacts its context; training now runs Pi without compaction (a rollout that outgrows the context ends as `context_limit` and is graded; checked on 16 rollouts, 12 of them past 24,000 tokens).
+- TRL unloads adapter `v{N-2}` when it loads `v{N}`; a rollout that spans two close weight syncs loses its adapter. It is stale by rule and dropped anyway, so it is no longer counted as an infrastructure failure, but only with the engine's 404 on record.
+- The resets that stopped attempt 4 were not load: a dropped connection between the sandbox's egress sidecar and its inference forwarder on subnets that still had leftover per-address drop rules. Reproduced with plain Docker, no GPU. How the rules were left behind is not known. The resets of attempt 2 and those the evaluation runner had rerun as infrastructure errors in the base evaluation look the same (their subnets were not checked).
+- Two diagnoses in this period were wrong at first and were corrected in the plan: "all attempt 3 failures were compaction" (8 of 11 were the unloaded adapter) and "the resets are load or timing".
+
+Cost: about 126.9 GPU-hours spent by the end of attempt 5 against a cap of 145 (Amendment 18 (f)); the evaluation of the final adapter (stratum A 141 x 2, stratum B 63 x 1, against `qwen4-base-final`, Amendment 15 (e)) started at 10:50Z (evaluation log, `q4r1-eval`) and is expected to add 7.7 to 10. Its result will be logged here; none is claimed yet.
 
 ### 2026-12-14: Qwen4 training screen frozen; S0 passed its gate (Amendment 14)
 
