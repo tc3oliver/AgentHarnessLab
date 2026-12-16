@@ -24,16 +24,15 @@ yield estimates: [docs/reports/firmware-benchmark-feasibility.md](../../docs/rep
 ## Generate the tasks
 
 `generated/` is not committed, so a fresh checkout skips `firmware-*` in `agentlab benchmark run` ("tasks not
-generated"). Generate it from a local clone of each upstream repository:
+generated"). Generate them with one command:
 
 ```bash
-git clone https://github.com/openbmc/sdbusplus <workdir>/sdbusplus
-for t in benchmarks/firmware/tasks/openbmc__sdbusplus-*/; do
-  uv run python benchmarks/firmware/tools/make_task.py --clone <workdir>/sdbusplus \
-    --out benchmarks/firmware/generated/tasks "$t"
-done
-uv run agentlab benchmark pin --benchmark firmware-bmc   # must equal the hashes in the catalog
+uv run agentlab benchmark prepare --suite bmc   # clones upstream into .cache/benchmark-sources, then checks the pins
 ```
+
+Each catalog entry lists its `prepare:` steps (upstream repository, generator script, task spec glob). The command
+clones each repository once, runs the generator for every task spec, and fails if a profile's `tasks_hash` differs
+from the pinned one. Adding a generated benchmark means adding its steps to the entry, not to this README.
 
 The verifier replaces every file under the task's test paths with the pristine base-commit copy it ships in
 `tests/base_tests.tar.gz` (uploaded after the agent finished), so tests the agent edited or committed do not count.
