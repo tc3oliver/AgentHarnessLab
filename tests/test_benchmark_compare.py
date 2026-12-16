@@ -270,3 +270,17 @@ def test_a_manifest_without_mode_loads_as_unlabelled(config: EvalConfig) -> None
     old = Manifest.model_validate(data)
     assert old.benchmark is not None and old.benchmark.mode is None
     assert verdict(old, manifest(config, "b", info())).comparable
+
+
+@pytest.mark.parametrize(
+    "harness", [{"name": "pi", "version": "1.5.2"}, {"name": "opencode", "version": "1.6.0"}]
+)
+def test_a_different_harness_name_or_version_is_not_comparable(
+    tasks: Path, tmp_path: Path, config: EvalConfig, harness: dict[str, str]
+) -> None:
+    base = EvalConfig.model_validate(
+        eval_dict(tasks, tmp_path, harnesses=[{"name": "pi", "version": "1.6.0"}])
+    )
+    other = EvalConfig.model_validate(eval_dict(tasks, tmp_path, harnesses=[harness]))
+    v = verdict(manifest(base, "a", info()), manifest(other, "b", info()))
+    assert not v.comparable and {d.category for d in v.blocking} == {"harness"}

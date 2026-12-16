@@ -7,6 +7,7 @@ status: available
 verification: SWE-bench fail-to-pass and pass-to-pass tests in a Harbor verifier; no LLM judge
 dataset: configs/datasets/swebench-multilingual.yaml
 image_lock: benchmarks/locks/swebench-multilingual.yaml
+verifier_prep: uv-offline
 license: MIT
 notes: >-
   300 tasks, 42 repositories, Ruby, Java, Rust, JavaScript, PHP, Go, C and C++, from the Harbor adapter
@@ -19,6 +20,12 @@ notes: >-
   without looking at any model result. Smoke: the 3 tasks with the lowest hash rank among the first of each
   language. Control on the 20 quick tasks (which include the smoke tasks), Harbor 0.27.0: oracle 20 of 20 solved,
   nop 0 of 20; the controls ran before the digests were resolved, against whatever `:latest` was then. Full (all 300) is pinned by hash; its oracle control was not run.
+  Verifier: its test.sh runs `uv run parser.py`, which downloads Python and swebench packages, so under
+  sandbox_network inference_only every trial scored 0 (oracle 0 of 20). `verifier_prep: uv-offline` adds a layer to
+  each task image at build time (network allowed then) that runs `uv run` once on the script header taken from the
+  task's own test.sh (requires-python and dependencies) and sets UV_OFFLINE=1. The layer sits on top of the locked
+  base, so the lock check (a layer-prefix comparison) still holds. The dataset's verifier_marker makes a trial whose
+  verifier printed no parsed result a verifier_error instead of a model failure.
 profiles:
   smoke:
     - axios__axios-5892

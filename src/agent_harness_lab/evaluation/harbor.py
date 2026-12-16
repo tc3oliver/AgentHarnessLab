@@ -303,9 +303,12 @@ class HarborRunner:
             if _prebuilt(config, harness.name):
                 used = {s.task.path: s.task for s in plan if s.harness.name == harness.name}
                 for task in used.values():
-                    images.check_task(task, _harbor(config).declared_images)
+                    images.check_task(task, runner.declared_images)
                 runtime[f"image.{harness.name}"] = images.required_id(images.harness_tag(harness))
-                ids = sorted(f"{t.task_id}={images.prebuilt_image(t, harness)}" for t in used.values())
+                flags = (runner.declared_images, runner.verifier_prep)
+                ids = sorted(
+                    f"{t.task_id}={images.prebuilt_image(t, harness, *flags)}" for t in used.values()
+                )
                 runtime[f"task_images.{harness.name}"] = canonical_hash(ids)
         if config.inference.backend != "none":
             runtime.update(self._probe(config))
@@ -340,7 +343,7 @@ class HarborRunner:
         # Look up every image before the first job, and pin ids: a tag could move while the run is going on.
         pinned = {
             (s.harness.name, s.task.task_id, s.dataset): images.prebuilt_image(
-                s.task, s.harness, runner.declared_images
+                s.task, s.harness, runner.declared_images, runner.verifier_prep
             )
             for s in plan
             if _prebuilt(config, s.harness.name)
@@ -589,6 +592,12 @@ def convert(
     outcome, error = classify(
         trial, runner.reward_key, runner.pass_threshold, finished=agent_finished(trajectory.parent)
     )
+    dataset = next((d for d in config.datasets if d.name == spec.dataset), None)
+    marker = dataset.verifier_marker if dataset is not None else None
+    graded = outcome in {Outcome.SOLVED, Outcome.FAILED}
+    if marker and graded and not _printed(trial_dir / "verifier" / "test-stdout.txt", marker):
+        outcome = Outcome.VERIFIER_ERROR
+        error = f"verifier printed no result (no '{marker}' in test-stdout.txt)"
     version = trial.observed_version
     if trial.agent_info.name != spec.harness.name:
         raise RunError(f"asked Harbor for '{spec.harness.name}', got '{trial.agent_info.name}'")
@@ -631,6 +640,13 @@ def convert(
         # Harnesses report 0 for models they have no price for, so only configured prices are used.
         cost_usd=price(config.cost, input_tokens, output_tokens),
     )
+
+
+def _printed(path: Path, marker: str) -> bool:
+    try:
+        return marker in path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
 
 
 def _redact(config: EvalConfig, text: str | None, trial_dir: Path) -> str | None:

@@ -65,12 +65,13 @@ A model needs only an id and an OpenAI-compatible endpoint. See [docs/quickstart
 uv run agentlab benchmark list
 uv run agentlab benchmark info --suite general-coding
 uv run agentlab benchmark run --suite general-coding --profile quick --model MODEL_ID \
-  --base-url http://HOST:8000/v1 --harness pi --mode controlled
+  --base-url http://HOST:8000/v1 --harness pi-reference --mode controlled
 uv run agentlab benchmark history --suite general-coding
 uv run agentlab compare PAST_RUN_NAME NEW_RUN_NAME
 ```
 
 `compare` refuses runs that differ in suite, profile, tasks, harness or configuration, and says which.
+Baselines use `--harness pi-reference` (Pi 1.5.2) so that they compare with each other.
 
 Reproducibility of the general-coding benchmarks:
 

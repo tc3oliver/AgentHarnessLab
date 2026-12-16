@@ -135,6 +135,12 @@ def build_config(
         runner["command"] = harbor_command
     if any(e.declared_images for e in selection.included):
         runner["declared_images"] = True
+    if preps := {e.verifier_prep for e in selection.included if e.verifier_prep}:
+        if len(preps) > 1:
+            raise ConfigError(
+                f"the selected benchmarks need different verifier preparations: {sorted(preps)}"
+            )
+        runner["verifier_prep"] = preps.pop()
     if trial_subnets:
         runner["trial_subnets"] = trial_subnets
     inference: dict[str, Any] = {"backend": backend, "base_url": base_url, "served_model": model}

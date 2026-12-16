@@ -548,3 +548,41 @@ def test_staging_replaces_the_tasks_own_image(tmp_path: Path) -> None:
     ref = task(tmp_path, toml=DECLARED)
     copy = images.stage_task(ref, tmp_path / "out" / "t", image="sha256:abc")
     assert tomllib.loads((copy / "task.toml").read_text())["environment"]["docker_image"] == "sha256:abc"
+
+
+HEADER = '# /// script\n# requires-python = ">=3.11"\n# dependencies = ["swebench==4.1.0"]\n# ///\n'
+
+
+def with_test_sh(ref: TaskRef, text: str) -> TaskRef:
+    (ref.path / "tests").mkdir(exist_ok=True)
+    (ref.path / "tests" / "test.sh").write_text(text)
+    return ref
+
+
+def test_the_prep_script_is_the_header_of_the_tasks_own_test_sh(tmp_path: Path) -> None:
+    ref = with_test_sh(task(tmp_path), f"#!/bin/bash\ncat > parser.py <<EOF\n{HEADER}import x\nEOF\n")
+    assert images._prep_script(ref) == HEADER + "pass\n"
+    with pytest.raises(ConfigError, match="no `# /// script` header"):
+        images._prep_script(with_test_sh(task(tmp_path, "u"), "#!/bin/bash\n"))
+
+
+def test_a_prep_changes_the_base_tag_and_nothing_else_does(tmp_path: Path) -> None:
+    ref = with_test_sh(task(tmp_path), HEADER)
+    plain = images._base_tag(ref)
+    assert images._base_tag(ref, "uv-offline") != plain and images._base_tag(ref, None) == plain
+    with_test_sh(ref, HEADER.replace("4.1.0", "4.2.0"))
+    assert images._base_tag(ref, "uv-offline") != images._base_tag(task(tmp_path, "v"), None)
+
+
+def test_the_prep_layer_is_built_on_the_base_and_named_as_the_prepared_base(
+    tmp_path: Path, stub: StubDocker
+) -> None:
+    ref = with_test_sh(task(tmp_path), HEADER)
+    list(images.build_images([], [ref], prep="uv-offline"))
+    builds = [c for c in stub.calls if c[0] == "build"]
+    assert len(builds) == 2  # the Dockerfile's base, then the prep layer on top of it
+    assert builds[0][-1].endswith("environment") and builds[0][3] == images._base_tag(ref)
+    assert f"BASE={images._base_tag(ref)}" in builds[1] and images._base_tag(ref, "uv-offline") in builds[1]
+    stub.calls.clear()
+    list(images.build_images([], [ref]))
+    assert [c[0] for c in stub.calls] == ["build", "image"]  # without a prep: as before

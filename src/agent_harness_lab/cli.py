@@ -429,12 +429,21 @@ def benchmark_run(
     if not no_build:
         tasks = [t for d in loaded for t in d.tasks]
         for tag, built in build_images(
-            config.harnesses, tasks, getattr(config.runner, "declared_images", False)
+            config.harnesses,
+            tasks,
+            getattr(config.runner, "declared_images", False),
+            getattr(config.runner, "verifier_prep", None),
         ):
             typer.echo(f"{'built ' if built else 'exists'} {tag}")
     for d in loaded:
         if d.config.name in locked:  # only what the built image really contains is recorded as verified
-            base_images.update(check_built_bases(locked[d.config.name], d.tasks, base_tag))
+            base_images.update(
+                check_built_bases(
+                    locked[d.config.name],
+                    d.tasks,
+                    lambda t: base_tag(t, getattr(config.runner, "verifier_prep", None)),
+                )
+            )
     for d in loaded:
         for t in d.tasks:
             if (image := declared_image(t)) is not None and t.task_id not in base_images:
