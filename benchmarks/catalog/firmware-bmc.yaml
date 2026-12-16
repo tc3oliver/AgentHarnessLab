@@ -16,3 +16,7 @@ hashes:
   smoke: sha256:6ab84c6c6a926fd5f4ab2bfe53e4636e10d8e36d89d74a51c5ec97c4ec40f504
   quick: sha256:65811341334bece6aeb652aad99dc955bbff3b56f9f563307cc09588276d9cf2
   full: sha256:822a7c9d8d5d882e14216795113cb27154c1e78348e1df5813c5a7942f7b6383
+prepare:
+  - repo: https://github.com/openbmc/sdbusplus
+    generator: benchmarks/firmware/tools/make_task.py
+    tasks: benchmarks/firmware/tasks/openbmc__sdbusplus-*

@@ -9,10 +9,10 @@ from typing import Annotated
 import typer
 
 from agent_harness_lab import __version__
-from agent_harness_lab.benchmark.build import build_config, dataset_data, select
+from agent_harness_lab.benchmark.build import build_config, profile_hashes, select
+from agent_harness_lab.benchmark.prepare import prepare
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import (
-    DatasetConfig,
     EvalConfig,
     TrainConfig,
     load_dataset_config,
@@ -23,7 +23,6 @@ from agent_harness_lab.core.manifest import Manifest
 from agent_harness_lab.core.registry import DATASETS, TRAINERS
 from agent_harness_lab.dataset.audit import audit as run_audit
 from agent_harness_lab.dataset.base import LoadedDataset
-from agent_harness_lab.dataset.loaders import tasks_hash
 from agent_harness_lab.dataset.splits import split_by_repository
 from agent_harness_lab.errors import AgentLabError, ConfigError, LeakageError
 from agent_harness_lab.evaluation.analysis import Attempts, Run
@@ -263,10 +262,33 @@ def benchmark_pin(
         raise ConfigError(f"'{benchmark}' is not an available benchmark")
     entry = cat.benchmarks[benchmark]
     typer.echo("hashes:")
-    for profile in entry.profiles:
-        config = DatasetConfig.model_validate(dataset_data(entry, profile, pinned=False))
-        loaded = DATASETS.get(config.source.type)().load(config)
-        typer.echo(f"  {profile}: {tasks_hash(loaded.tasks)}")
+    for profile, found in profile_hashes(entry).items():
+        typer.echo(f"  {profile}: {found}")
+
+
+@benchmark_app.command("prepare")
+def benchmark_prepare(
+    suite: Annotated[str, typer.Option(help="Suite whose generated benchmarks to prepare.")],
+    cache: Annotated[
+        Path, typer.Option(help="Where upstream repositories are cloned (reused on later runs).")
+    ] = Path(".cache/benchmark-sources"),
+    catalog: CatalogOption = Path("benchmarks"),
+) -> None:
+    """Generate tasks that are built from upstream history, then check them against the pinned hashes."""
+    cat = Catalog(catalog)
+    targets = [b for b in cat.expand(suite) if b.prepare]
+    if not targets:
+        typer.echo(f"{suite}: nothing to prepare (no member generates its tasks)")
+        return
+    for entry in targets:
+        done = prepare(entry, cache)
+        typer.echo(f"{entry.name}: generated {done.tasks} tasks into {done.out}")
+        found = profile_hashes(entry)
+        wrong = {p: h for p, h in found.items() if p in entry.hashes and entry.hashes[p] != h}
+        if wrong:
+            lines = "; ".join(f"{p}: pinned {entry.hashes[p]}, got {h}" for p, h in wrong.items())
+            raise ConfigError(f"{entry.name}: generated tasks differ from the pinned ones ({lines})")
+        typer.echo(f"{entry.name}: matches the pinned hashes ({', '.join(found)})")
 
 
 @benchmark_app.command("run")
