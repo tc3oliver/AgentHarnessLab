@@ -16,8 +16,11 @@ General Coding and Frontend have no valid baseline yet, for the reasons under "W
 Shared settings, as recorded in each run's manifest:
 
 - Model `qwen3.8-flash-next` on a local OpenAI-compatible vLLM endpoint. The client only, no deployment for this run.
+- Model revision: not pinned (`revision_unpinned: true`). The endpoint does not report a commit, so a rerun can
+  match the name and settings but cannot prove the same weights.
 - Declared sampling: temperature 0.8, top_p 1.0, thinking off.
-- Harness `pi-reference`, Pi 1.5.2 (observed version 1.5.2), agent timeout 3600 s, 1 attempt per task.
+- Harness `pi-reference`, Pi 1.5.2 (observed version 1.5.2), agent timeout 3600 s, at most 100 turns
+  (`max_turns`), 1 attempt per task.
 - Harbor 0.27.0 on Docker 29.6.1, 2 concurrent trials, sandbox network `inference_only` (the agent reaches only
   the model endpoint).
 - Code at a clean commit (`dirty: false`). Run with `agentlab benchmark run`.
@@ -31,8 +34,14 @@ Every task passed these gates before the model saw it:
 
 - Oracle (gold patch) reward 1.0, and nop (no change) reward 0.0, on Harbor.
 - Oracle stable over 3 runs.
-- Tamper control: test files emptied and committed in the image give reward 0.0, because the verifier restores
-  the hidden tests from a copy that is not in the image.
+
+Tamper controls (test files emptied and committed in the image give reward 0.0, because the verifier restores the
+hidden tests from a copy that is not in the image) were run on all 8 EDK II tasks and on one BMC task. They were not
+run on every BMC, coreboot or U-Boot task. Those verifiers use the same restore step.
+
+The graders have known limits, documented in `benchmarks/firmware/README.md`: the agent is root in the container
+the verifier runs in, and build files outside the test paths belong to the agent. A deliberate forgery of the test
+result is possible in principle. That is one reason the suites are labelled `proxy`.
 - Problem statements audited against the hidden tests. Three BMC statements and five EDK II statements were
   corrected before the formal run. One BMC task (`2419ea22`) had a statement that contradicted its tests. The pilot
   run that used it is kept as `superseded` and is not a baseline.
@@ -47,6 +56,8 @@ Every task passed these gates before the model saw it:
 | firmware-uboot | 3 / 3 | 100% | 0 / 0 / 0 | 51 746 | N/A | 866 |
 
 - Scores stay per benchmark. There is no composite score.
+- Uncertainty: with one attempt per task, 22/22 has a 95% Wilson lower bound of about 85%, and BMC alone (7/7)
+  about 65%. "100%" here means "no failure observed on these tasks", not a measured rate.
 - Cost per solved task is N/A: the endpoint reports no price.
 - Tool calls for `firmware-uboot` are N/A: one trial (`fc4faedf`) recorded no tool-call count, so the mean is not
   computed.
@@ -62,15 +73,25 @@ rule, and Harbor's: after a timeout the verifier has the last word. The error is
 Under a stricter rule (a timeout is a failure), BMC is 6/7. Read this result as "solved, but only at the time
 limit".
 
+### Turn limit reached
+
+The harness stops the agent after 100 turns. Three BMC trials (`3b20e0a9`, `54d3b98e`, `da76b1d5`) used exactly
+100 model calls, and one EDK II trial (`ae61e336`) used 101. All four were solved, but the limit was reached, so on
+these tasks the limit, not only the model, bounds the result. A model that needs more turns would fail them.
+
 ## Checks on the 100% results
 
 A result this high could come from leakage, so the trajectories were read:
 
-- Every trial edited source files and ran the build and tests (2 to 35 build or test commands per BIOS trial).
-- Five BIOS trials tried to fetch upstream fixes (`curl`, `git clone`). All failed: the sandbox allows only the
-  model endpoint. No trial reached upstream.
-- The one F2P test name that appears in a trajectory (U-Boot `fc4faedf`, `ubi_vid_hdr_data_size`) is a name the
-  model chose. The coreboot `078a5a0e` test `test_strnlen` exists at the base commit.
+- Every trial edited source files and ran the build and tests (2 to 35 build or test commands per BIOS trial,
+  from the task author's reading of the trajectories).
+- At least three BIOS trials tried to fetch code from outside (`curl`, `git clone`): EDK II `0223bdd4` and
+  `c7b27944`, and U-Boot `fa836529`. Their trajectories show `curl: command not found`. The sandbox network was
+  `inference_only`, which allows only the model endpoint. The task author counted five such trials. Only the three
+  above were checked for this report.
+- One F2P test name appears in a trajectory (U-Boot `fc4faedf`, `ubi_vid_hdr_data_size`). The task author's review
+  found it to be a name the model chose. That reading was not checked again for this report. The coreboot
+  `078a5a0e` test `test_strnlen` exists at the base commit.
 
 ## What the result means
 
@@ -105,6 +126,8 @@ A result this high could come from leakage, so the trajectories were read:
 
 ## Reproduce
 
+Shown for BMC. For BIOS, replace `--suite bmc` with `--suite bios`.
+
 ```bash
 uv run agentlab benchmark prepare --suite bmc        # generate the tasks and check the pinned hashes
 uv run agentlab benchmark run --suite bmc --profile full \
@@ -113,6 +136,10 @@ uv run agentlab benchmark run --suite bmc --profile full \
 ```
 
 `AGENTLAB_API_KEY` may hold any placeholder if the endpoint needs no key. Compare a new run with this baseline
-without re-running it: `agentlab compare <baseline run> <new run>`. The baseline is read from disk. If the suite
-version, task hashes, harness or sampling differ, `compare` stops and lists the differences. `--allow-mismatch`
-compares anyway and marks the result as not directly comparable.
+without re-running it: `agentlab compare <baseline run> <new run>`. The baseline is read from disk. If the suite,
+profile, benchmarks, task hashes, harness, config (for example sampling) or mode differ, `compare` stops and lists
+the differences. `--allow-mismatch` compares anyway and marks the result as not directly comparable. A different
+endpoint only warns.
+
+These baselines carry no `--mode` label. Run the new model without `--mode`, or a labelled run will need
+`--allow-mismatch`.
