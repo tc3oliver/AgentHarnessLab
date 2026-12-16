@@ -140,7 +140,10 @@ async def run_trial(trial, on_trial_created):
 _log = logging.getLogger("serve_openenv")
 register_opencode_v2(seams.SEAMS, seams.Seam, seams.OPENCODE_PROVIDER, os.environ, _log.warning)
 # Pi's automatic compaction adds a model call that the capture does not see: such a rollout fails the capture check. Off for training rollouts only.
-install_pi_compaction(seams.SEAMS, _log.warning)
+if not install_pi_compaction(seams.SEAMS, _log.error):
+    sys.exit(
+        "pi: automatic compaction could not be switched off for training rollouts (see the line above); not starting"
+    )
 for _name in ("pi", "opencode", "opencode-v2"):
     if _name in seams.SEAMS:
         _log.warning("%s", describe_seam(_name, seams.get(_name)))

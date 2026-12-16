@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -89,14 +90,17 @@ class _Recorder:
 
 
 @pytest.fixture
-def agent_class(monkeypatch: pytest.MonkeyPatch) -> Any:
+def agent_class(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     install_fixes = types.ModuleType("openenv.harbor.install_fixes")
     install_fixes.InterceptPi = _Recorder  # type: ignore[attr-defined]
     for name in ("openenv", "openenv.harbor"):
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
     monkeypatch.setitem(sys.modules, "openenv.harbor.install_fixes", install_fixes)
     monkeypatch.delitem(sys.modules, "agent_harness_lab.training.pi_agent", raising=False)
-    return importlib.import_module("agent_harness_lab.training.pi_agent").NoCompactionPi
+    yield importlib.import_module("agent_harness_lab.training.pi_agent").NoCompactionPi
+    sys.modules.pop(
+        "agent_harness_lab.training.pi_agent", None
+    )  # the fake InterceptPi must not leak into later tests
 
 
 def test_the_agent_writes_the_settings_after_models_json_only_when_asked(agent_class: Any) -> None:
@@ -106,4 +110,5 @@ def test_the_agent_writes_the_settings_after_models_json_only_when_asked(agent_c
     assert "settings.json" in train.commands[1] and '"enabled": false' in train.commands[1]
     evaluation = agent_class({"base_url": "http://x"})
     asyncio.run(evaluation.setup(object()))
+    # Same behaviour as InterceptPi for evaluation: the class differs, `setup` adds nothing (no settings file)
     assert evaluation.commands == ["models.json"]

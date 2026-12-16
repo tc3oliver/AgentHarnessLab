@@ -5,12 +5,14 @@ Pi (1.5.2) summarises its history when the context nears the window (`compaction
 the overflow-recovery case). The summary call is a model call that the capture does not count but Pi's
 trajectory (ATIF) does, so the capture check refuses the rollout as `turn_mismatch`, and the later turns would
 be trained under a prompt the earlier ones never saw. With compaction off, a conversation that outgrows the
-engine's context ends at the proxy's context budget (`context_limit`) and is graded, as OpenCode's is
-(`opencode_v2.COMPACTION_OFF`).
+engine's context is expected to end at the proxy's context budget (`context_limit`) and be graded, as
+OpenCode's does (`opencode_v2.COMPACTION_OFF`); that is not yet verified on a real engine.
 
 The switch is part of the seam's `training_kwargs`, which OpenEnv applies only to a rollout with a training
-sampling (`purpose=train`); evaluation (`purpose=eval`) gets the seam it always had.
-`scripts/rl/serve_openenv.py` registers it (`install`); the sandbox side is `training.pi_agent`.
+sampling (`purpose=train`); evaluation (`purpose=eval`) behaves as before: the agent class is ours for both,
+but without the flag its `setup` does exactly what OpenEnv's `InterceptPi.setup` does.
+`scripts/rl/serve_openenv.py` registers it (`install`) and refuses to start when it cannot; the sandbox side
+is `training.pi_agent`.
 """
 
 from __future__ import annotations
