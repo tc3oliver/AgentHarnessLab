@@ -12,6 +12,10 @@ notes: >-
   MADT disabled domains), commit dates 2024-08 to 2026-11. Covered: source-level fixes that a host cmocka test
   can observe. Not covered: real boards, romstage/ramstage boot, payloads, QEMU boot. Source is GPL-2.0-only and
   is fetched by sha256 at image build, never committed.
+prepare:
+  - repo: https://github.com/coreboot/coreboot
+    generator: benchmarks/firmware/tools/make_edk2_task.py
+    tasks: benchmarks/firmware/tasks/coreboot__coreboot-*
 profiles:
   smoke: [coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763]
   quick: [coreboot__coreboot-d34d28b2, coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763]
