@@ -4,7 +4,13 @@ import pytest
 from conftest import ROOT, eval_dict
 
 from agent_harness_lab.benchmark.guard import verdict
-from agent_harness_lab.benchmark.lock import base_image, check_base_images, load_lock
+from agent_harness_lab.benchmark.lock import (
+    base_image,
+    check_base_images,
+    check_built_bases,
+    hub_reference,
+    load_lock,
+)
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import EvalConfig
 from agent_harness_lab.core.manifest import BenchmarkInfo, Manifest, new_manifest
@@ -42,8 +48,35 @@ def test_a_moved_tag_or_a_missing_image_refuses(tmp_path: Path) -> None:
     tasks = [task(tmp_path, "a")]
     with pytest.raises(ConfigError, match="the tag moved"):
         check_base_images({"a": D1}, tasks, lambda ref: [D2])
-    with pytest.raises(ConfigError, match="could not be looked up"):
+    with pytest.raises(ConfigError, match="did not answer"):
         check_base_images({"a": D1}, tasks, lambda ref: None)
+
+
+def test_unsupported_references_get_their_own_message(tmp_path: Path) -> None:
+    assert hub_reference("r/i:latest") == ("r/i", "latest") and hub_reference("ubuntu:24.04") == (
+        "library/ubuntu",
+        "24.04",
+    )
+    for reference in ("ghcr.io/o/i:1", "r/i", f"r/i@sha256:{'1' * 64}"):
+        assert hub_reference(reference) is None
+        with pytest.raises(ConfigError, match="not a tagged Docker Hub reference"):
+            check_base_images({"a": D1}, [task(tmp_path / reference.replace("/", "_"), "a", reference)])
+    with pytest.raises(ConfigError, match="did not answer"):
+        check_base_images({"a": D1}, [task(tmp_path / "z", "a")], lambda ref: None)
+
+
+def test_a_stale_local_base_is_caught_after_the_build(tmp_path: Path) -> None:
+    tasks = [task(tmp_path, "a"), task(tmp_path, "b")]
+    layers = {D1: ["l1", "l2"], "tag-a": ["l1", "l2", "extra"], "tag-b": ["old", "l2", "extra"]}
+    tag_of = lambda t: f"tag-{t.task_id}"  # noqa: E731
+    ok = check_built_bases({"a": D1}, tasks, tag_of, layers.get, layers.get)
+    assert ok == {"a": D1}  # the task not in the lock is skipped
+    with pytest.raises(ConfigError, match="stale local image"):
+        check_built_bases({"a": D1, "b": D1}, tasks, tag_of, layers.get, layers.get)
+    with pytest.raises(ConfigError, match="was not built"):
+        check_built_bases({"a": D1}, tasks, tag_of, layers.get, lambda tag: None)
+    with pytest.raises(ConfigError, match="cannot read the layers"):
+        check_built_bases({"a": D1}, tasks, tag_of, lambda ref: None, layers.get)
 
 
 def test_the_shipped_lock_covers_smoke_and_quick() -> None:
@@ -132,6 +165,17 @@ def test_a_moved_tag_aborts_before_anything_runs_and_a_match_reaches_the_manifes
                 *(["--dry-run"] if dry_run else [])]  # fmt: skip
 
     monkeypatch.setattr(cli, "run_evaluation", run_evaluation)
+    built = {"mode": "good"}
+    layers = {"good": ["l1", "l2"], "stale": ["x", "l2"]}
+    monkeypatch.setattr(
+        cli,
+        "check_built_bases",
+        functools.partial(
+            lock.check_built_bases,
+            wanted_layers=lambda ref: ["l1"],
+            have_layers=lambda tag: layers[built["mode"]],
+        ),
+    )
     moved = functools.partial(lock.check_base_images, digests=lambda ref: ["x/y@sha256:" + "2" * 64])
     monkeypatch.setattr(cli, "check_base_images", moved)
     bad = CliRunner().invoke(cli.app, args())
@@ -139,6 +183,11 @@ def test_a_moved_tag_aborts_before_anything_runs_and_a_match_reaches_the_manifes
 
     same = functools.partial(lock.check_base_images, digests=lambda ref: ["mirror/y@sha256:" + "1" * 64])
     monkeypatch.setattr(cli, "check_base_images", same)
+    if not dry_run:
+        built["mode"] = "stale"
+        stale = CliRunner().invoke(cli.app, args())
+        assert "stale local image" in str(stale.exception) and not seen
+        built["mode"] = "good"
     ok = CliRunner().invoke(cli.app, args())
     if dry_run:
         assert ok.exit_code == 0 and not seen

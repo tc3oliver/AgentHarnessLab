@@ -97,6 +97,10 @@ def _base_tag(task: TaskRef) -> str:
     return f"agentlab/base-{_tag_part(task.task_id)}:{content[:16]}"
 
 
+def base_tag(task: TaskRef) -> str:
+    return _base_tag(task)
+
+
 def task_tag(task: TaskRef, harness: HarnessConfig) -> str:
     """Derived from image ids, so rebuilding the harness or the base also replaces the task image."""
     parts = (required_id(_base_tag(task)), required_id(harness_tag(harness)))

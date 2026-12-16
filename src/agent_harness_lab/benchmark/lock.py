@@ -64,14 +64,24 @@ def docker_repo_digests(reference: str) -> list[str] | None:
     return json.loads(done.stdout) if done.returncode == 0 else None
 
 
+def hub_reference(reference: str | None) -> tuple[str, str] | None:
+    """(repository, tag) of a tagged Docker Hub reference, else None: another registry, an untagged name or a
+    digest reference is not looked up."""
+    if reference is None or "@" in reference:
+        return None
+    repo, _, tag = reference.partition(":")
+    if "." in repo.split("/")[0] or not tag:
+        return None
+    return (repo if "/" in repo else f"library/{repo}"), tag
+
+
 def registry_digests(reference: str, timeout: float = 20.0) -> list[str] | None:
     """The digest a Docker Hub tag points at now, from the registry (anonymous HEAD, no pull, no credentials).
     `docker build` does not keep its base image in the local store, so the registry is what can be checked."""
-    repo, _, tag = reference.partition(":")
-    if "." in repo.split("/")[0] or not tag:  # another registry, or no tag: not looked up
+    found = hub_reference(reference)
+    if found is None:
         return None
-    if "/" not in repo:
-        repo = f"library/{repo}"
+    repo, tag = found
     try:
         token_url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
         with urllib.request.urlopen(token_url, timeout=timeout) as response:
@@ -100,11 +110,16 @@ def check_base_images(
             unpinned.append(task.task_id)
             continue
         reference = base_image(task)
+        if hub_reference(reference) is None:
+            raise ConfigError(
+                f"task {task.task_id}: base image {reference} is not a tagged Docker Hub reference, which is "
+                "all the lock can look up; remove the task from the lock or pin it another way"
+            )
         have = None if reference is None else digests(reference)
         if have is None:
             raise ConfigError(
-                f"task {task.task_id}: base image {reference} could not be looked up; the lock cannot be "
-                f"checked (docker pull {wanted} gets the locked image)"
+                f"task {task.task_id}: the registry did not answer for {reference} (unreachable or rate "
+                f"limited), so the lock cannot be checked"
             )
         if wanted.split("@")[-1] not in {
             h.split("@")[-1] for h in have
@@ -116,3 +131,79 @@ def check_base_images(
             )
         verified[task.task_id] = wanted
     return verified, unpinned
+
+
+Layers = Callable[[str], list[str] | None]
+
+
+def locked_layers(locked: str, timeout: float = 30.0) -> list[str] | None:
+    """Layer ids (diff_ids) of the linux/amd64 image behind `repo@sha256:...`, from the registry."""
+    repo, _, digest = locked.partition("@")
+    found = hub_reference(f"{repo}:x")
+    if found is None:
+        return None
+    repo = found[0]
+
+    def get(ref: str, token: str, blob: bool = False) -> dict[str, object]:
+        kind = "blobs" if blob else "manifests"
+        request = urllib.request.Request(
+            f"https://registry-1.docker.io/v2/{repo}/{kind}/{ref}",
+            headers={"Authorization": f"Bearer {token}", "Accept": _ACCEPT},
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return dict(json.load(response))
+
+    try:
+        url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            token = json.load(response)["token"]
+        manifest = get(digest, token)
+        if "manifests" in manifest:
+            entry = next(
+                m for m in manifest["manifests"]  # type: ignore[attr-defined]
+                if m["platform"].get("os") == "linux" and m["platform"].get("architecture") == "amd64"
+            )  # fmt: skip
+            manifest = get(entry["digest"], token)
+        config = get(manifest["config"]["digest"], token, blob=True)  # type: ignore[index]
+        return list(config["rootfs"]["diff_ids"])  # type: ignore[index]
+    except (OSError, KeyError, ValueError, StopIteration):
+        return None
+
+
+def local_layers(tag: str) -> list[str] | None:
+    done = subprocess.run(  # noqa: S603
+        ["docker", "image", "inspect", "--format", "{{json .RootFS.Layers}}", tag],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return json.loads(done.stdout) if done.returncode == 0 else None
+
+
+def check_built_bases(
+    lock: dict[str, str],
+    tasks: Sequence[TaskRef],
+    tag_of: Callable[[TaskRef], str],
+    wanted_layers: Layers = locked_layers,
+    have_layers: Layers = local_layers,
+) -> dict[str, str]:
+    """After the build: the image a task runs on must start with the layers of the locked image. A stale local
+    base (built from an older tag, kept under the same name) fails here. Returns the confirmed digests."""
+    confirmed: dict[str, str] = {}
+    for task in tasks:
+        locked = lock.get(task.task_id)
+        if locked is None:
+            continue
+        tag = tag_of(task)
+        want, have = wanted_layers(locked), have_layers(tag)
+        if want is None:
+            raise ConfigError(f"task {task.task_id}: cannot read the layers of {locked} from the registry")
+        if have is None:
+            raise ConfigError(f"task {task.task_id}: base image {tag} was not built; run without --no-build")
+        if have[: len(want)] != want:
+            raise ConfigError(
+                f"task {task.task_id}: {tag} was not built from {locked} (a stale local image); "
+                f"remove it with `docker rmi {tag}` and run again"
+            )
+        confirmed[task.task_id] = locked
+    return confirmed

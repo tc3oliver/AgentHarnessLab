@@ -271,7 +271,9 @@ class HarborRunnerConfig(Strict):
     """Use images from `agentlab images` instead of installing the harness in every trial."""
     declared_images: bool = False
     """With `prebuilt`: a task that names its own image (`environment.docker_image`) uses that published image
-    as its base, pulled once, instead of being refused. Its Dockerfile is not built."""
+    as its base, pulled once, instead of being refused. Its Dockerfile is not built. The field is part of the
+    runner config, so the manifest's `config_hash` of an unchanged config differs from one written before the
+    field existed. That is cosmetic: `compare` does not use the hash, and an old manifest loads with False."""
     reward_key: str = "reward"
     pass_threshold: float = Field(1.0, gt=0)
     sandbox_network: Literal["inference_only", "open"] = "inference_only"

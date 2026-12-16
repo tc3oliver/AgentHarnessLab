@@ -12,7 +12,12 @@ from agent_harness_lab import __version__
 from agent_harness_lab.benchmark.build import build_config, dataset_data, select
 from agent_harness_lab.benchmark.guard import explain, verdict
 from agent_harness_lab.benchmark.history import history, resolve_run
-from agent_harness_lab.benchmark.lock import check_base_images, docker_repo_digests, load_lock
+from agent_harness_lab.benchmark.lock import (
+    check_base_images,
+    check_built_bases,
+    docker_repo_digests,
+    load_lock,
+)
 from agent_harness_lab.benchmark.report import render_extras, write_jsonl
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import (
@@ -33,7 +38,7 @@ from agent_harness_lab.errors import AgentLabError, ComparisonError, ConfigError
 from agent_harness_lab.evaluation.analysis import Attempts, Run
 from agent_harness_lab.evaluation.analysis import analyze as analyze_runs
 from agent_harness_lab.evaluation.compare import compare as compare_runs
-from agent_harness_lab.evaluation.images import build_images, declared_image
+from agent_harness_lab.evaluation.images import base_tag, build_images, declared_image
 from agent_harness_lab.reporting.writers import read_results, render_analysis, render_comparison, render_run
 
 app = typer.Typer(
@@ -414,8 +419,7 @@ def benchmark_run(
     base_images: dict[str, str] = {}
     for d in loaded:
         if d.config.name in locked:
-            verified, unpinned = check_base_images(locked[d.config.name], d.tasks)
-            base_images.update(verified)
+            _, unpinned = check_base_images(locked[d.config.name], d.tasks)
             if unpinned:
                 typer.echo(
                     f"warning: {len(unpinned)} {d.config.name} tasks have no pinned base image", err=True
@@ -428,6 +432,9 @@ def benchmark_run(
             config.harnesses, tasks, getattr(config.runner, "declared_images", False)
         ):
             typer.echo(f"{'built ' if built else 'exists'} {tag}")
+    for d in loaded:
+        if d.config.name in locked:  # only what the built image really contains is recorded as verified
+            base_images.update(check_built_bases(locked[d.config.name], d.tasks, base_tag))
     for d in loaded:
         for t in d.tasks:
             if (image := declared_image(t)) is not None and t.task_id not in base_images:
