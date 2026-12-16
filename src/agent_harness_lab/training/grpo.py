@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import http.client
 import json
 import logging
 import math
+import re
 import statistics
 import threading
 import time
+import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -736,6 +739,56 @@ def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: A
         logging.exception("could not read the GPU memory peak (training goes on)")
 
 
+logger = logging.getLogger(__name__)
+
+NOT_SERVED_PREFIX = "[WARN] model_not_served:"
+"""Our finding (`training.model_not_served`, written by the OpenEnv server): a 404 for a model."""
+
+
+def not_served_finding(model: str) -> str:
+    return f"{NOT_SERVED_PREFIX} upstream returned 404: the model `{model}` does not exist"
+
+
+def not_served_models(findings: Iterable[Any]) -> list[str]:
+    """The model names that a rollout's findings record a 404 for (`not_served_finding`), in order."""
+    names = []
+    for finding in findings:
+        text = str(finding)
+        if text.startswith(NOT_SERVED_PREFIX):
+            found = re.search(r"the model `([^`]+)` does not exist", text)
+            if found:
+                names.append(found.group(1))
+    return names
+
+
+POLICY_PREFIX = "trl-policy-"
+"""The adapter names TRL's weight sync gives the policy (`trl-policy-v{N}`)."""
+
+
+class EngineModels:
+    """The model names the engine serves right now (`/v1/models`), or None when it cannot be read.
+
+    Picklable (TRL pickles the ledger into its rollout worker). Standard library only.
+    """
+
+    def __init__(self, base_url: str, api_key: str, timeout: float = 5.0) -> None:
+        self.url, self.api_key, self.timeout = base_url.rstrip("/") + "/v1/models", api_key, timeout
+
+    def __call__(self) -> set[str] | None:
+        request = urllib.request.Request(self.url, headers={"Authorization": f"Bearer {self.api_key}"})  # noqa: S310
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
+                return {str(model["id"]) for model in json.load(response)["data"]}
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+        ):  # IncompleteRead is no OSError
+            return None
+
+
 @dataclass(frozen=True)
 class StopWindow:
     """The no-verdict and verifier-failed stop windows of one harness (`RewardLedger`)."""
@@ -770,7 +823,12 @@ class RewardLedger:
         step_limit: int | None = None,
         harness_windows: Mapping[str, StopWindow] | None = None,
         step_limits: Mapping[str, int] | None = None,
+        loaded_models: Callable[[], set[str] | None] | None = None,
     ) -> None:
+        self._no_model_warned = False
+        self.loaded_models = (
+            loaded_models  # None: a rollout whose adapter was unloaded is counted like any other
+        )
         self.harness_windows = dict(harness_windows or {})
         self.step_limits = dict(step_limits or {})
         self.by_harness: dict[str, tuple[deque[bool], deque[bool]]] = {
@@ -791,6 +849,15 @@ class RewardLedger:
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
         self._lock = threading.Lock()
+
+    def warn_no_model(self) -> None:
+        """Once per ledger: a session of a run that checks adapters carries no model name. The check reads the
+        findings, so it still works; this says that TRL's per-rollout adapter name (set on the factory, passed
+        to `HarborSession._model`) did not reach the session, which is not what a LoRA run expects."""
+        with self._lock:
+            warned, self._no_model_warned = self._no_model_warned, True
+        if not warned:
+            logger.warning("a session has no `_model`: TRL's per-rollout adapter name did not reach it")
 
     def step_limit_for(self, harness: str | None) -> int | None:
         return self.step_limits.get(harness or "", self.step_limit)
@@ -857,6 +924,8 @@ class LedgeredSession:
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
         self._row: dict[str, Any] | None = None
+        if ledger.loaded_models is not None and not getattr(session, "_model", None):
+            ledger.warn_no_model()  # TRL names the adapter on the factory; a session without it is not on one
 
     def _finish(self, status: str, verdict: bool | None, **row: Any) -> bool:
         """The one outcome of this rollout: counted by the ledger now (`verdict` None: not counted, the
@@ -959,6 +1028,38 @@ class LedgeredSession:
             result.env_reward = None
         return result
 
+    def _lost_adapter(self) -> str | None:
+        """The policy adapter the engine refused this rollout (404) and no longer serves, else None.
+
+        TRL's weight sync unloads `trl-policy-v{N - max_staleness - 1}` when it loads v{N}: a rollout that
+        spans more syncs than `max_staleness` loses its adapter (404 on its next model call) and its sample
+        is dropped as stale whatever happens to it. That is no infrastructure failure. The name comes from
+        the rollout's own findings (the 404 record of `training.model_not_served`), not from the session; it
+        must be a policy adapter that `/v1/models` no longer lists. An adapter that is still served, a name
+        that is not a policy adapter, an engine that cannot be asked, or a failure with no such 404 (a reset,
+        no model call) counts as before.
+        """
+        if self._ledger.loaded_models is None:
+            return None
+        result = getattr(self._session, "result", None)
+        names = [
+            name.rsplit("/", 1)[-1]
+            for name in not_served_models(list(getattr(result, "findings", None) or []))
+        ]
+        names = [name for name in names if name.startswith(POLICY_PREFIX)]
+        if not names:
+            logger.info("rollout without a verdict has no 404 for a policy adapter in its findings: counted")
+            return None
+        loaded = self._ledger.loaded_models()
+        if loaded is None:
+            logger.warning("the engine's models could not be read: a rollout refused %s is counted", names)
+            return None
+        gone = [name for name in names if name not in loaded]
+        if not gone:
+            logger.info("the engine still serves %s, the rollout's 404 is counted", names)
+            return None
+        return gone[0]
+
     def close(self) -> None:
         self._closed = True
         if self._waited:
@@ -966,9 +1067,11 @@ class LedgeredSession:
             # capture of an OpenCode harness, for one), or a STOP_INFRA caused by them cannot be diagnosed.
             result = getattr(self._session, "result", None)
             fatal = next((f for f in getattr(result, "findings", None) or [] if "[FATAL" in str(f)), None)
+            lost = self._lost_adapter()
             self._finish(
-                "no_verify",
-                False,
+                "stale_adapter" if lost else "no_verify",
+                None if lost else False,  # lost: stale by rule, the trainer drops it anyway
+                **({"model": lost} if lost else {}),
                 **{
                     k: str(v)[:300]
                     for k, v in (("error", getattr(result, "error", None)), ("finding", fatal))

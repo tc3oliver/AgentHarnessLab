@@ -78,6 +78,7 @@ from agent_harness_lab.training.opencode_v2 import describe as describe_seam
 from agent_harness_lab.training.opencode_v2 import register as register_opencode_v2
 from agent_harness_lab.training.opencode_v2 import fatal_means_not_ok, reject_multi_root
 from agent_harness_lab.training.pi_compaction import install as install_pi_compaction
+from agent_harness_lab.training import model_not_served
 
 # Next to the staged tasks, so that a rollout's copy of a task is made of hard links (same file system).
 STAGED = Path(sys.argv[1]).resolve()
@@ -158,11 +159,15 @@ if _pi_max_tokens is not None:
     )
     _log.warning("pi: maxTokens %d in the sandbox's models.json (PI_MAX_OUTPUT_TOKENS)", _pi_max_tokens)
 _run_rollout = rollout.run_rollout
+not_served = model_not_served.install()  # on the capture proxy's logger
 
 
 async def run_rollout(*args, **kwargs):
     """OpenEnv's rollout, then the OpenCode capture check: a train rollout whose agent turns come from several roots is marked unusable (`opencode_v2.reject_multi_root`)."""
     result = await _run_rollout(*args, **kwargs)
+    not_served.annotate(
+        result
+    )  # the engine's 404 "model does not exist" goes into the findings (the ledger reads it)
     reject_multi_root(result, kwargs.get("harness", ""))
     if fatal_means_not_ok(result):
         _log.warning("a rollout with a fatal finding was ok: marked not ok (%s)", result.error)

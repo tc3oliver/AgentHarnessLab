@@ -185,7 +185,7 @@ What this repository adds, as in the evaluation runner (docs/EVALUATION_GUIDE.md
 - **The verifier's flags** (`forbidden`: forbidden paths in the diff, reward 0; `suspicious`: suspicious added lines, reward
   unchanged; written by the task's `verify.py` in `reward.json` next to `reward`) are logged per rollout in
   `<out>/rollouts.jsonl` (`status`, `reward`, `forbidden`, `suspicious`, `verifier_failed`, `exit_code`, `task_index`, `error`; `status` is
-  `graded`, `no_reward`, `create_failed`, `wait_failed`, `no_verify` (the capture was refused) or `closed` (the trainer was stopping)), and in the
+  `graded`, `no_reward`, `create_failed`, `wait_failed`, `no_verify` (the capture was refused), `stale_adapter` (Qwen4 runs: the capture was refused and the rollout's findings record a 404 for a `trl-policy-v{N}` that `/v1/models` no longer lists (the OpenEnv server writes a `[WARN] model_not_served` finding from the capture proxy's log, `training/model_not_served.py`; a reset or no model call is not a 404), because TRL's weight sync unloads `v{N-max_staleness-1}` when it loads a new version; the trainer drops such a sample as stale anyway, so it is logged with its `model` and not counted as no verdict; a failure with the adapter still served, or an engine that cannot be asked, still counts) or `closed` (the trainer was stopping)), and in the
   screening rows. Training reward is `reward` alone.
 - **Stop condition:** more than 5% of the last 50 rollouts with `verifier_failed` stops the run (`STOP_INFRA`): it can be the
   infrastructure as much as the policy.

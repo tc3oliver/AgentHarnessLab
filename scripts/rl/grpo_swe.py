@@ -39,6 +39,7 @@ from trl.generation.async_vllm_client import AsyncVLLMClient
 
 from agent_harness_lab.training import qwen4_patch
 from agent_harness_lab.training.grpo import (
+    EngineModels,
     QWEN4_MODEL,
     RewardLedger,
     StepClock,
@@ -304,6 +305,8 @@ def main() -> None:
         os.path.join(out, "STOP_INFRA"),
         log_file=os.path.join(out, "rollouts.jsonl"),
         step_limit=RUN.agent_step_limit,
+        # Qwen4: a rollout whose adapter the weight sync unloaded under it is stale, not an infrastructure failure
+        **({"loaded_models": EngineModels(VLLM_URL, KEY)} if RUN.model == QWEN4_MODEL else {}),
         **(
             {
                 "harness_windows": {s.name: s.window for s in specs},
