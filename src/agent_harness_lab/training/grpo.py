@@ -15,6 +15,7 @@ import math
 import statistics
 import threading
 import time
+import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -736,6 +737,41 @@ def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: A
         logging.exception("could not read the GPU memory peak (training goes on)")
 
 
+NOT_SERVED_PREFIX = "[WARN] model_not_served:"
+"""Our finding (`training.model_not_served`, written by the OpenEnv server): a 404 for a model."""
+
+
+def not_served_finding(model: str) -> str:
+    return f"{NOT_SERVED_PREFIX} upstream returned 404: the model `{model}` does not exist"
+
+
+def names_model(findings: Iterable[Any], model: str) -> bool:
+    """Whether a rollout's findings record a 404 for exactly this model name."""
+    return not_served_finding(model) in {str(f) for f in findings}
+
+
+POLICY_PREFIX = "trl-policy-"
+"""The adapter names TRL's weight sync gives the policy (`trl-policy-v{N}`)."""
+
+
+class EngineModels:
+    """The model names the engine serves right now (`/v1/models`), or None when it cannot be read.
+
+    Picklable (TRL pickles the ledger into its rollout worker). Standard library only.
+    """
+
+    def __init__(self, base_url: str, api_key: str, timeout: float = 5.0) -> None:
+        self.url, self.api_key, self.timeout = base_url.rstrip("/") + "/v1/models", api_key, timeout
+
+    def __call__(self) -> set[str] | None:
+        request = urllib.request.Request(self.url, headers={"Authorization": f"Bearer {self.api_key}"})  # noqa: S310
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
+                return {str(model["id"]) for model in json.load(response)["data"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+
 @dataclass(frozen=True)
 class StopWindow:
     """The no-verdict and verifier-failed stop windows of one harness (`RewardLedger`)."""
@@ -770,7 +806,11 @@ class RewardLedger:
         step_limit: int | None = None,
         harness_windows: Mapping[str, StopWindow] | None = None,
         step_limits: Mapping[str, int] | None = None,
+        loaded_models: Callable[[], set[str] | None] | None = None,
     ) -> None:
+        self.loaded_models = (
+            loaded_models  # None: a rollout whose adapter was unloaded is counted like any other
+        )
         self.harness_windows = dict(harness_windows or {})
         self.step_limits = dict(step_limits or {})
         self.by_harness: dict[str, tuple[deque[bool], deque[bool]]] = {
@@ -959,6 +999,28 @@ class LedgeredSession:
             result.env_reward = None
         return result
 
+    def _lost_adapter(self) -> str | None:
+        """The policy adapter this rollout started on if the engine no longer serves it and gave it a 404.
+
+        TRL's weight sync unloads `trl-policy-v{N - max_staleness - 1}` when it loads v{N}: a rollout that
+        spans more syncs than `max_staleness` loses its adapter (404 on its next model call) and its sample
+        is dropped as stale whatever happens to it. That is no infrastructure failure. A failure with the
+        adapter still loaded, a name that is not a policy adapter, an engine that cannot be asked, or a
+        failure with no 404 for that adapter in the rollout's findings (a reset, no model call) counts as
+        before.
+        """
+        if self._ledger.loaded_models is None:
+            return None
+        model = str(getattr(self._session, "_model", "") or "").rsplit("/", 1)[-1]
+        if not model.startswith(POLICY_PREFIX):
+            return None
+        loaded = self._ledger.loaded_models()
+        if loaded is None or model in loaded:
+            return None
+        # The adapter being gone is not enough: the rollout's own record must say the engine refused it (404)
+        result = getattr(self._session, "result", None)
+        return model if names_model(list(getattr(result, "findings", None) or []), model) else None
+
     def close(self) -> None:
         self._closed = True
         if self._waited:
@@ -966,9 +1028,11 @@ class LedgeredSession:
             # capture of an OpenCode harness, for one), or a STOP_INFRA caused by them cannot be diagnosed.
             result = getattr(self._session, "result", None)
             fatal = next((f for f in getattr(result, "findings", None) or [] if "[FATAL" in str(f)), None)
+            lost = self._lost_adapter()
             self._finish(
-                "no_verify",
-                False,
+                "stale_adapter" if lost else "no_verify",
+                None if lost else False,  # lost: stale by rule, the trainer drops it anyway
+                **({"model": lost} if lost else {}),
                 **{
                     k: str(v)[:300]
                     for k, v in (("error", getattr(result, "error", None)), ("finding", fatal))
