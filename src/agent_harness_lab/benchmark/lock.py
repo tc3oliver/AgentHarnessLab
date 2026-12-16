@@ -165,7 +165,8 @@ def locked_layers(locked: str, timeout: float = 30.0) -> list[str] | None:
             )  # fmt: skip
             manifest = get(entry["digest"], token)
         config = get(manifest["config"]["digest"], token, blob=True)  # type: ignore[index]
-        return list(config["rootfs"]["diff_ids"])  # type: ignore[index]
+        layers = list(config["rootfs"]["diff_ids"])  # type: ignore[index]
+        return layers or None  # an image with no layers locks nothing
     except (OSError, KeyError, ValueError, StopIteration):
         return None
 
@@ -188,7 +189,9 @@ def check_built_bases(
     have_layers: Layers = local_layers,
 ) -> dict[str, str]:
     """After the build: the image a task runs on must start with the layers of the locked image. A stale local
-    base (built from an older tag, kept under the same name) fails here. Returns the confirmed digests."""
+    base (built from an older tag, kept under the same name) fails here. The prefix check proves that the
+    locked layers are present, in order; it does not prove that nothing sits on top, which is intended: the
+    task's Dockerfile and the verifier prep add layers. Returns the confirmed digests."""
     confirmed: dict[str, str] = {}
     for task in tasks:
         locked = lock.get(task.task_id)
@@ -196,8 +199,11 @@ def check_built_bases(
             continue
         tag = tag_of(task)
         want, have = wanted_layers(locked), have_layers(tag)
-        if want is None:
-            raise ConfigError(f"task {task.task_id}: cannot read the layers of {locked} from the registry")
+        if not want:
+            raise ConfigError(
+                f"task {task.task_id}: cannot read the layers of {locked} from the registry (unreachable, "
+                "rate limited, or an image without layers); each locked task makes several anonymous requests"
+            )
         if have is None:
             raise ConfigError(f"task {task.task_id}: base image {tag} was not built; run without --no-build")
         if have[: len(want)] != want:

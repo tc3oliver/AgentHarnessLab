@@ -77,6 +77,8 @@ def test_a_stale_local_base_is_caught_after_the_build(tmp_path: Path) -> None:
         check_built_bases({"a": D1}, tasks, tag_of, layers.get, lambda tag: None)
     with pytest.raises(ConfigError, match="cannot read the layers"):
         check_built_bases({"a": D1}, tasks, tag_of, lambda ref: None, layers.get)
+    with pytest.raises(ConfigError, match="cannot read the layers"):  # an empty list would match any image
+        check_built_bases({"a": D1}, tasks, tag_of, lambda ref: [], layers.get)
 
 
 def test_the_shipped_lock_covers_smoke_and_quick() -> None:
