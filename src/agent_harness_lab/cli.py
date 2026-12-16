@@ -84,7 +84,10 @@ def images(config: ConfigOption) -> None:
         raise ConfigError(f"{config} is a training config")
     tasks = [t for d in experiment.datasets for t in DATASETS.get(d.source.type)().load(d).tasks]
     for tag, built in build_images(
-        experiment.harnesses, tasks, getattr(experiment.runner, "declared_images", False)
+        experiment.harnesses,
+        tasks,
+        getattr(experiment.runner, "declared_images", False),
+        getattr(experiment.runner, "verifier_prep", None),
     ):
         typer.echo(f"{'built ' if built else 'exists'} {tag}")
 
@@ -289,6 +292,8 @@ def benchmark_history(
     )
     for e in entries:
         rate = "n/a" if e.solve_rate is None else f"{e.solve_rate:.1%} of {e.n_graded}"
+        if e.n_verifier_errors:
+            rate += f" (+{e.n_verifier_errors} verifier errors; strict {e.strict_solve_rate:.1%})"
         typer.echo(
             f"{e.created_at:%Y-%m-%d %H:%M}  {e.name}  {e.model}  {e.suite or '-'}/{e.profile or '-'}"
             f"  {e.mode or 'unlabelled'}  net={e.network or '-'}  {e.status}"

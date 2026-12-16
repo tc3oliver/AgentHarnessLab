@@ -63,7 +63,12 @@ def _strata(root: Path, key: str) -> dict[str, list[str]]:
             "37db108843a49bb31a592e37a75e2c40dc3f9749",
             "datasets/swebench_multilingual",
             "language",
-            set(),
+            {
+                "apache__druid-15402",
+                "apache__lucene-12626",
+                "briannesbitt__carbon-2813",
+                "caddyserver__caddy-4943",
+            },
         ),
     ],
 )

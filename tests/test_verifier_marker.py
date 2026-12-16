@@ -110,3 +110,23 @@ def test_a_trajectory_that_mentions_the_benchmarks_sources_is_invalid_not_solved
     assert clean.outcome is Outcome.SOLVED  # setup logs are not the agent's own doing
     hit = run("git clone https://github.com/harbor-framework/terminal-bench-2-1", "b")
     assert hit.outcome is Outcome.VERIFIER_ERROR and "possible contamination" in (hit.error or "")
+
+
+def test_strict_pass_rate_counts_every_verifier_error_as_a_failure() -> None:
+    from conftest import trial
+
+    from agent_harness_lab.evaluation.analysis import _cell
+    from agent_harness_lab.evaluation.metrics import summarize
+
+    rows = [
+        trial("a", "solved", simulated=False),
+        trial("b", "failed", simulated=False),
+        trial("c", "verifier_error", simulated=False, error="no result"),
+        trial("d", "verifier_error", simulated=False, error="no result"),
+        trial("e", "infra_error", simulated=False),
+    ]
+    summary = summarize(rows)[0]
+    assert summary.pass_at_1 == 0.5  # solved / graded
+    assert summary.strict_pass_at_1 == 0.25  # solved / (graded + verifier errors); infra stays out
+    cell = _cell("c", "d", "pi", rows, None, {})
+    assert cell.solve_rate == 0.5 and cell.strict_solve_rate == 0.25 and cell.n_verifier_errors == 2

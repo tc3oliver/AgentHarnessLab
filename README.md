@@ -79,6 +79,11 @@ Reproducibility of the general-coding benchmarks:
   a mutable `:latest` image; `benchmarks/locks/swebench-multilingual.yaml` holds its digest for the smoke and
   quick tasks, `benchmark run` refuses to start when the tag points at another digest and records the digests in the
   manifest, and `compare` warns when two runs used other digests. Tasks outside smoke and quick are not pinned.
+- Residual limits of the SWE-bench Multilingual verifier layer (`verifier_prep: uv-offline`): the uv cache is
+  writable by the agent (it is root in the container), so an agent could break the verifier's environment; such
+  a trial prints no result and is a `verifier_error`, which `pass@1` leaves out and `strict` counts as a failure
+  (both are shown). The dependencies of the layer's own packages are resolved when the image is built, not
+  pinned beforehand; the `task_images` hash in the manifest shows when an image changed.
 - Terminal-Bench 2.1 quick is chosen by a fixed rule (category strata, hash order). Four tasks the rule picked
   (`build-cython-ext`, `qemu-alpine-ssh`, `qemu-startup`, `torch-pipeline-parallelism`) failed the oracle
   control on Harbor 0.27.0 in our sandbox, so each was replaced by the next task of its category.

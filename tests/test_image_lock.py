@@ -197,3 +197,26 @@ def test_a_moved_tag_aborts_before_anything_runs_and_a_match_reaches_the_manifes
         assert isinstance(ok.exception, Reached)
         info = seen["benchmark"]
         assert isinstance(info, BenchmarkInfo) and info.base_images == {"t0": "x/y@sha256:" + "1" * 64}
+
+
+def test_the_images_command_passes_the_declared_images_and_prep_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tasks: Path
+) -> None:
+    import yaml
+    from conftest import eval_dict
+    from typer.testing import CliRunner
+
+    from agent_harness_lab import cli
+
+    raw = eval_dict(
+        tasks, tmp_path, runner={"type": "harbor", "version": "0.27.0", "prebuilt": True,
+                                 "verifier_prep": "uv-offline", "declared_images": True},
+        model={"id": "m", "revision_unpinned": True},
+        inference={"backend": "openai_compatible", "base_url": "http://h:1/v1", "agent_base_url": "http://h:1/v1"},
+    )  # fmt: skip
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    seen: list[tuple[object, ...]] = []
+    monkeypatch.setattr(cli, "build_images", lambda *a: seen.append(a) or iter(()))
+    assert CliRunner().invoke(cli.app, ["images", "-c", str(path)]).exit_code == 0
+    assert seen[0][2:] == (True, "uv-offline")
