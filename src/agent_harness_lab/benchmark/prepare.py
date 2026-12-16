@@ -38,8 +38,41 @@ def output_dir(entry: BenchmarkEntry) -> Path:
     return Path(source["path"])
 
 
-def _clone_name(repo: str) -> str:
-    return repo.rstrip("/").removesuffix(".git").rsplit("/", 1)[-1]
+def clone_dir(cache: Path, repo: str) -> Path:
+    """`<cache>/<host>/<owner>/<repo>`, so two repositories with the same name do not share a clone."""
+    path = repo.split("://", 1)[-1].split("@", 1)[-1].replace(":", "/").rstrip("/").removesuffix(".git")
+    parts = [part for part in path.split("/") if part not in ("", ".", "..")]
+    if not parts:
+        raise ConfigError(f"cannot derive a clone directory from repository '{repo}'")
+    return cache.joinpath(*parts)
+
+
+def _call(run: Run, cmd: list[str], **kwargs: Any) -> Any:
+    try:
+        return run(cmd, check=True, **kwargs)
+    except FileNotFoundError as exc:
+        raise ConfigError(f"cannot run {cmd[0]}: {exc}") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ConfigError(f"command failed with exit code {exc.returncode}: {' '.join(cmd)}") from exc
+
+
+def _ensure_clone(run: Run, repo: str, clone: Path) -> None:
+    """Clone once; reuse only a complete clone of the same repository."""
+    if not clone.exists():
+        clone.parent.mkdir(parents=True, exist_ok=True)
+        _call(run, ["git", "clone", "--quiet", "--", repo, str(clone)])
+        return
+    try:
+        origin = _call(
+            run, ["git", "-C", str(clone), "remote", "get-url", "origin"], capture_output=True, text=True
+        )
+        _call(run, ["git", "-C", str(clone), "rev-parse", "--verify", "HEAD"], capture_output=True, text=True)
+    except ConfigError as exc:
+        raise ConfigError(f"{clone} is not a complete clone of {repo}; remove it and prepare again") from exc
+    if origin.stdout.strip() != repo:
+        raise ConfigError(
+            f"{clone} is a clone of {origin.stdout.strip()}, not {repo}; remove it or use --cache"
+        )
 
 
 def prepare(entry: BenchmarkEntry, cache: Path, *, run: Run = subprocess.run) -> Prepared:
@@ -52,14 +85,9 @@ def prepare(entry: BenchmarkEntry, cache: Path, *, run: Run = subprocess.run) ->
         specs = sorted(p for p in Path().glob(step.tasks) if p.is_dir())
         if not specs:
             raise ConfigError(f"{entry.name}: no task specs match {step.tasks}")
-        clone = cache / _clone_name(step.repo)
-        if not (clone / ".git").is_dir():
-            cache.mkdir(parents=True, exist_ok=True)
-            run(["git", "clone", "--quiet", step.repo, str(clone)], check=True)
+        clone = clone_dir(cache, step.repo)
+        _ensure_clone(run, step.repo, clone)
         for spec in specs:
-            run(
-                [sys.executable, step.generator, str(spec), "--clone", str(clone), "--out", str(out)],
-                check=True,
-            )
+            _call(run, [sys.executable, step.generator, str(spec), "--clone", str(clone), "--out", str(out)])
             count += 1
     return Prepared(entry.name, out, count)

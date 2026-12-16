@@ -284,6 +284,10 @@ def benchmark_prepare(
         done = prepare(entry, cache)
         typer.echo(f"{entry.name}: generated {done.tasks} tasks into {done.out}")
         found = profile_hashes(entry)
+        if unpinned := [p for p in found if p not in entry.hashes]:
+            raise ConfigError(
+                f"{entry.name}: profiles {unpinned} have no pinned hash, so nothing was verified"
+            )
         wrong = {p: h for p, h in found.items() if p in entry.hashes and entry.hashes[p] != h}
         if wrong:
             lines = "; ".join(f"{p}: pinned {entry.hashes[p]}, got {h}" for p, h in wrong.items())

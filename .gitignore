@@ -46,3 +46,4 @@ credentials*.json
 
 # Generated firmware tasks (benchmarks/firmware/tools/make_task.py)
 /benchmarks/firmware/generated/
+/.cache/
