@@ -34,6 +34,11 @@ Every task passed these gates before the model saw it:
 
 - Oracle (gold patch) reward 1.0, and nop (no change) reward 0.0, on Harbor.
 - Oracle stable over 3 runs.
+- Problem statements audited against the hidden tests. Three BMC statements and five EDK II statements were
+  corrected before the formal run. One BMC task (`2419ea22`) had a statement that contradicted its tests. The pilot
+  run that used it is kept as `superseded` and is not a baseline.
+
+### Tamper controls and grader limits
 
 Tamper controls (test files emptied and committed in the image give reward 0.0, because the verifier restores the
 hidden tests from a copy that is not in the image) were run on all 8 EDK II tasks and on one BMC task. They were not
@@ -42,9 +47,6 @@ run on every BMC, coreboot or U-Boot task. Those verifiers use the same restore 
 The graders have known limits, documented in `benchmarks/firmware/README.md`: the agent is root in the container
 the verifier runs in, and build files outside the test paths belong to the agent. A deliberate forgery of the test
 result is possible in principle. That is one reason the suites are labelled `proxy`.
-- Problem statements audited against the hidden tests. Three BMC statements and five EDK II statements were
-  corrected before the formal run. One BMC task (`2419ea22`) had a statement that contradicted its tests. The pilot
-  run that used it is kept as `superseded` and is not a baseline.
 
 ## Results
 
@@ -75,9 +77,11 @@ limit".
 
 ### Turn limit reached
 
-The harness stops the agent after 100 turns. Three BMC trials (`3b20e0a9`, `54d3b98e`, `da76b1d5`) used exactly
-100 model calls, and one EDK II trial (`ae61e336`) used 101. All four were solved, but the limit was reached, so on
-these tasks the limit, not only the model, bounds the result. A model that needs more turns would fail them.
+The harness config sets `max_turns: 100`. Three BMC trials (`3b20e0a9`, `54d3b98e`, `da76b1d5`) used exactly
+100 model calls, and one EDK II trial (`ae61e336`) used 101. So the harness's turn count and the recorded model
+calls can differ by at least one; how Pi counts a turn was not checked. All four were solved at or just past the
+limit, so on these tasks the limit, not only the model, bounds the result. A model that needs more turns would fail
+them. Two more trials came close: EDK II `c76be9ac` (96 calls) and U-Boot `fa836529` (94).
 
 ## Checks on the 100% results
 
