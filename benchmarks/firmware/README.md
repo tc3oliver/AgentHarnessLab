@@ -248,3 +248,13 @@ Tamper control, two methods:
   emptied file, a `#error` file or a stand-in that exits 0, commit, run the verifier. Results: emptied 1.0, `#error`
   1.0, exit-0 stand-in 1.0 (all graded, 14 F2P and 465 P2P pass: the restore brought the real test back). The same
   exit-0 stand-in on the unpatched tree scores 0.0 (`build_failed`).
+
+### Candidates rejected in this round
+
+| Candidate | Reason |
+| --- | --- |
+| coreboot `a94e409019` (acpi package count location) | One F2P case; the test reads the new `package.width` field of the returned struct, so the statement would have to name an internal field, and the case adds little signal. |
+| coreboot `e25e29977f3` (efivars store initializer) | 456 source lines and 25 test cases covering interrupted-write recovery, exact-fit stores and block layout; a fair statement would need the whole specification, which gives the implementation away. |
+| U-Boot `9ab7163710d39` (interconnect DM tests) | The commit adds test infrastructure (a sandbox driver, device-tree nodes, defconfig options) and the tests for it; there is no product-code fix to ask for. |
+| U-Boot `3b748d780a3` (sandbox SPI EEPROM emulator and test) | Same shape: the source part is a sandbox emulator added together with its test. |
+| U-Boot `f252d228be2b` (FIT signing of config image references) | The test is a Python vboot test (`test/py`), not a `ut` suite; it needs mkimage, openssl and a pytest run, which the U-Boot verifier does not run. |
