@@ -237,7 +237,7 @@ the two test binaries the commit changes (`fw_config-test`, 8 cases; `coreboot_t
 discriminating cases are the eight `fw_config-test` ones. The statement gives the behaviour and the names the tests
 use; the four mainboard edits, the libpayload copy of the structure and the field position are not graded.
 
-Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs20`, commit `32963ac`, `dirty: false`), oracle x3
+Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, final head, `dirty: false`), oracle x3
 stable at 65-73 s per run.
 
 Tamper control, two methods:
