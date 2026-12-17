@@ -142,6 +142,7 @@ build:
 Vendored projects are pinned to the last upstream commit before the committer date of the base commit.
 `tools/verify_meson.py` replaces `verify.py` for these tasks.
 The build runs `ninja -j 4`: with the default job count (cores + 2) parallel bmcweb compiles exceed the 16 GiB container limit and the kernel OOM-kills one, which shows up as `build_failed` on some runs only. When a build fails the verifier keeps the `FAILED`/`error:` lines in `details.json`.
+Resource limit per task: 8 CPUs and 16 GiB (`task.toml`), one build at `-j 4`. Four such tasks at once (4 x 16 GiB) ran without OOM kills on the validation host; with the default job count two or three of four concurrent bmcweb builds were OOM-killed. Size concurrency as tasks x 16 GiB of host memory. The sdbusplus tasks use `verify.py` and are not affected.
 Besides the rules of `verify.py` it runs each F2P executable (the introspected path of the one executable target
 with that name, not a file found by name under `build/`) with `--gtest_output=xml` to a fresh random path and
 requires that report to list the case as run without failure, so an executable that prints the pass line and exits
