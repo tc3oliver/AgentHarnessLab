@@ -13,19 +13,21 @@ source:
   author_date: '2026-10-15'
   license: GPL-2.0-or-later
   series:
-    evidence: eight consecutive commits by one author with author dates one second
-      apart (19:13:16 to 19:13:23, a single git am of one series); the test commit
-      checks the queue cleanup the previous commits implement
+    evidence: 'Merge commit 0ddc8d91d3f97e22ae636359a6848382783a2bad (Merge patch
+      series "virtio: Fix virtqueue teardown and probe cleanup"); `git log 0ddc8d91d3f97e22ae636359a6848382783a2bad^1..0ddc8d91d3f97e22ae636359a6848382783a2bad^2`
+      lists exactly these eight commits. Supporting: one author, author dates one
+      second apart.'
+    merge_commit: 0ddc8d91d3f97e22ae636359a6848382783a2bad
+    link: https://lore.kernel.org/r/20261015111328.1269775-1-bin.meng@processmission.com
     commits:
-    - bf6310133
-    - 8c622c79b
-    - 4a8e9fcb2
-    - 9ed51fad7
-    - 3b3425310
-    - a1804316c
-    - d9271bc03
-    - 0ba7fd7e9
-    external_id: not retrieved (lore.kernel.org 403, patchwork 502)
+    - bf63101333311a42d5d77d415d2ddb2901458d42
+    - 8c622c79b802d32b94abc32c5c83966d97c0b187
+    - 4a8e9fcb28b602c565fb75d173db338b49b863e9
+    - 9ed51fad740a121e3be7165a9b53053190b1c64f
+    - 3b342531012b304444d681e354136cbec9be70d8
+    - a1804316c43fcb75349f12d29280ea75bf4ad345
+    - d9271bc030eb524216b59236ab34c000a706d89c
+    - 0ba7fd7e9092c6d219b269210ae87a7b54eb0b06
 submodules: []
 test_paths:
 - ^test/
@@ -34,7 +36,7 @@ tests:
   runner: uboot-ut
   dsc: []
   fail_to_pass:
-    - "dm::virtio_remove"
+  - dm::virtio_remove
   ut_commands:
   - dm
 resources:

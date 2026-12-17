@@ -13,15 +13,16 @@ source:
   author_date: '2026-11-02'
   license: GPL-2.0-or-later
   series:
-    evidence: four consecutive commits by one author, no other commit between them;
-      the test commit says the overrun was fixed in the previous commit, the config
-      commit says it enables the binop tests
+    evidence: 'Merge commit 709a97a05df66e394f40d249105d0baade46f107 (Merge tag ''efi-2027-01-rc2'',
+      a custodian pull request) lists these four commits among its contents; `git
+      log 51abacb8d^..f3c133668` contains only them. Supporting: one author, consecutive
+      commits, the test commit refers to the previous commit.'
+    merge_commit: 709a97a05df66e394f40d249105d0baade46f107
     commits:
     - 51abacb8ddf901a841db25c1c684f7479aabab95
     - 2b4cf320ccec1661833ba34446dfcc6bc2555731
-    - 8c16a9aa2
+    - 8c16a9aa2da9c792d87ba2e33fcf490c01b675cb
     - f3c133668cdebea3f4972042c547bb9ee8fc006f
-    external_id: not retrieved (lore.kernel.org 403, patchwork 502)
 submodules: []
 test_paths:
 - ^test/
@@ -30,11 +31,11 @@ tests:
   runner: uboot-ut
   dsc: []
   fail_to_pass:
-    - "cmd::binop_env"
-    - "cmd::binop_invalid"
-    - "cmd::binop_overrun"
-    - "cmd::binop_print"
-    - "cmd::binop_short"
+  - cmd::binop_env
+  - cmd::binop_invalid
+  - cmd::binop_overrun
+  - cmd::binop_print
+  - cmd::binop_short
   ut_commands:
   - cmd
 resources:
