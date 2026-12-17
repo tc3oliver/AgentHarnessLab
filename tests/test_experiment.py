@@ -1,4 +1,9 @@
 import json
+import platform
+import signal
+import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -152,3 +157,54 @@ def test_stale_temporary_manifest_does_not_block_overwrite(config: EvalConfig) -
     (run_dir / "manifest.json.tmp").write_text("{")
     run_evaluation(config, overwrite=True)
     assert not (run_dir / "manifest.json.tmp").exists()
+
+
+_SLOW_RUN = """
+import json, sys, time
+from pathlib import Path
+from agent_harness_lab.core.config import EvalConfig
+from agent_harness_lab.core.experiment import run_evaluation
+from agent_harness_lab.evaluation.runners import MockRunner
+
+real = MockRunner.run
+
+def slow(self, *args):
+    it = real(self, *args)
+    yield next(it)
+    Path(sys.argv[2]).write_text("ready")
+    time.sleep(60)
+
+MockRunner.run = slow
+run_evaluation(EvalConfig.model_validate(json.loads(Path(sys.argv[1]).read_text())))
+"""
+
+
+@pytest.mark.parametrize(("sig", "name"), [(signal.SIGTERM, "SIGTERM"), (signal.SIGHUP, "SIGHUP")])
+def test_a_killed_run_is_recorded_as_failed(
+    config: EvalConfig, tmp_path: Path, sig: signal.Signals, name: str
+) -> None:
+    cfg, ready = tmp_path / "config.json", tmp_path / "ready"
+    cfg.write_text(config.model_dump_json())
+    proc = subprocess.Popen([sys.executable, "-c", _SLOW_RUN, str(cfg), str(ready)])  # noqa: S603
+    try:
+        deadline = time.monotonic() + 60
+        while not ready.exists():
+            assert proc.poll() is None and time.monotonic() < deadline, "the run did not start"
+            time.sleep(0.05)
+        run_dir = Path(config.output_dir) / config.name
+        assert Manifest.read(run_dir).status == "running"
+        proc.send_signal(sig)
+        assert proc.wait(timeout=30) == 128 + sig
+    finally:
+        proc.kill()
+    manifest = Manifest.read(run_dir)
+    assert (manifest.status, manifest.error) == ("failed", f"terminated by {name}")
+    assert manifest.n_recorded == 1 and manifest.finished_at is not None
+    assert manifest.pid == proc.pid and manifest.host == platform.node()
+    assert len(read_results(run_dir)) == 1  # the finished trial is kept
+
+
+def test_signal_handlers_are_restored_after_a_run(config: EvalConfig) -> None:
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
+    run_evaluation(config)
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)) == before

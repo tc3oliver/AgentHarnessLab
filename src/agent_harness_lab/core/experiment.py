@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+import signal
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +22,33 @@ from agent_harness_lab.harness.base import HarnessAdapter
 from agent_harness_lab.reporting.writers import RESULTS_FILE, ResultWriter, check_formats, write_reports
 
 _OWNED = (MANIFEST_FILE, f"{MANIFEST_FILE}.tmp", RESULTS_FILE, "results.parquet", "report.md")
+
+
+class Terminated(SystemExit):
+    """Raised by the SIGTERM/SIGHUP handler of a run. A `SystemExit`, so a runner that catches `Exception`
+    cannot swallow it, and the process exits with 128 + the signal number."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(128 + signum)
+        self.reason = f"terminated by {signal.Signals(signum).name}"
+
+
+@contextmanager
+def _terminate_as_failure() -> Iterator[None]:
+    """Turn SIGTERM and SIGHUP into an exception during a run, so the failure path records them."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def handler(signum: int, _frame: object) -> None:
+        raise Terminated(signum)
+
+    old = {sig: signal.signal(sig, handler) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for sig, previous in old.items():
+            signal.signal(sig, previous)
 
 
 def trial_seed(seed: int, dataset: str, task_id: str, attempt: int) -> int:
@@ -81,25 +111,27 @@ def run_evaluation(
 
     results: list[TrialResult] = []
     expected = {(s.dataset, s.task.task_id, s.harness.name, s.attempt) for s in plan}
-    try:
-        with ResultWriter(run_dir / RESULTS_FILE) as writer:
-            for result in runner.run(config, plan, adapters, run_dir):
-                if result.key not in expected:
-                    raise RunError(f"runner returned an unplanned or duplicate trial: {result.key}")
-                if result.simulated != runner.simulated:
-                    raise RunError("runner returned a result with the wrong 'simulated' flag")
-                expected.discard(result.key)
-                results.append(result)
-                writer.write(result)
-        if expected:
-            raise RunError(f"runner returned {len(results)} of {len(plan)} planned trials")
-        _finish(manifest, results, "completed", None)
-        write_reports(run_dir, manifest, results, config.report.formats)
-    except BaseException as exc:  # record interrupts too; the exception is always re-raised
-        _finish(manifest, results, "failed", f"{type(exc).__name__}: {exc}")
+    with _terminate_as_failure():
+        try:
+            with ResultWriter(run_dir / RESULTS_FILE) as writer:
+                for result in runner.run(config, plan, adapters, run_dir):
+                    if result.key not in expected:
+                        raise RunError(f"runner returned an unplanned or duplicate trial: {result.key}")
+                    if result.simulated != runner.simulated:
+                        raise RunError("runner returned a result with the wrong 'simulated' flag")
+                    expected.discard(result.key)
+                    results.append(result)
+                    writer.write(result)
+            if expected:
+                raise RunError(f"runner returned {len(results)} of {len(plan)} planned trials")
+            _finish(manifest, results, "completed", None)
+            write_reports(run_dir, manifest, results, config.report.formats)
+        except BaseException as exc:  # record interrupts too; the exception is always re-raised
+            reason = exc.reason if isinstance(exc, Terminated) else f"{type(exc).__name__}: {exc}"
+            _finish(manifest, results, "failed", reason)
+            manifest.write(run_dir)
+            raise
         manifest.write(run_dir)
-        raise
-    manifest.write(run_dir)
     return run_dir
 
 
