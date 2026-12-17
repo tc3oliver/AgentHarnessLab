@@ -29,13 +29,16 @@ Fixed rules, set before any model was run on this task:
 
 - Visible tests: every test of `tests/unit/dsp/fru.cpp` whose name starts with `testGood` (`visible_rule` in
   `task.yaml`), 13 tests. All other tests are hidden. No test was picked individually.
-- Not graded: a test that needs a convention found neither in DSP0257 nor in the instruction's general rules. Only
-  `GetFruRecordByOption.badArgs` is dropped (it expects `PLDM_ERROR` for NULL arguments, against the stated
-  NULL rule). It was decided while reading the test file, before any model run and without looking at results.
+- Not graded: a test that needs a convention found neither in DSP0257 nor in the instruction's general rules
+  (R1 to R3 below). A rule that exists only for one function (the `get_fru_record_by_option` note) does not count.
+  Dropped: `GetFruRecordByOption.badArgs` (expects `PLDM_ERROR` for NULL arguments, against the NULL rule), and
+  `mismatchFruFieldAndLengthOverrun` and `mismatchFruFieldLengthExcessive` (they need the walk-every-record rule of
+  a single function, which an earlier draft of the instruction stated and review removed). The decisions were made
+  from the test file and review comments, before any model was run and without looking at results.
 - Visible to the agent: libpldm with `fru.c` stubbed (all 16 functions keep their declarations and return
   `PLDM_ERROR`), the 13 visible tests, `docs/dsp0257-excerpt.txt` and an instruction that states libpldm's
   return-value conventions in our own words (marked as written by this project, not DSP0257 text).
-- Hidden (in `tests/` only): the other 22 graded tests of `fru.cpp`.
+- Hidden (in `tests/` only): the other 20 graded tests of `fru.cpp`.
 - Grading: `tests/restore.tar` holds the pristine tree (build files, headers, every source file except
   `src/dsp/fru.c`, all tests with the full `fru.cpp`). The verifier deletes the agent's copy of each top-level
   entry in it, unpacks the tarball, keeps only the agent's `src/dsp/fru.c`, builds with meson and runs the suites.
@@ -46,8 +49,8 @@ Fixed rules, set before any model was run on this task:
 ## Derivability of the hidden tests
 
 Each hidden test was checked by reading, against the excerpt (`E`, section numbers of DSP0257), the instruction's
-general rules (`R1` NULL then length order and codes, `R2` bounds and capacity, `R3` error-completion-code encoding,
-`R4` the `get_fru_record_by_option` note) and the doc comments of `fru.h` (`H`). This is a reading check, not a run
+general rules (`R1` NULL then length order and codes, `R2` bounds and too-small outputs, `R3` error-completion-code encoding,
+`R4` the contract of the helper `get_fru_record_by_option`) and the doc comments of `fru.h` (`H`). This is a reading check, not a run
 of a spec-only solver.
 
 | Test | Expected behaviour | Basis |
@@ -65,19 +68,19 @@ of a spec-only solver.
 | GetFruRecordByOption.testBadDecodeResponse | NULL completion code: INVALID_DATA; length below minimum: INVALID_LENGTH | R1, E 13.4 |
 | SetFRURecordTable.testBadEncodeResponse | NULL msg: INVALID_DATA; length one short: INVALID_LENGTH | R1, E 13.3 |
 | SetFRURecordTable.testBadDecodeRequest | NULL table output: INVALID_DATA; length below minimum: INVALID_LENGTH | R1, E 13.3 |
-| GetFruRecordByOption.matchBadTlvLength | field length 200 with 1 byte left: INVALID_LENGTH | R2, E 10.3, 10.5 (record and field layout) |
-| GetFruRecordByOption.mismatch | no matching record: SUCCESS, 0 bytes | R4, H |
+| GetFruRecordByOption.matchBadTlvLength | field length 200 with 1 byte left in the matching record: INVALID_LENGTH | R2 (truncated data), E 10.5 (field layout) |
+| GetFruRecordByOption.mismatch | no matching record: SUCCESS, 0 bytes written | R4 (`*record_size` = bytes written), H (SUCCESS if no error) |
 | GetFruRecordByOption.match | ft 0 wildcard: whole 8-byte record returned | R4, E 13.4 (wildcard), E 10, record layout |
 | GetFruRecordByOption.matchFirst | selects record by set id and type (first of two) | R4, E 10, record layout |
 | GetFruRecordByOption.rsiMatchSecond | selects the second record | R4, E 10, record layout |
-| GetFruRecordByOption.mismatchFruFieldAndLengthOverrun | non-matching record announces 2 fields, 1 present: INVALID_LENGTH | R4 (every record walked), R2 |
-| GetFruRecordByOption.mismatchFruFieldLengthExcessive | field length 9 with 1 byte left: INVALID_LENGTH | R4, R2 |
-| GetFruRecordByOption.matchSmallOutputBufferStatic | capacity 1 for an 8-byte record: INVALID_LENGTH | R2, R4 (capacity), H |
-| GetFruRecordByOption.matchSmallOutputBufferDynamic | capacity 8 for a 9-byte record: INVALID_LENGTH | R2, R4 (capacity), H |
+| GetFruRecordByOption.matchSmallOutputBufferStatic | capacity 1 for an 8-byte record: INVALID_LENGTH | R2 (output buffer too small), R4 (capacity on entry) |
+| GetFruRecordByOption.matchSmallOutputBufferDynamic | capacity 8 for a 9-byte record: INVALID_LENGTH | R2 (output buffer too small), R4 (capacity on entry) |
 
 Before this check the instruction did not state that NULL pointers are checked before the length, that an error
-completion code still returns SUCCESS, or what the helper `get_fru_record_by_option` returns; about a dozen hidden tests
-depended on those, so the rules were added to the instruction (`R1`, `R3`, `R4`) rather than the tests dropped.
+completion code still returns SUCCESS, or the wildcard and in/out size contract of the helper `get_fru_record_by_option`; those were added to the
+instruction (`R1`, `R3`, `R4`). R4 first also stated how every record is walked and when a capacity is too small;
+that was removed on review because it spelled out the expected values of single tests, and the two tests that
+depended on it were dropped instead.
 
 ## Specification text and licence
 
@@ -108,7 +111,7 @@ publishing traces. Mitigations are limited to hiding the tests and pinning a rec
 Run at commit `0c3f864` from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle,
 nop; run directories `fwspec-runs/oracle3b` and `fwspec-runs/nopb` under the experiments output root), and with
 `docker run --network none` on the same generated task (everything else). Pinned task hash (all profiles)
-`sha256:4971d9aa49ce743bbb183efe457d41970517b5dce8012f0a643d133b0caa1889`.
+`sha256:d369ebd590b01827d6e22c452cdbde50bb036e78d981af2041588f735078fa96`.
 
 | Control | Result |
 |---|---|

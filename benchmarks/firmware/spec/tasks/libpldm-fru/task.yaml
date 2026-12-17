@@ -57,7 +57,9 @@ expected_suites:
   - oem/ibm/host
   - oem/meta/fileio
   - msgbuf_generic
-# tests of the file that are not graded: they check a per-function convention that is neither in DSP0257 nor
-# derivable from the generic conventions of the instruction
+# tests of the file that are not graded: they need a convention that is in neither DSP0257 nor the instruction's
+# general rules (single-function rules do not count)
 exclude_tests:
   - GetFruRecordByOption.badArgs
+  - GetFruRecordByOption.mismatchFruFieldAndLengthOverrun
+  - GetFruRecordByOption.mismatchFruFieldLengthExcessive

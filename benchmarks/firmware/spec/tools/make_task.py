@@ -118,12 +118,9 @@ General rules for the return values; the doc comments in `include/libpldm/fru.h`
 - Multi-byte fields on the wire are little-endian. Message headers are packed with `pack_pldm_header` from `base.h`.
 - Encoding a response with a non-success completion code writes the header and only the completion code (spec
   paragraph 145) and returns `PLDM_SUCCESS`.
-- `get_fru_record_by_option` is a library helper, not a PLDM message; its NULL arguments are not graded. It walks
-  the record table record by record and treats 0 for `rsi`, `rt` or `ft` as a wildcard (as in the TransferContext of
-  13.4). Each record whose set identifier and type match is copied to `record_table`: its header and the fields
-  whose type matches `ft`, with the field count rewritten. `*record_size` is the capacity on entry and the number
-  of bytes written on return; no match is `PLDM_SUCCESS` with 0 bytes. Every record walked, matching or not, must
-  lie inside `table_size`, otherwise `PLDM_ERROR_INVALID_LENGTH`; so must a record that does not fit the capacity.
+- `get_fru_record_by_option` is a library helper, not a PLDM message. It treats 0 for `rsi`, `rt` or `ft` as a
+  wildcard (as in the TransferContext of 13.4) and copies each matching record, with only the fields selected by
+  `ft`, to `record_table`. `*record_size` is the capacity on entry and the number of bytes written on return.
 
 ## Grading
 

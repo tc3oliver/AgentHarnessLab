@@ -9,9 +9,10 @@ dataset: configs/datasets/firmware-spec.yaml
 license: Apache-2.0 OR GPL-2.0-or-later
 notes: >-
   Spec-driven: src/dsp/fru.c of libpldm is stubbed, the agent implements it from DMTF DSP0257 2.0.0 excerpts
-  (in the task, with attribution) and 9 of the module's unit tests; the other 26 graded ones are hidden. One task.
-  `GetFruRecordByOption.badArgs` is not graded under a fixed rule (tests that need a convention found neither in
-  DSP0257 nor in the instruction's general rules are dropped), decided before any model run and without results.
+  (in the task, with attribution) and the 13 `testGood*` unit tests of the module; the other 20 graded ones are hidden. One task.
+  Three tests (`badArgs` and two non-matching-record bound checks of `get_fru_record_by_option`) are not graded under
+  a fixed rule: a test needing a convention found neither in DSP0257 nor in the instruction's general rules is
+  dropped; single-function rules do not count. Decided before any model run and without results.
   The conventions paragraph of the instruction (return-value rules) is written by this project, not DSP0257 text.
   Contamination risk is HIGH: libpldm and its tests are public, so a model may recall the implementation
   rather than derive it; treat scores as an upper bound. Not the same as the history-derived firmware-bmc tasks.
@@ -30,9 +31,9 @@ profiles:
   quick: [ahl-fwspec-libpldm-fru]
   full: all
 hashes:
-  smoke: sha256:4971d9aa49ce743bbb183efe457d41970517b5dce8012f0a643d133b0caa1889
-  quick: sha256:4971d9aa49ce743bbb183efe457d41970517b5dce8012f0a643d133b0caa1889
-  full: sha256:4971d9aa49ce743bbb183efe457d41970517b5dce8012f0a643d133b0caa1889
+  smoke: sha256:d369ebd590b01827d6e22c452cdbde50bb036e78d981af2041588f735078fa96
+  quick: sha256:d369ebd590b01827d6e22c452cdbde50bb036e78d981af2041588f735078fa96
+  full: sha256:d369ebd590b01827d6e22c452cdbde50bb036e78d981af2041588f735078fa96
 prepare:
   - repo: https://github.com/openbmc/libpldm
     generator: benchmarks/firmware/spec/tools/make_task.py
