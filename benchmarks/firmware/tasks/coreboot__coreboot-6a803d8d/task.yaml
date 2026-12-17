@@ -1,0 +1,42 @@
+id: coreboot__coreboot-6a803d8d
+stack: coreboot-host
+domain: bios
+category: refactor
+language:
+- c
+difficulty_estimate: hard
+source:
+  repo: coreboot/coreboot
+  base_commit: f04804546e7ba080f7aeab0f220713f042d78bd5
+  gold_commit: 6a803d8d4f60689cb420a72c915629198d1f2a35
+  archive_sha256: 99e9cd950df0b13cd1997be2cd5b25e9a1cef10ae8b6ea84e965b108bf06a254
+  author_date: '2026-09-24'
+  license: GPL-2.0-only
+submodules:
+- 3rdparty/vboot
+- 3rdparty/cmocka
+test_paths:
+- ^tests/
+tests:
+  runner: cmocka-host
+  dsc: []
+  fail_to_pass:
+  - lib/fw_config-test::test_fw_config_is_provisioned_in_mainboard_override
+  - lib/fw_config-test::test_fw_config_override_outside_mainboard_override
+  - lib/fw_config-test::test_fw_config_probe_dev
+  - lib/fw_config-test::test_fw_config_provisioned_no_override
+  - lib/fw_config-test::test_fw_config_provisioned_with_override
+  - lib/fw_config-test::test_fw_config_unprovisioned_no_override
+  - lib/fw_config-test::test_fw_config_unprovisioned_override_all_ones
+  - lib/fw_config-test::test_fw_config_unprovisioned_with_override
+  - lib/coreboot_table-test::test_lb_add_console
+  - lib/coreboot_table-test::test_lb_add_gpios
+  - lib/coreboot_table-test::test_lb_new_record
+  - lib/coreboot_table-test::test_multiple_entries
+  - lib/coreboot_table-test::test_write_coreboot_forwarding_table
+  - lib/coreboot_table-test::test_write_tables
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

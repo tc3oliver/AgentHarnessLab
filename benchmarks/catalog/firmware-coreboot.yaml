@@ -8,8 +8,8 @@ dataset: configs/datasets/firmware-coreboot.yaml
 license: GPL-2.0-only
 verification: coreboot host cmocka unit tests (make build-unit-tests) in a container; fail-to-pass and pass-to-pass per test
 notes: >-
-  4 tasks from public coreboot history (EFI variable store lookups, SPD cache region check, strnlen overflow, AMD
-  MADT disabled domains), commit dates 2024-08 to 2026-11. Covered: source-level fixes that a host cmocka test
+  5 tasks from public coreboot history (EFI variable store lookups, SPD cache region check, strnlen overflow, AMD
+  MADT disabled domains, fw_config override mask refactor across lib, coreboot table and mainboards), commit dates 2024-08 to 2026-11. Covered: source-level fixes that a host cmocka test
   can observe. Not covered: real boards, romstage/ramstage boot, payloads, QEMU boot. Source is GPL-2.0-only and
   is fetched by sha256 at image build, never committed.
 prepare:
@@ -18,9 +18,9 @@ prepare:
     tasks: benchmarks/firmware/tasks/coreboot__coreboot-*
 profiles:
   smoke: [coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763]
-  quick: [coreboot__coreboot-d34d28b2, coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763]
+  quick: [coreboot__coreboot-d34d28b2, coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763, coreboot__coreboot-6a803d8d]
   full: all
 hashes:
   smoke: sha256:e7e0d7d9f7a152468292bc8497f2f62d3ed91e31d23c19c80a199334a899a68e
-  quick: sha256:fc771b30dd8b770d35b2155f4cbea44e4eae0cdfd5c2222c4b0019c9fe586d24
-  full: sha256:0aad5375e450de6bcbdf96d6382aa1c001746a8e976976bc63bbcb2d6530d23f
+  quick: sha256:a5ab0989633749e795617a77779c5c48a593cb1a84f29a6c8f71fe0501c9320c
+  full: sha256:2ac9464f9addf49e695a1d341edaa18e8de7416f29cb1e07a7a73edd9837527a

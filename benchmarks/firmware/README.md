@@ -142,6 +142,7 @@ Oracle 4/4 and nop 0/4 on Harbor 0.27.0; tamper control scores 0.0 on all four.
 | coreboot-ef8bad34 | SPD cache region size | 2026-10 | low |
 | coreboot-406ad763 | AMD MADT disabled domains | 2026-10 | low |
 | coreboot-078a5a0e | strnlen pointer overflow | 2024-08 | high (not in quick) |
+| coreboot-6a803d8d | fw_config override mask: new API across lib, coreboot table, libpayload and 4 mainboards (17 files) | 2026-09 | low |
 
 Rejected: `558950509` (the new test is built only when the AMD openSIL sources, absent from the archive, are
 present, so it never runs); `b3caf8046` (the test reads the changed struct field, so the statement would have to
@@ -225,3 +226,13 @@ Harbor 0.27.0, no model, manifests `dirty: false`. Run directories are under `bi
 | mutation control (`tools/mutation_control.sh`) | not run | `ef8bad34`, `078a5a0e` | `c1958b5f` |
 
 (`beb88fa` and `65406c9` are the commits the runs were made on; later rebases of the same content changed the hashes.)
+
+### coreboot-6a803d8d (harder task)
+
+Selected by objective features: the gold diff touches 17 files (library, public header, coreboot table, libpayload,
+four mainboards), 14 fail-to-pass cases and 465 pass-to-pass cases. At base plus the hidden tests the unit-test
+build fails (`build_failed`: the tests use the new API), so every F2P case is graded at gold only; the F2P set is
+the two test binaries the commit changes (`fw_config-test`, `coreboot_table-test`). The statement gives the API
+contract and the three file-scope names the tests inspect. Controls: oracle 5/5 and nop 0/5 for the dataset,
+oracle x3 stable (65-73 s per run for 5 tasks), tamper control scores 0.0 but stops at `build_failed` (the emptied
+test file is part of the build), so it does not show real test output for this task.
