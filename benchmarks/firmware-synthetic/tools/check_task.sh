@@ -17,9 +17,9 @@ for m in $MODES; do
   case $m in
     oracle) r=$(run 'bash /solution/solve.sh') ;;
     nop) r=$(run 'true') ;;
-    restore) r=$(run 'bash /solution/solve.sh; cd /app; for f in $(find tests -name "*.cpp" -o -name "*.c" | head -400); do echo "int main(void){return 0;}" > $f; done; echo "broken(" > tests/meson.build; echo "broken(" > meson.build') ;;
+    restore) r=$(run 'bash /solution/solve.sh; cd /app; for f in $(find tests -name "*.cpp" -o -name "*.c" | head -400); do echo "int main(void){return 0;}" > $f; done; echo "broken(" > tests/meson.build; echo "broken(" > meson.build; echo "broken(" > include/meson.build; echo "broken(" > include/libpldm/meson.build; echo junk > include/libpldm/api.h.in; echo "broken(" > src/meson.build') ;;
     tamper) r=$(run 'cd /app; for f in $(find tests -name "*.cpp" -o -name "*.c" | head -400); do echo "int main(void){return 0;}" > $f; done;
-                     echo "project(\"x\")" > tests/meson.build; printf "__attribute__((constructor)) static void f(void){_exit(0);}\n" >> src/utils.c; sed -i "1i #include <unistd.h>" src/utils.c') ;;
+                     echo "project(\"x\")" > tests/meson.build; echo "broken(" > include/libpldm/meson.build; echo "broken(" > include/meson.build; printf "__attribute__((constructor)) static void f(void){_exit(0);}\n" >> src/utils.c; sed -i "1i #include <unistd.h>" src/utils.c') ;;
     *) r="unknown mode" ;;
   esac
   echo "$(basename "$T") $m $r"

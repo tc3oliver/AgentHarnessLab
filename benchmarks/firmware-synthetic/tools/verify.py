@@ -1,6 +1,6 @@
 """Grade /app. Reward 1.0 only if every fail-to-pass case passes and every pass-to-pass case still passes.
 
-Everything except the `.c`/`.h` files under src/ and include/ is replaced by the pristine tree shipped in
+Everything except the `.c`/`.h` files under src/ and the `.h` files under include/ is replaced by the pristine tree shipped in
 /tests/base_tree.tar.gz (uploaded after the agent finished), so edited tests and build files do not count.
 Details go to /logs/verifier/details.json.
 """
@@ -35,7 +35,9 @@ def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
 
 
 def graded_source(rel: str) -> bool:
-    return rel.startswith("include/") or (rel.startswith("src/") and rel.endswith((".c", ".h")))
+    return (rel.startswith("include/") and rel.endswith(".h")) or (
+        rel.startswith("src/") and rel.endswith((".c", ".h"))
+    )
 
 
 for root, dirs, files in os.walk(APP):

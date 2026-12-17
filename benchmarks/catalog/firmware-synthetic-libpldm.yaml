@@ -8,7 +8,7 @@ synthetic: true
 dataset: configs/datasets/firmware-synthetic-libpldm.yaml
 license: Apache-2.0 OR GPL-2.0-or-later
 verification: 'libpldm''s own meson/gtest unit tests, one verdict per gtest case, in a container; fail-to-pass cases
-  must pass and every other passing case must keep passing. Hidden: the tests are restored before grading.'
+  must pass and every other passing case must keep passing. The tests are visible and are restored from the original before grading.'
 notes: 'SYNTHETIC. 76 tasks (full) made from libpldm 0.18.0 (OpenBMC, commit be5a968e) by removing the bodies of
   functions that its unit tests cover; the agent restores them. Not upstream history: labelled in reports, kept
   apart from firmware-bios and firmware-bmc scores, never in the `firmware` suite. Method, rules and limits: benchmarks/firmware-synthetic/README.md.
@@ -54,9 +54,9 @@ profiles:
   - synth-libpldm-hard-103da5e3
   full: all
 hashes:
-  smoke: sha256:d5ce7dc072566b400303ffcacea05006ec51e9088c791ba011d4ed25949855b4
-  quick: sha256:a6f6e0c5b938b4985ad86e01c2516f03392c146df8bfb021a9d0b0a1fe334ca1
-  full: sha256:2b990d882196eacbc2229a4755221e2d37ee50ace70918201431c3d774420a07
+  smoke: sha256:fda554c8f6e86aacbce27ab8ec5f8d4ab1641d0029e9a86d4a35f8c32c26daa1
+  quick: sha256:b9e0a4c388cb6653c410c0b4c2defbb6fee21b3c8fc1cc949cef596992622b70
+  full: sha256:af5e6faf8124df889ad97d31b135cd7358dd6cbd78a15838198866475a89e3b0
 prepare:
 - repo: https://github.com/openbmc/libpldm
   generator: benchmarks/firmware-synthetic/tools/make_task.py

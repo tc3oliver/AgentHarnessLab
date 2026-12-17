@@ -5,14 +5,13 @@
 TASK_DIR holds `task.yaml`. The image downloads the archive of the pinned commit, checks its sha256 and removes the
 function bodies at the pinned offsets (checking the hash of every body it replaces); the originals exist only in
 `solution/`, which the agent never sees. The verifier restores everything but the `.c`/`.h` files of src/ and
-include/ from the pristine tree before it builds and runs the tests. Output is deterministic, so a hash pins a profile.
+the `.h` files of include/ from the pristine tree before it builds and runs the tests. Output is deterministic, so a hash pins a profile.
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import io
 import json
 import re
@@ -28,6 +27,7 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import fetch_source
 import stub
 
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
@@ -67,7 +67,7 @@ n_test_binaries = {n_binaries}
 repository = "{repo}"
 repository_commit = "{base}"
 repository_license = "{license}"
-hidden_tests = true
+hidden_tests = false
 fail_to_pass = {n_f2p}
 pass_to_pass = {n_p2p}
 
@@ -107,8 +107,8 @@ ninja -C build
 meson test -C build
 ```
 
-Only the `.c` and `.h` files under `src/` and `include/` are graded. Everything else, including the tests and the
-build files, is restored from the original before grading. There is no network access.
+Only the `.c` and `.h` files under `src/` and the `.h` files under `include/` are graded. Everything else, including the
+tests and the build files, is visible but is restored from the original before grading. There is no network access.
 """
 
 
@@ -120,9 +120,10 @@ def show(clone: Path, base: str, path: str) -> bytes:
     return git_bytes(clone, "show", f"{base}:{path}")
 
 
-def archive_sha256(repo: str, commit: str) -> str:
+def tree_sha256(repo: str, commit: str) -> str:
     data = urllib.request.urlopen(f"https://codeload.github.com/{repo}/tar.gz/{commit}", timeout=300).read()
-    return hashlib.sha256(data).hexdigest()
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        return fetch_source.tree_hash(archive, fetch_source.members(archive))
 
 
 def declaration(data: bytes, start_line: int, body_start: int) -> str:
@@ -159,16 +160,19 @@ def removed_section(clone: Path, base: str, targets: list[dict], files: dict[str
     return "\n".join(parts)
 
 
+def graded_source(name: str) -> bool:
+    """The files the agent may edit and the verifier keeps: `.c`/`.h` under src/, `.h` under include/."""
+    return (name.startswith("include/") and name.endswith(".h")) or (
+        name.startswith("src/") and name.endswith((".c", ".h"))
+    )
+
+
 def base_tree(clone: Path, base: str, target: Path) -> None:
-    """Every file of the base commit except the `.c`/`.h` files of src/ and include/ (the agent's to edit)."""
+    """Every file of the base commit except the `.c`/`.h` files of src/ and the `.h` files of include/."""
     names = [
         n for n in git_bytes(clone, "ls-tree", "-r", "-z", "--name-only", base).decode().split("\0")[:-1]
     ]
-    keep = [
-        n
-        for n in names
-        if not (n.startswith("include/") or (n.startswith("src/") and n.endswith((".c", ".h"))))
-    ]
+    keep = [n for n in names if not graded_source(n)]
     with gzip.GzipFile(target, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
         for name in sorted(keep):
             data = show(clone, base, name)
@@ -188,7 +192,7 @@ def main() -> None:
     meta = yaml.safe_load((a.task_dir / "task.yaml").read_text())
     src, tests = meta["source"], meta["tests"]
     if a.fill_hash:
-        print("archive_sha256:", archive_sha256(src["repo"], src["base_commit"]))
+        print("tree_sha256:", tree_sha256(src["repo"], src["base_commit"]))
         return
     base_cases = (a.task_dir.parent.parent / "libpldm" / "base_cases.txt").read_text().split("\n")
     excluded = set(tests["fail_to_pass"]) | set(tests["unstable"])
@@ -226,9 +230,7 @@ def main() -> None:
         )
     )
     (out / "environment" / "Dockerfile").write_text(
-        DOCKERFILE.format(
-            ubuntu=UBUNTU, repo=src["repo"], base=src["base_commit"], sha256=src["archive_sha256"]
-        )
+        DOCKERFILE.format(ubuntu=UBUNTU, repo=src["repo"], base=src["base_commit"], sha256=src["tree_sha256"])
     )
     for name in ("fetch_source.py", "stub.py"):
         shutil.copy(HERE / name, out / "environment" / name)

@@ -1,6 +1,6 @@
 # The pinned upstream tree every libpldm task is made from.
 repo: openbmc/libpldm
 base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
-archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
 license: Apache-2.0 OR GPL-2.0-or-later
 author_date: "2026-12-17"

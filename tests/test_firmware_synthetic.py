@@ -183,6 +183,10 @@ def test_every_generated_profile_task_has_a_committed_spec() -> None:
     assert {specs[t]["tier"] for t in quick} == {"easy", "medium", "hard"}
     assert all(s["tests"]["fail_to_pass"] and s["source"]["base_commit"] for s in specs.values())
     assert entry.synthetic and entry.hashes.keys() == {"smoke", "quick", "full"}
+    # the catalog lists exactly what the admission logs and the fixed profile rule give
+    expected = profiles.profiles(BASE / "libpldm")
+    assert entry.profiles["smoke"] == expected["smoke"] and entry.profiles["quick"] == expected["quick"]
+    assert entry.profiles["full"] == "all" and set(expected["full"]) == set(specs)
 
 
 def test_a_synthetic_benchmark_is_labelled_in_the_run_report(config: EvalConfig) -> None:
@@ -200,3 +204,47 @@ def test_a_synthetic_benchmark_is_labelled_in_the_run_report(config: EvalConfig)
         config, [], 3, simulated=False, runtime={}, benchmark=info.model_copy(update={"synthetic": []})
     )
     assert "Synthetic" not in render_run(plain, [])
+
+
+@pytest.mark.parametrize(
+    ("name", "graded"),
+    [
+        ("src/dsp/a.c", True), ("src/a.h", True), ("include/libpldm/a.h", True),
+        ("include/libpldm/meson.build", False), ("include/libpldm/api.h.in", False),
+        ("include/libpldm++/a.hpp", False), ("src/meson.build", False), ("tests/unit/a.cpp", False),
+        ("meson.build", False),
+    ],
+)  # fmt: skip
+def test_only_sources_and_headers_are_the_agents_to_edit(name: str, graded: bool) -> None:
+    assert make_task.graded_source(name) is graded
+
+
+def _archive(files: dict[str, bytes], level: int) -> bytes:
+    import gzip
+    import io
+    import tarfile
+
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"repo-abc/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(raw.getvalue(), level)
+
+
+def _tree_hash(data: bytes) -> str:
+    import io
+    import tarfile
+
+    fetch = _tool("fetch_source")
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        return fetch.tree_hash(archive, fetch.members(archive))
+
+
+def test_the_source_pin_does_not_depend_on_the_compression() -> None:
+    files = {"a.c": b"int a;\n", "src/b.c": b"int b;\n"}
+    first, second = _archive(files, 1), _archive(files, 9)
+    assert first != second and _tree_hash(first) == _tree_hash(second)
+    assert _tree_hash(_archive({**files, "a.c": b"int c;\n"}, 1)) != _tree_hash(first)
+    assert _tree_hash(_archive({"b.c": files["a.c"], "src/b.c": files["src/b.c"]}, 1)) != _tree_hash(first)

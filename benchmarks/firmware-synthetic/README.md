@@ -9,7 +9,7 @@ not hardware.
 
 | Part | Where |
 |---|---|
-| Pinned source (commit, archive sha256, licence) | `libpldm/source.yaml` (libpldm 0.18.0, `be5a968e`) |
+| Pinned source (commit, tree sha256, licence) | `libpldm/source.yaml` (libpldm 0.18.0, `be5a968e`) |
 | Covered functions (588 with executable lines) | `libpldm/candidates.json`, from `tools/coverage.sh` |
 | Ranked candidates per tier | `libpldm/ranked.json`, from `tools/select.py` |
 | Admission log (what was tried, what was dropped and why) | `libpldm/admission-<tier>.json`, from `tools/discover.sh` |
@@ -19,8 +19,8 @@ not hardware.
 | Profiles | `tools/profiles.py`, listed in `benchmarks/catalog/firmware-synthetic-libpldm.yaml` |
 
 Licence: libpldm is Apache-2.0 OR GPL-2.0-or-later. The generated tasks are modified copies of it, so only the
-generator, the pinned commit and the rules are committed; the image downloads the pinned archive and checks its
-sha256.
+generator, the pinned commit and the rules are committed; the image downloads the pinned archive and checks the sha256
+of its unpacked tree (paths and contents; not of the compressed file, which GitHub may compress differently).
 
 ## Method, in order (no model result is read anywhere)
 
@@ -31,11 +31,11 @@ sha256.
    by at least one test; 6 to 80 executable lines; a return type the stub can produce (`void`, `bool`, integers,
    pointers); parameters it can cast; a body that occurs nowhere else in the repository (exact duplicates are
    dropped: 16 of 588). `dsp/fru.c` and `dsp/bios.c` belong to the spec-driven benchmark, `transport/test.c` is test
-   support. 286 functions remain. The size, coverage and test filters alone leave 295 (the Phase 1 estimate was 294
-from an earlier coverage run with slightly different flags); the other filters remove 9: `transport/test.c` 3, an
-exact duplicate body 2, a return type the stub cannot produce 4 (`pldm_requester_rc_t` 1, a struct returned by
-value 2, one that ctags reports as `(1,2)int` 1). Candidates that pass the pool but do not compile with the stub
-are dropped later, at admission (see step 5).
+   support. 286 functions remain. The size, coverage and test filters alone leave 295 (the Phase 1 estimate was 294,
+   from an earlier coverage run with slightly different flags); the other filters remove 9: `transport/test.c` 3, an
+   exact duplicate body 2, a return type the stub cannot produce 4 (`pldm_requester_rc_t` 1, a struct returned by
+   value 2, one that ctags reports as `(1,2)int` 1). Candidates that pass the pool but do not compile with the stub
+   are dropped later, at admission (see step 5).
 3. **Tiers.** The only knob is the number of removed functions. Recorded per task in `task.yaml` and
    `task.toml` (`tier`, `n_functions`, `removed_exec_lines`, `n_test_binaries`, `fail_to_pass`); the tier is also in
    the task id, so results can be split by tier.
@@ -69,14 +69,14 @@ are dropped later, at admission (see step 5).
 
 Generated from a template, no model-written text: the function names, the declaration up to the opening brace, the
 Doxygen comment of the prototype in `include/libpldm/*.h` (when there is one), and the **test binary names**
-(for example `dsp/platform`), never the case names (a case name such as `NullMsg` or `BadTransferOpflag` tells too
-much about the behaviour). No fragment of the removed body appears in it.
+(for example `dsp/platform`), never the case names. That is a format rule, not secrecy: the tests are visible in
+`/app/tests` and are restored from the original before grading. No fragment of the removed body appears in it.
 
 ## The grader and what it does not defend against
 
-The verifier deletes everything except the `.c` and `.h` files under `src/` and `include/`, extracts the pristine tree
+The verifier deletes everything except the `.c` and `.h` files under `src/` and the `.h` files under `include/`, extracts the pristine tree
 (`tests/base_tree.tar.gz`, uploaded after the agent finished), configures, builds, runs every test and requires
-every F2P and P2P case to pass. Edited tests, build files and scripts are therefore discarded.
+every F2P and P2P case to pass. Edited tests, build files (`meson.build`, `*.h.in`, `*.hpp`, scripts) and new files are therefore discarded.
 
 Anti-shortcut measures: the image has no `.git` history of the upstream (a fresh repository whose only commit is the
 stubbed tree), no build directory and no coverage data; the original bodies exist only in `solution/`; no
@@ -87,7 +87,7 @@ nop 0.0, `restore`: oracle plus wrecked tests and build files still 1.0, `tamper
 Limits (the same container and root as the agent): code in `src/` still runs during grading, so a deliberately
 hostile library could fake the report; the controls above show that the obvious attempts fail, not that none
 exist. Treat a solved task with a tiny diff or a trajectory that touches the system tools as suspect. Sibling
-functions of one family have the same shape (51 of the 294 first pool functions had a same-shaped sibling): an agent
+functions of one family have the same shape (49 of the 286 pool functions have a same-shaped sibling among the 588 covered functions): an agent
 may copy the pattern of a neighbour; that is part of the task and is not removed. The F2P of a medium task is large
 (median 53 cases): the removed functions are shared by many tests.
 
