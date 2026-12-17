@@ -115,3 +115,13 @@ any baseline outcome.
 
 Licences: the task images contain third-party submodules (OpenSSL, mbedTLS, cmocka, GoogleTest, subhook, brotli,
 MIPI SyS-T) under their own licences, fetched at build time by pinned commit. None is committed here.
+
+## Hash history of `firmware-bios`
+
+The baseline run `baseline-qwen38-flash-next-bios-full` (code `5a76253`) was made on the first pinned set. The pins
+changed afterwards for these reasons only: (1) the generator writes full blob ids in `gold.patch` and
+`test.patch`, so the bytes no longer depend on the size of the clone that produced them (a fresh full clone gave
+different abbreviated ids than a blobless one); (2) the generator ignores user and system git configuration;
+(3) the edk2 verifier skips `Build` and `Conf` only at the tree root. The task sources, statements and test
+content are unchanged by (1) and (2); (3) changes `verify.py` in every task. The bios suite version is 2 for this
+reason.

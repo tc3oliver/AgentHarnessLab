@@ -27,6 +27,12 @@ from pathlib import Path
 import yaml
 from make_task import TASK_TOML, UBUNTU, archive_sha256
 
+# Patch and archive bytes must not depend on the user's or the system's git configuration.
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+GIT_ENV |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}
+DIFF = ["diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"]
+DIFF += ["--src-prefix=a/", "--dst-prefix=b/"]
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_SUBMODULES = [
     "UnitTestFrameworkPkg/Library/GoogleTestLib/googletest",
@@ -59,16 +65,16 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     """Like make_task.split_patches but byte-exact: EDK II sources use CRLF line endings."""
 
     def git(*args: str) -> bytes:
-        return subprocess.run(["git", "-C", str(clone), *args], check=True, capture_output=True).stdout
+        return subprocess.run(
+            ["git", "-C", str(clone), *args], check=True, capture_output=True, env=GIT_ENV
+        ).stdout
 
-    files = git("diff", "--name-only", base, gold).decode().split()
+    files = git(*DIFF, "--name-only", "-z", base, gold).decode(errors="surrogateescape").split("\0")[:-1]
     tests = [f for f in files if any(re.search(p, f) for p in test_re)]
     src = [f for f in files if f not in tests]
     if not tests or not src:
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
-    return git(
-        "diff", "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", base, gold, "--", *src
-    ), git("diff", "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", base, gold, "--", *tests)
+    return git(*DIFF, base, gold, "--", *src), git(*DIFF, base, gold, "--", *tests)
 
 
 TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/", r"^BaseTools/"]
@@ -99,7 +105,7 @@ def write_pristine(
     rx = [re.compile(p) for p in regexes]
     entries: dict[str, tuple[int, bytes | str, bool]] = {}  # name -> (mode, data or link target, is_link)
     listing = subprocess.run(
-        ["git", "-C", str(clone), "ls-tree", "-r", "-z", base], check=True, capture_output=True
+        ["git", "-C", str(clone), "ls-tree", "-r", "-z", base], check=True, capture_output=True, env=GIT_ENV
     ).stdout.split(b"\0")
     for item in filter(None, listing):
         meta, _, raw = item.partition(b"\t")
@@ -108,7 +114,7 @@ def write_pristine(
         if kind != "blob" or not any(r.search(name) for r in rx):
             continue
         blob = subprocess.run(
-            ["git", "-C", str(clone), "cat-file", "blob", sha], check=True, capture_output=True
+            ["git", "-C", str(clone), "cat-file", "blob", sha], check=True, capture_output=True, env=GIT_ENV
         ).stdout
         if mode == "120000":
             entries[name] = (0o777, blob.decode(), True)
@@ -123,7 +129,7 @@ def write_pristine(
                 ["fetch", "-q", "--depth", "1", url, sha],
                 ["checkout", "-q", "FETCH_HEAD"],
             ):
-                subprocess.run(["git", "-C", tmp, *cmd], check=True, capture_output=True)
+                subprocess.run(["git", "-C", tmp, *cmd], check=True, capture_output=True, env=GIT_ENV)
             for root, dirs, files in os.walk(tmp):
                 dirs[:] = sorted(d for d in dirs if d != ".git")
                 for f in sorted(files):
@@ -154,11 +160,15 @@ def write_pristine(
 def submodule(clone: Path, base: str, path: str) -> tuple[str, str]:
     """Return (url, sha) of a submodule at the base commit."""
     sha = subprocess.run(
-        ["git", "-C", str(clone), "ls-tree", base, path], check=True, capture_output=True, text=True
+        ["git", "-C", str(clone), "ls-tree", base, path],
+        check=True,
+        capture_output=True,
+        env=GIT_ENV,
+        text=True,
     ).stdout.split()[2]
     cfg = subprocess.run(
         ["git", "-C", str(clone), "config", "--blob", f"{base}:.gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$"],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, env=GIT_ENV, text=True,
     ).stdout.splitlines()  # fmt: skip
     entries = {line.split()[0]: line.split()[1] for line in cfg}
     for key, value in entries.items():
