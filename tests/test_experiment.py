@@ -175,7 +175,20 @@ def slow(self, *args):
     time.sleep(60)
 
 MockRunner.run = slow
-if len(sys.argv) > 3:  # a second signal while the failure is being recorded
+if len(sys.argv) > 3 and sys.argv[3] == "late":  # a signal while the manifest of a completed run is written
+    import os, signal
+    from agent_harness_lab.core.manifest import Manifest
+
+    write = Manifest.write
+
+    def write_then_signal(self, run_dir):
+        if self.status == "completed":
+            os.kill(os.getpid(), signal.SIGTERM)
+        return write(self, run_dir)
+
+    Manifest.write = write_then_signal
+    MockRunner.run = real
+elif len(sys.argv) > 3:  # a second signal while the failure is being recorded
     import os, signal
     from agent_harness_lab.core import experiment
 
@@ -271,3 +284,32 @@ def test_the_host_stays_in_the_manifest_and_out_of_the_report(config: EvalConfig
     run_dir = run_evaluation(config)
     host = Manifest.read(run_dir).host
     assert host and host not in (run_dir / "report.md").read_text()
+
+
+def test_a_signal_during_the_final_write_keeps_a_completed_run_completed(
+    config: EvalConfig, tmp_path: Path
+) -> None:
+    cfg, ready = tmp_path / "config.json", tmp_path / "ready"
+    cfg.write_text(config.model_dump_json())
+    proc = subprocess.Popen([sys.executable, "-c", _SLOW_RUN, str(cfg), str(ready), "late"])  # noqa: S603
+    try:
+        assert proc.wait(timeout=60) == 128 + signal.SIGTERM
+    finally:
+        proc.kill()
+    manifest = Manifest.read(Path(config.output_dir) / config.name)
+    assert (manifest.status, manifest.error) == ("completed", None)
+
+
+def test_a_failed_first_manifest_write_keeps_its_own_error(
+    config: EvalConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def full(self: Manifest, run_dir: Path) -> None:
+        calls.append(self.status)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Manifest, "write", full)
+    with pytest.raises(OSError, match="disk full"):
+        run_evaluation(config)
+    assert calls == ["running", "failed"]  # the failure was recorded as far as it could be

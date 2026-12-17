@@ -6,7 +6,7 @@ import hashlib
 import signal
 import threading
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,10 +15,10 @@ from agent_harness_lab.core.endpoint import probe_endpoint
 from agent_harness_lab.core.manifest import MANIFEST_FILE, BenchmarkInfo, Manifest, new_manifest
 from agent_harness_lab.core.registry import DATASETS, HARNESSES, RUNNERS
 from agent_harness_lab.core.results import TrialResult
+from agent_harness_lab.core.signals import signals_ignored
 from agent_harness_lab.dataset.base import DatasetLoader, LoadedDataset
 from agent_harness_lab.errors import ConfigError, RunError
 from agent_harness_lab.evaluation.base import EvaluationRunner, TrialSpec
-from agent_harness_lab.evaluation.harbor import _signals_ignored
 from agent_harness_lab.harness.base import HarnessAdapter
 from agent_harness_lab.reporting.writers import RESULTS_FILE, ResultWriter, check_formats, write_reports
 
@@ -133,14 +133,17 @@ def run_evaluation(
                 raise RunError(f"runner returned {len(results)} of {len(plan)} planned trials")
             _finish(manifest, results, "completed", None)
             write_reports(run_dir, manifest, results, config.report.formats)
-            with _signals_ignored():  # a completed run is not turned into a failed one by a late signal
-                manifest.write(run_dir)
         except BaseException as exc:  # record interrupts too; the exception is always re-raised
             reason = exc.reason if isinstance(exc, Terminated) else f"{type(exc).__name__}: {exc}"
-            with _signals_ignored():  # a second signal must not cut the record short
+            with signals_ignored():  # a second signal must not cut the record short
                 _finish(manifest, results, "failed", reason)
-                manifest.write(run_dir)
+                with suppress(OSError):  # keep the original exception, not one from a second failed write
+                    manifest.write(run_dir)
             raise
+        # Outside the try: a signal held here is re-sent afterwards and must not turn a completed run into a
+        # failed one. The process still exits with 128 + signal.
+        with signals_ignored():
+            manifest.write(run_dir)
     return run_dir
 
 
