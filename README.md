@@ -93,7 +93,7 @@ Reproducibility of the general-coding benchmarks:
   dropped, which favours vendored dependencies, so the quick list is not repository-balanced and Java is lombok
   only); `jekyll__jekyll-8761` fails the validity rule. Validity rule (applied to all 300 tasks, see
   `agent_harness_lab/benchmark/validity.py`): a task is excluded when a FAIL_TO_PASS test name appears in the gold
-  patch but not in the test patch, because an agent could only pass it by guessing the name; it flags
+  patch but not in the test patch, because an agent could only pass it by guessing the name (a heuristic on names: it cannot judge derived names and its recall on real invalid tasks is not measured, see the catalog notes); it flags
   `jekyll__jekyll-8761` and `jekyll__jekyll-8771`, excluded from every profile via `exclude_task_names`.
 
 ## Research questions

@@ -22,11 +22,17 @@ notes: >-
   by that rule) cannot pass the verifier without network (they fetch dependencies at test time, which the offline
   layer does not cover; this favours vendored dependencies, so the quick list is not repository-balanced, and Java
   is lombok only) and were replaced by the next task of the same language (gohugoio__hugo-12171,
-  phpoffice__phpspreadsheet-4114, projectlombok__lombok-3479, projectlombok__lombok-3697). (2) Validity: a task is dropped when a FAIL_TO_PASS test name appears in the
-  gold patch but not in the test patch (src/agent_harness_lab/benchmark/validity.py; PASS_TO_PASS tests already
+  phpoffice__phpspreadsheet-4114, projectlombok__lombok-3479, projectlombok__lombok-3697). (2) Validity: a task is dropped when a FAIL_TO_PASS test name (whole words) appears in
+  the gold patch but not in the test patch (src/agent_harness_lab/benchmark/validity.py; PASS_TO_PASS tests already
   exist before the fix, so they are not checked), because an agent can then only pass by guessing that name. It
-  flags 2 of the 300 tasks, jekyll__jekyll-8761 and jekyll__jekyll-8771 (cucumber scenarios added by the gold
-  patch); both are excluded from every profile through `exclude_task_names` in the dataset config. jekyll-8761 was
+  is a heuristic, not a proof that the other 298 tasks are valid: only 178 of the 300 tasks have every FAIL_TO_PASS
+  name literally in the test patch (the others have derived names, which the rule cannot judge); on synthetic
+  cases built from those names (name removed from the test patch and added to the gold patch) it flagged 182 of
+  182, so extraction and matching work where a name can be read, and the recall on real invalid tasks is not
+  measured. A gold line that is not a test (a changelog) holding the name flags a valid task. It flags 2 of the
+  300 tasks, jekyll__jekyll-8761 and jekyll__jekyll-8771 (cucumber scenarios added by the gold
+  patch); both are excluded from every profile through `exclude_task_names` in the dataset config. The quick quotas are computed over all 300
+  tasks; exclusions only apply when a task is picked, so the quotas did not move. jekyll-8761 was
   in the quick list and is replaced by fluent__fluentd-3917 (next Ruby task by hash rank). Control on the 20 quick
   tasks, run on the prepared images against the locked digests with `docker run --network none` (the solution
   script, then the task's tests/test.sh; not the Harbor path, which has no oracle for prebuilt images): oracle 20 of

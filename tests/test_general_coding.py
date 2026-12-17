@@ -140,7 +140,29 @@ def _config(f2p: list[str], patch: str, test_patch: str) -> dict[str, object]:
         ("org.x.FooTest#testPowerOfTwo", "+  void testPowerOfTwo() {", "+  void testPowerOfTwo() {", False),
         ("Round > Floor year", "+    it('floor year')", "", True),
         ("Round > Floor year", "", "", False),
+        # whole words: a generic name inside a longer word or phrase of the test patch does not count
+        ("Suite > update", "+  it('update')", "+  it('updated rows')", True),
+        ("Suite > update", "+  it('update')", "+  it('update')", False),
+        # a short last part is the name; the parent describe name is not a stand-in
+        ("Parent describe > new", "+  it('parent describe')", "", False),
+        ("Parent describe > ok", "+  it('ok')", "", False),
+        # Go subtests, JUnit method(Class), parametrized ids, data sets
+        ("TestFoo/sub_case", '+\tt.Run("sub case", f)', "", True),
+        ("TestFoo/sub_case", '+\tt.Run("sub case", f)', '+\tt.Run("sub case", f)', False),
+        ("testBarBaz(org.x.FooTest)", "+  void testBarBaz() {", "", True),
+        ("testBarBaz(org.x.FooTest)", "+  void testBarBaz() {", "+  void testBarBaz() {", False),
+        ("test_value[1-2]", "+def test_value(a):", "", True),
+        ("test_value[1-2]", "+def test_value(a):", "+def test_value(a):", False),
+        (
+            'Prefix > Function prefix with data set "A/B 5"',
+            "+  public function testFunctionPrefix",
+            "",
+            False,
+        ),
+        ('Prefix > Function prefix with data set "A/B 5"', "+  # function prefix", "", True),
         ("ab", "+ab", "", False),
+        # known limit: a non-test line added by the gold patch that holds the name flags a test that exists
+        ("Suite > render output", "+- fixed render output in the changelog", "", True),
     ],
 )
 def test_a_fail_to_pass_test_only_the_gold_patch_defines_is_flagged(
@@ -149,6 +171,28 @@ def test_a_fail_to_pass_test_only_the_gold_patch_defines_is_flagged(
     from agent_harness_lab.benchmark.validity import gold_only_tests
 
     assert bool(gold_only_tests(_config([identifier], gold, tests))) is flagged
+
+
+@pytest.mark.parametrize(
+    ("identifier", "name"),
+    [
+        ("features/a.feature:30  Scenario: Use x", "Scenario: Use x"),
+        ("a > b > Floor year", "Floor year"),
+        ("org.x.FooTest#testPow", "testPow"),
+        ("rules::tests::rule_name_f523", "rule_name_f523"),
+        ("TestA/sub_case", "sub_case"),
+        ("javac-ValInLambda.java(lombok.transform.TestWithDelombok)", "javac-ValInLambda.java"),
+        ("test_x[1-2]", "test_x"),
+        ('P > Function prefix with data set "A/B 5"', "Function prefix"),
+        ("packages/x/__tests__/a.spec.ts > api: watch > should run", "should run"),
+        ("accepts a method if / unless", "accepts a method if / unless"),
+        ("ab", None),
+    ],
+)
+def test_the_leaf_of_a_test_identifier(identifier: str, name: str | None) -> None:
+    from agent_harness_lab.benchmark.validity import leaf
+
+    assert leaf(identifier) == name
 
 
 def test_the_pinned_swe_tasks_define_their_fail_to_pass_tests_in_the_test_patch(catalog: Catalog) -> None:
