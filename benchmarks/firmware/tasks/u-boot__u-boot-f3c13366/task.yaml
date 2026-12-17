@@ -16,7 +16,8 @@ source:
     evidence: 'Merge commit 709a97a05df66e394f40d249105d0baade46f107 (Merge tag ''efi-2027-01-rc2'',
       a custodian pull request) lists these four commits among its contents; `git
       log 51abacb8d^..f3c133668` contains only them. Supporting: one author, consecutive
-      commits, the test commit refers to the previous commit.'
+      commits, the test commit refers to the previous commit. base_commit = `git rev-parse
+      51abacb8d^` = d46a320d3ced2cd9fcfd15256ea205db7538d1e7.'
     merge_commit: 709a97a05df66e394f40d249105d0baade46f107
     commits:
     - 51abacb8ddf901a841db25c1c684f7479aabab95

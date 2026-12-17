@@ -20,7 +20,7 @@ Make it behave as follows, without changing what valid invocations compute:
 - On any failure nothing is stored: the destination env var or memory keeps its previous content.
 - Console output prints each result byte as `%02x ` (two hex digits and a space), 16 bytes per line, and ends on
   the last byte: when `count` is a multiple of 16 there must be no extra blank line after the data.
-- Enable the `binop` command in `sandbox_defconfig` and `sandbox64_defconfig` so that the sandbox builds include it.
+- Enable the `binop` command in `sandbox_defconfig` so that the sandbox build includes it (and in `sandbox64_defconfig`; that one is not covered by the tests and is not graded).
 
 Host tests are U-Boot unit tests on the sandbox build: `make sandbox_defconfig && make -j8`, then
 `./u-boot -T -c "ut cmd"`. The `test/` directory is provided and is restored by the verifier. Do not edit the tests.

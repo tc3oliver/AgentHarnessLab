@@ -16,7 +16,7 @@ source:
     evidence: 'Merge commit 0ddc8d91d3f97e22ae636359a6848382783a2bad (Merge patch
       series "virtio: Fix virtqueue teardown and probe cleanup"); `git log 0ddc8d91d3f97e22ae636359a6848382783a2bad^1..0ddc8d91d3f97e22ae636359a6848382783a2bad^2`
       lists exactly these eight commits. Supporting: one author, author dates one
-      second apart.'
+      second apart. base_commit = `git rev-parse bf6310133^` = 32ebe922e574a733d01c3f106fa77d9176bfecad.'
     merge_commit: 0ddc8d91d3f97e22ae636359a6848382783a2bad
     link: https://lore.kernel.org/r/20261015111328.1269775-1-bin.meng@processmission.com
     commits:
