@@ -1,0 +1,43 @@
+id: openbmc__bmcweb-762a7418
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: hard
+source:
+  repo: openbmc/bmcweb
+  base_commit: 6aa2c55fdf775a667fcfd033c7c3d2721ade00a2
+  gold_commit: 762a74183715f322813aa9f61120dc4069967dc3
+  archive_sha256: 44054dc211d188185f29d1acc00e577ac360dd5b07dca6378362cc15d4962335
+  author_date: '2026-04-07'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 542f199ca2afb2096d9f7035c1a6c0d7c2203e99
+    sha256: cc7b91ef0ca271607e7ce2c839b08bd089883c7691522124345d6f38be3283d8
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - openbmc_managers_test::AfterAsyncPopulatePid.EmptyManagedObjectsPopulatesStaticFields
+  - openbmc_managers_test::AfterAsyncPopulatePid.FanControllerEntryIsPopulated
+  - openbmc_managers_test::AfterAsyncPopulatePid.FanZoneIsPopulatedWithDoubles
+  - openbmc_managers_test::AfterAsyncPopulatePid.PidControllerEntryIsPopulated
+  - openbmc_managers_test::AfterAsyncPopulatePid.StepwiseControllerStepsAssembled
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

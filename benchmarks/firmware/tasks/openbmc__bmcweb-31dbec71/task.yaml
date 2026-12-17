@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-31dbec71
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: hard
+source:
+  repo: openbmc/bmcweb
+  base_commit: 48e51449c88e86385a05457cadf162f4b23562c3
+  gold_commit: 31dbec71d510a4719294ab58927eb1ed8571a4d7
+  archive_sha256: 552ba0cefa1e644e7471a234e157a28b0f1d3059fcae68b040f85e2f846aaba9
+  author_date: '2026-06-15'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 8008bcb74d5b8b81b99f262c645cd0a777b7aec6
+    sha256: e6db811a725cd1f0593e7ede6d1d69ae3699c76f26afa6c23b5bf075f5c1ccec
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - mutual_tls::IsUPNMatch.MultipleCases
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800
