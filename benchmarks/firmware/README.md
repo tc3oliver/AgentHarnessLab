@@ -362,6 +362,9 @@ Wrong-fix mutation on `15da895c` (the gold patch plus clearing the buffer flags 
 (4 fail-to-pass and 8 pass-to-pass cases fail), so pass-to-pass does reach the verdict. Reproduce with
 `tools/mutation_control.sh` and `tools/tamper_gold.sh` (`FW_CPUS=4`).
 
+Two fresh clones of `6f3fa15` ran `agentlab benchmark prepare --suite bios`; all four benchmarks (EDK II, coreboot,
+U-Boot, Zephyr) matched their pinned hashes in both.
+
 Residual risks: the candidates are all recent, so the set will not be a contamination test for older models; most
 of the fixes are small, and an agent that reads the touched subsystem finds them quickly (no real-model run was made
 for this benchmark); native_sim runs are timing-sensitive for a few tests (`rtio`, modem), which is why every
