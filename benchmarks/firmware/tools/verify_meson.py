@@ -106,8 +106,12 @@ def main() -> None:
     run("rm -rf build", 120)
     if (r := run(config["build"]["setup"], 600)).returncode != 0:
         finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
-    if (r := run("ninja -C build", 1500)).returncode != 0:
-        finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
+    # -j 4: the default job count lets parallel bmcweb compiles exceed the 16 GiB container limit (OOM kill).
+    if (r := run("ninja -j 4 -C build", 1500)).returncode != 0:
+        out = r.stdout + r.stderr
+        marks = ("FAILED", " error: ", "Killed")
+        keys = [ln[:200] for ln in out.splitlines() if any(m in ln for m in marks)]
+        finish(0.0, "build_failed", error="\n".join(keys[:8]) + "\n" + out[-1000:])
 
     run(
         "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
