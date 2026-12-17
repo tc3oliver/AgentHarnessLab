@@ -91,16 +91,21 @@ gpus = 0
 # Inherited GIT_* variables (GIT_DIR, GIT_CONFIG_PARAMETERS, GIT_DIFF_OPTS) are dropped too. Needs git 2.32+.
 GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 GIT_ENV |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}
-# Patch bytes are kept as they are, whatever the locale: decode and write with these.
-BYTES = {"encoding": "utf-8", "errors": "surrogateescape"}
+# File names are passed as pathspecs: take them literally, so `a[1].c` is not a glob.
+GIT_ENV["GIT_LITERAL_PATHSPECS"] = "1"
 DIFF = ["diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"]
 DIFF += ["--src-prefix=a/", "--dst-prefix=b/"]
 
 
-def git(clone: Path, *args: str) -> str:
+def git_bytes(clone: Path, *args: str) -> bytes:
+    """Raw output: patches keep their bytes (CRLF, non-UTF-8) whatever the locale."""
     return subprocess.run(
-        ["git", "-C", str(clone), *args], check=True, capture_output=True, env=GIT_ENV, **BYTES
+        ["git", "-C", str(clone), *args], check=True, capture_output=True, env=GIT_ENV
     ).stdout
+
+
+def git(clone: Path, *args: str) -> str:
+    return git_bytes(clone, *args).decode("utf-8", "surrogateescape")
 
 
 def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -> None:
@@ -113,19 +118,14 @@ def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -
     ]
     with gzip.GzipFile(target, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
         for name in sorted(names):
-            data = subprocess.run(
-                ["git", "-C", str(clone), "show", f"{base}:{name}"],
-                check=True,
-                capture_output=True,
-                env=GIT_ENV,
-            ).stdout
+            data = git_bytes(clone, "show", f"{base}:{name}")
             mode = git(clone, "ls-tree", base, "--", name).split()[0]
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), 0o755 if mode == "100755" else 0o644
             tar.addfile(info, io.BytesIO(data))
 
 
-def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tuple[str, str]:
+def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tuple[bytes, bytes]:
     files = git(clone, *DIFF, "--name-only", "-z", base, gold).split("\0")[:-1]
     is_test = lambda f: any(re.search(p, f) for p in test_re)  # noqa: E731
     tests = [f for f in files if is_test(f)]
@@ -133,8 +133,8 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     if not tests or not src:
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
     return (
-        git(clone, *DIFF, base, gold, "--", *src),
-        git(clone, *DIFF, base, gold, "--", *tests),
+        git_bytes(clone, *DIFF, base, gold, "--", *src),
+        git_bytes(clone, *DIFF, base, gold, "--", *tests),
     )
 
 
@@ -195,11 +195,11 @@ def main() -> None:
         )
     )
     shutil.copy(HERE / "fetch_source.py", out / "environment" / "fetch_source.py")
-    (out / "solution" / "gold.patch").write_text(gold, **BYTES)
+    (out / "solution" / "gold.patch").write_bytes(gold)
     (out / "solution" / "solve.sh").write_text(
         '#!/bin/bash\nset -e\ncd /app\ngit apply "$(dirname "$0")/gold.patch"\n'
     )
-    (out / "tests" / "test.patch").write_text(test, **BYTES)
+    (out / "tests" / "test.patch").write_bytes(test)
     write_base_tests(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz")
     (out / "tests" / "config.json").write_text(
         json.dumps(
