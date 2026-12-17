@@ -1,0 +1,91 @@
+"""Spec-driven firmware task: test splitting, stub generation and the catalog entry."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+import yaml
+from conftest import ROOT
+
+from agent_harness_lab.benchmark.spec import Catalog
+
+SPEC_DIR = ROOT / "benchmarks/firmware/spec"
+_spec = importlib.util.spec_from_file_location("fwspec_make_task", SPEC_DIR / "tools/make_task.py")
+assert _spec and _spec.loader
+make_task = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(make_task)
+
+CPP = """#include <gtest/gtest.h>
+static int helper() { return 1; }
+
+TEST(A, one)
+{
+    EXPECT_EQ(helper(), 1);
+}
+
+TEST(A, two)
+{
+    EXPECT_EQ(1, 1);
+}
+
+TEST(B, three)
+{
+}
+"""
+
+C = """int static_helper(void);
+
+LIBPLDM_ABI_STABLE
+int encode_x(uint8_t a,
+         struct pldm_msg *msg)
+{
+    return 0;
+}
+
+LIBPLDM_ABI_DEPRECATED_UNSAFE
+int decode_y(const struct pldm_msg *msg,
+         size_t len)
+
+{
+    return 1;
+}
+
+static int helper(void)
+{
+    return 2;
+}
+"""
+
+
+def test_split_tests_keeps_the_preamble_and_every_block():
+    preamble, blocks = make_task.split_tests(CPP)
+    assert "helper()" in preamble and "TEST(" not in preamble
+    assert [n for n, _ in blocks] == ["A.one", "A.two", "B.three"]
+    assert "".join(t for _, t in blocks) == CPP[len(preamble) :]
+
+
+def test_stub_keeps_signatures_and_drops_bodies_and_helpers():
+    stub, count = make_task.make_stub(C)
+    assert count == 2
+    assert "encode_x(uint8_t a,\n" in stub and "struct pldm_msg *msg)\n{" in stub
+    assert "LIBPLDM_ABI_DEPRECATED_UNSAFE\nint decode_y" in stub  # also with a blank line before the brace
+    assert stub.count("return PLDM_ERROR;") == 2
+    assert "return 0;" not in stub and "helper" not in stub
+
+
+def test_stub_generation_refuses_an_unmatched_function():
+    with pytest.raises(SystemExit):
+        make_task.make_stub("LIBPLDM_ABI_STABLE\nvoid not_an_int(void)\n{\n}\n")
+
+
+def test_catalog_entry_and_pins():
+    meta = yaml.safe_load((SPEC_DIR / "spec.yaml").read_text())
+    assert len(meta["source"]["commit"]) == 40 and len(meta["source"]["archive_sha256"]) == 64
+    assert len(meta["spec"]["sha256"]) == 64 and meta["spec"]["version"] == "2.0.0"
+    assert len(set(meta["visible_tests"])) == len(meta["visible_tests"])
+    catalog = Catalog(ROOT / "benchmarks")
+    entry = catalog.benchmarks["firmware-spec"]
+    assert entry.domain == "bmc" and "contamination" in entry.notes.lower()
+    assert entry.profiles["quick"] == [f"ahl-fwspec-{meta['id']}"]
+    assert "firmware-spec" in [b.name for b in catalog.expand("bmc")]
+    assert Path(ROOT / entry.dataset).is_file()

@@ -1,0 +1,24 @@
+name: firmware-spec
+title: Spec-driven BMC firmware tasks (libpldm FRU codec from DMTF DSP0257)
+domain: bmc
+coverage: direct
+level: agent
+status: available
+verification: Hidden upstream unit tests of the module (gtest, meson) plus all other libpldm suites in a Harbor verifier; network closed
+dataset: configs/datasets/firmware-spec.yaml
+license: Apache-2.0 OR GPL-2.0-or-later
+notes: >-
+  Spec-driven: src/dsp/fru.c of libpldm is stubbed, the agent implements it from DMTF DSP0257 2.0.0 excerpts
+  (in the task, with attribution) and 9 of the module's 36 unit tests; the other 27 are hidden. One task.
+  Contamination risk is HIGH: libpldm and its tests are public, so a model may recall the implementation
+  rather than derive it; treat scores as an upper bound. Not the same as the history-derived firmware-bmc tasks.
+  Excludes src/dsp/fru.c and src/dsp/bios.c from any synthetic benchmark on libpldm. Tasks are generated, not
+  committed: python benchmarks/firmware/spec/tools/make_task.py --out benchmarks/firmware/generated-spec.
+profiles:
+  smoke: [ahl-fwspec-libpldm-fru]
+  quick: [ahl-fwspec-libpldm-fru]
+  full: all
+hashes:
+  smoke: sha256:51d2331fffb3df3b573f4b1da04161d4af7f29077bcac2e7cba42a80943c13b7
+  quick: sha256:51d2331fffb3df3b573f4b1da04161d4af7f29077bcac2e7cba42a80943c13b7
+  full: sha256:51d2331fffb3df3b573f4b1da04161d4af7f29077bcac2e7cba42a80943c13b7

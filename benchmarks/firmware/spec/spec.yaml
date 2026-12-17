@@ -1,0 +1,33 @@
+# Spec-driven firmware task: implement a libpldm codec module from the DMTF spec text and a few visible tests.
+id: libpldm-fru
+source:
+  repo: openbmc/libpldm
+  commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  commit_date: "2026-12-17"
+  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  license: Apache-2.0 OR GPL-2.0-or-later
+spec:
+  id: DSP0257
+  title: Platform Level Data Model (PLDM) for FRU Data Specification
+  version: 2.0.0
+  date: "2025-05-19"
+  url: https://www.dmtf.org/sites/default/files/standards/documents/DSP0257_2.0.0.pdf
+  sha256: ffe1b3b4e3229546fcb8e1595ac8939cc853ce622c6146f82f603be614d0f1a1
+  # excerpt boundaries: regexes on pdftotext -layout lines, searched after the table of contents
+  sections:
+    - {title: "10 FRU Record Table", start: '^\s+10 FRU Record Table', end: '^\s+11 FRU Data Item'}
+    - {title: "13 PLDM Commands for FRU Data, 13.1-13.4", start: '^\s+13 PLDM Commands for FRU Data', end: '^\d+\s+13\.5 ReadFRUDataItem'}
+    - {title: "Annex A 14.1-14.2 examples", start: '^\d+\s+14\.1 FRU Record Table Transfer', end: '^\d+\s+14\.3 Accessing Nested'}
+module: src/dsp/fru.c
+test_file: tests/unit/dsp/fru.cpp
+# tests of tests/unit/dsp/fru.cpp left in the image; every other test of the file is hidden
+visible_tests:
+  - GetFruRecordTableMetadata.testGoodEncodeRequest
+  - GetFruRecordTableMetadata.testGoodDecodeResponse
+  - GetFruRecordTableMetadata.testGoodEncodeResponse
+  - GetFruRecordTable.testGoodDecodeRequest
+  - GetFruRecordTable.testGoodEncodeResponse
+  - GetFruRecordTable.testGoodEncodeRequest
+  - GetFruRecordTable.testGoodDecodeResponse
+  - SetFRURecordTable.testGoodDecodeRequest
+  - GetFruRecordByOption.match
