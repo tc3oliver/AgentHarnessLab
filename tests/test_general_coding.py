@@ -24,12 +24,9 @@ def test_profiles_are_nested_and_pinned(catalog: Catalog, name: str) -> None:
     assert set(entry.hashes) == {"smoke", "quick", "full"}
 
 
-def test_the_suite_has_all_three_benchmarks(catalog: Catalog) -> None:
-    assert [b.name for b in catalog.expand("general-coding")] == [
-        "devbench",
-        "terminal-bench-2.1",
-        "swebench-multilingual",
-    ]
+def test_the_suite_keeps_the_benchmarks_that_share_a_network_mode(catalog: Catalog) -> None:
+    assert [b.name for b in catalog.expand("general-coding")] == ["devbench", "swebench-multilingual"]
+    assert [b.name for b in catalog.expand("terminal-bench-only")] == ["terminal-bench-2.1"]
 
 
 def _tasks_dir(commit: str, sub: str) -> Path | None:

@@ -21,6 +21,10 @@ uv run agentlab benchmark run --suite general-coding --profile quick \
 Use `--harness pi-reference` (Pi 1.5.2, the version the reference release used) for every baseline, so that
 results are comparable with the earlier baselines; `compare` refuses runs whose harness name or version differs.
 
+`general-coding` runs under the default `inference_only` sandbox network. Terminal-Bench tasks need an open network, so
+they are a separate suite with the same options: `--suite terminal-bench-only`. A run has one network mode, so the
+two are never mixed; scores are reported per suite.
+
 The sandbox cannot reach `localhost` (`sandbox_network` defaults to `inference_only`). If the endpoint is
 local, add `--agent-base-url http://ADDRESS_REACHABLE_FROM_THE_SANDBOX:8000/v1`.
 

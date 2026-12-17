@@ -67,6 +67,7 @@ uv run agentlab benchmark info --suite general-coding
 uv run agentlab benchmark run --suite general-coding --profile quick --model MODEL_ID \
   --base-url http://HOST:8000/v1 --harness pi-reference --mode controlled
 uv run agentlab benchmark history --suite general-coding
+# Terminal-Bench needs an open sandbox network and is its own suite: --suite terminal-bench-only
 uv run agentlab compare PAST_RUN_NAME NEW_RUN_NAME
 ```
 

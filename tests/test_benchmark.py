@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from agent_harness_lab.benchmark.build import build_config, dataset_data, harness_config, select
-from agent_harness_lab.benchmark.spec import Catalog
+from agent_harness_lab.benchmark.spec import PROFILES, Catalog
 from agent_harness_lab.cli import app
 from agent_harness_lab.core.config import DatasetConfig, EvalConfig
 from agent_harness_lab.core.manifest import BenchmarkInfo, Manifest, new_manifest
@@ -81,14 +82,48 @@ def _config(catalog: Catalog, suite: str):  # type: ignore[no-untyped-def]
     )
 
 
-def test_a_benchmark_declares_its_network_and_a_mixed_suite_is_refused(
+def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
     catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(ROOT)
     tb = _config(catalog, "terminal-bench-only")
     assert tb.runner.sandbox_network == "open" and tb.runner.declared_images
-    with pytest.raises(ConfigError, match=r"different sandbox networks.*terminal-bench-only"):
-        _config(catalog, "general-coding")
+    assert _config(catalog, "general-coding").runner.sandbox_network == "inference_only"
+    open_sel = select(catalog, "terminal-bench-only", "quick")
+    closed_sel = select(catalog, "general-coding", "quick")
+    mixed = dataclasses.replace(open_sel, included=[*closed_sel.included, *open_sel.included])
+    with pytest.raises(ConfigError, match=r"different sandbox networks.*terminal-bench-2.1"):
+        build_config(
+            mixed,
+            name="t",
+            model="m",
+            base_url="http://127.0.0.1:9/v1",
+            agent_base_url=None,
+            harnesses=["pi-reference"],
+        )
+
+    """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here, not for a user."""
+    """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here."""
+    monkeypatch.chdir(ROOT)
+    built = 0
+    for suite in sorted(catalog.suites):
+        for profile in PROFILES:
+            try:
+                selection = select(catalog, suite, profile)
+            except ConfigError as err:
+                assert "nothing to run" in str(err), f"{suite}/{profile}: {err}"  # all members planned
+                continue
+            config = build_config(
+                selection,
+                name="t",
+                model="m",
+                base_url="http://127.0.0.1:9/v1",
+                agent_base_url=None,
+                harnesses=["pi-reference"],
+            )
+            assert config.datasets, f"{suite}/{profile}"
+            built += 1
+    assert built >= 3 * len(["general-coding", "terminal-bench-only", "swebench-multilingual-only"])
 
 
 def test_catalog_rejects_a_misnamed_entry(tmp_path: Path) -> None:
