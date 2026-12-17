@@ -141,13 +141,20 @@ def run_evaluation(
                 write_reports(run_dir, manifest, results, config.report.formats)
                 manifest.write(run_dir)
         except BaseException as exc:  # record interrupts too; the exception is always re-raised
-            reason = exc.reason if isinstance(exc, Terminated) else f"{type(exc).__name__}: {exc}"
+            if held:  # a signal arrived while the run was being completed: that is how it ended
+                reason = f"terminated by {signal.Signals(held[0]).name}"
+            elif isinstance(exc, Terminated):
+                reason = exc.reason
+            else:
+                reason = f"{type(exc).__name__}: {exc}"
             with signals_ignored():  # a second signal must not cut the record short
                 _finish(manifest, results, "failed", reason)
                 try:
                     manifest.write(run_dir)
                 except OSError as write_error:  # keep the original exception, not this one
                     logger.warning("cannot record the failure of run %s: %s", config.name, write_error)
+            if held:  # not lost because another error came first; the process still ends with 128 + signal
+                os.kill(os.getpid(), held[0])
             raise
         if (
             held

@@ -187,6 +187,16 @@ if len(sys.argv) > 3 and sys.argv[3] == "reports":  # a signal right after the r
 
     experiment.write_reports = reports_then_signal
     MockRunner.run = real
+elif len(sys.argv) > 3 and sys.argv[3] == "reports-fail":  # the reports cannot be written, then a signal
+    import os, signal
+    from agent_harness_lab.core import experiment
+
+    def broken_reports(*args):
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise OSError("disk full")
+
+    experiment.write_reports = broken_reports
+    MockRunner.run = real
 elif len(sys.argv) > 3 and sys.argv[3] == "late":  # a signal while the manifest of a completed run is written
     import os, signal
     from agent_harness_lab.core.manifest import Manifest
@@ -327,3 +337,15 @@ def test_a_failed_first_manifest_write_keeps_its_own_error(
         run_evaluation(config)
     assert calls == ["running", "failed"]  # the failure was recorded as far as it could be
     assert "cannot record the failure" in caplog.text
+
+
+def test_a_signal_is_not_lost_when_completing_the_run_fails(config: EvalConfig, tmp_path: Path) -> None:
+    cfg, ready = tmp_path / "config.json", tmp_path / "ready"
+    cfg.write_text(config.model_dump_json())
+    proc = subprocess.Popen([sys.executable, "-c", _SLOW_RUN, str(cfg), str(ready), "reports-fail"])  # noqa: S603
+    try:
+        assert proc.wait(timeout=60) == 128 + signal.SIGTERM
+    finally:
+        proc.kill()
+    manifest = Manifest.read(Path(config.output_dir) / config.name)
+    assert (manifest.status, manifest.error) == ("failed", "terminated by SIGTERM")
