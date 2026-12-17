@@ -56,6 +56,14 @@ def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for n in ("init", "task-1", "task-2", "task-3", "task-4"):
         (tests / "spec" / f"{n}.spec.js").write_text("")
     (tests / "playwright.config.cjs").write_text("")
+    (tests / "test-util").mkdir()
+    (tests / "test-util" / "package.json").write_text("{}")
+    modules = tmp_path / "modules"
+    (modules / "pkg").mkdir(parents=True)
+    (modules / "pkg" / "index.js").write_text("ok")
+    (modules / ".package-lock.json").write_text("ignored")
+    (tests / "node_modules.manifest.json").write_text(json.dumps(verify.snapshot(modules)))
+    monkeypatch.setattr(verify, "MODULES", modules)
     monkeypatch.setattr(verify, "TESTS", tests)
     monkeypatch.setattr(verify, "OUT", tmp_path / "out")
     monkeypatch.setattr(verify, "PLAYWRIGHT", str(tmp_path / "pw"))
@@ -108,6 +116,68 @@ def test_missing_report_is_a_zero_not_a_crash(container: Path):
     assert reward(container) == 0.0
 
 
+def test_changed_verifier_package_zeroes_the_reward_even_if_all_specs_pass(container: Path):
+    spec_names = ("init", "task-1", "task-2", "task-3", "task-4")
+    fake_playwright(container / "pw", {f"{n}.spec.js": ["passed"] for n in spec_names})
+    (container / "modules" / "pkg" / "index.js").write_text("tampered")
+    verify.main()
+    assert reward(container) == 0.0
+    details = json.loads((container / "out" / "details.json").read_text())
+    assert details["stage"] == "tampered" and details["differences"] == ["changed pkg/index.js"]
+
+
+def test_extra_or_missing_package_files_are_detected(container: Path):
+    (container / "modules" / "pkg" / "extra.js").write_text("x")
+    assert verify.tamper_report(
+        container / "modules", json.loads((container / "tests" / "node_modules.manifest.json").read_text())
+    ) == ["extra pkg/extra.js"]
+
+
+def test_timeout_is_a_zero_not_a_crash(container: Path):
+    (container / "pw").write_text("#!/bin/sh\nsleep 5\n")
+    (container / "pw").chmod(0o755)
+    import os
+
+    os.environ["WB_VERIFY_TIMEOUT"] = "1"
+    try:
+        verify.main()
+    finally:
+        del os.environ["WB_VERIFY_TIMEOUT"]
+    assert reward(container) == 0.0
+    assert json.loads((container / "out" / "details.json").read_text())["stage"] == "timeout"
+
+
+def test_modules_are_linked_from_the_verified_tree_and_test_util_is_the_shipped_copy(container: Path):
+    verify.link_modules()
+    nm = container / "tests" / "node_modules"
+    assert (nm / "pkg").is_symlink() and not (nm / ".package-lock.json").exists()
+    assert (nm / "@web-bench" / "test-util" / "package.json").is_file()
+    assert not (nm / "@web-bench" / "test-util").is_symlink()
+
+
+def test_tree_hash_ignores_archive_compression_and_order():
+    files = {"b/y.txt": b"2", "a/x.txt": b"1"}
+    assert make_tasks.tree_hash(files) == make_tasks.tree_hash(dict(reversed(files.items())))
+    assert make_tasks.tree_hash(files) != make_tasks.tree_hash({**files, "a/x.txt": b"changed"})
+
+
+def test_extract_reads_the_same_tree_from_differently_compressed_archives():
+    import gzip
+    import io
+    import tarfile
+
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        info = tarfile.TarInfo("top/a.txt")
+        info.size = 3
+        tar.addfile(info, io.BytesIO(b"abc"))
+    plain = raw.getvalue()
+    fast = gzip.compress(plain, compresslevel=1)
+    best = gzip.compress(plain, compresslevel=9, mtime=5)
+    assert fast != best
+    assert make_tasks.extract(fast) == make_tasks.extract(best) == {"a.txt": b"abc"}
+
+
 def test_a_task_spec_without_results_is_not_passed(container: Path):
     fake_playwright(container / "pw", {"init.spec.js": ["passed"], "task-1.spec.js": ["passed"]})
     verify.main()
@@ -128,4 +198,8 @@ def test_catalog_profiles_name_projects_that_the_generator_builds():
         tasks = entry.profiles[profile]
         assert isinstance(tasks, list) and set(tasks) <= built
     assert entry.hashes.keys() == entry.profiles.keys()
+    # fixed profile rule: quick is every second project by name, smoke the first two of quick
+    ordered = [f"ahl-fe-webbench-{p}" for p in sorted(projects)]
+    assert entry.profiles["quick"] == ordered[::2]
+    assert entry.profiles["smoke"] == ordered[::2][:2]
     assert {b.name for b in Catalog(ROOT / "benchmarks").expand("all")} >= {"web-bench"}

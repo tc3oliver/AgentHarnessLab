@@ -6,23 +6,27 @@ level: agent
 status: available
 verification: Hidden upstream Playwright specs in headless Chromium inside a Harbor verifier; reward is the share of passing change-request specs
 dataset: configs/datasets/frontend.yaml
-license: Apache-2.0
+license: Apache-2.0 (repository) and CC-BY-4.0 (the published task descriptions)
 notes: >-
   Static HTML/CSS/JS projects from ByteDance Web-Bench at a pinned commit, text-only (no images in any prompt).
   Proxy protocol: all 20 change requests of a project are given at once and only the end state is tested, so
-  scores are not comparable with published Web-Bench numbers. 13 projects; framework, bundler and backend projects are not
-  included. Oracle 13/13 at 1.0 and nop 13/13 at 0.0 on Harbor 0.27.0, oracle also 1.0 with `--network none`. Tasks are generated, not committed (benchmarks/frontend/README.md).
+  scores are not comparable with published Web-Bench numbers. 13 projects; framework, bundler and backend
+  projects are not included. Quick is every second project (sorted by name) and smoke its first two: a fixed
+  rule, not chosen by results. Upstream's reference solutions are public, so contamination risk is high.
+  Tasks are generated, not committed (benchmarks/frontend/README.md). Cite Xu et al., Web-Bench,
+  arXiv:2505.07473.
 profiles:
-  smoke: [ahl-fe-webbench-calculator, ahl-fe-webbench-flex]
+  smoke: [ahl-fe-webbench-calculator, ahl-fe-webbench-color]
   quick:
     - ahl-fe-webbench-calculator
     - ahl-fe-webbench-color
     - ahl-fe-webbench-dom1
     - ahl-fe-webbench-flex
+    - ahl-fe-webbench-form
     - ahl-fe-webbench-selector
     - ahl-fe-webbench-table
   full: all
 hashes:
-  smoke: sha256:99001b9100679180f067ae0f6765f5a88a4f63fabc781a4043a3067d73bd23c8
-  quick: sha256:fa2d77eb3349aa31df9ad06bb878e40233e4dd8742c2ba66f0d4ee554deb5ae5
-  full: sha256:03e89614bfb83627b5f3c3deb6e81f66ecd6d2ae4957e169704f7402a7956a6f
+  smoke: sha256:e7493402ae27b84bcad1f9e4ae34a0d138438886cd771dad485a7a1577ffe5e4
+  quick: sha256:8513bb9f21c50253912cf6133ba0929ddd7ad989180cd6c779b7eec563324fb7
+  full: sha256:0786bb00fe7a4481b3ca43c87ce860b0eb0527b355a796d7c9ecfdfba46fca9b

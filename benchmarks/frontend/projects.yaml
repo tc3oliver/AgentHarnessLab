@@ -2,10 +2,11 @@
 source:
   repo: bytedance/web-bench
   commit: 7b31ca2b786eef120dd49ce63dd03d0c0006046d
-  archive_sha256: 2c1e63007ac8a63e71f620e7cfe66f2639fc1d902eed9a138a7bb7a7846fa28a
-  license: Apache-2.0
-playwright: 1.57.0
-serve: 14.2.4
+  tree_sha256: 9262aca69f07a0857fdefb4721d90ede88dc121a3c57af70f6dc2d11f0b3eed9
+  license: Apache-2.0  # repository; the HF dataset of the task descriptions is CC-BY-4.0, see README
+# Node packages of the verifier image are pinned by node/package-lock.json
+# Profile rule (fixed in advance, never chosen by results): the project names sorted alphabetically; quick = every
+# second one starting with the first, smoke = the first two of quick, full = all.
 projects:
   - calculator
   - calculator-files

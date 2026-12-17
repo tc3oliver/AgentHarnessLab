@@ -1,7 +1,7 @@
 """Build Harbor tasks from pinned Web-Bench projects.
 
     python make_tasks.py --out OUT_DIR            # generate (needs archive_sha256 in projects.yaml)
-    python make_tasks.py --fill-hash              # print the archive sha256 of the pinned commit
+    python make_tasks.py --fill-hash              # print the source tree sha256 of the pinned commit
 
 One task per Web-Bench project: the agent starts from the project's `src-init` and must apply the project's
 change requests (task-1 ... task-N) in order; the verifier runs the upstream Playwright specs on the final state.
@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -30,12 +33,11 @@ NODE = "node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57a
 DOCKERFILE = """\
 FROM {node}
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers NODE_PATH=/opt/wb/node_modules
-RUN mkdir -p /opt/wb && cd /opt/wb && npm init -y >/dev/null \\
- && npm i --no-audit --no-fund @playwright/test@{playwright} serve@{serve} \\
+COPY node/package.json node/package-lock.json /opt/wb/
+RUN cd /opt/wb && npm ci --ignore-scripts --no-audit --no-fund \\
  && npx playwright install --with-deps --only-shell chromium \\
  && apt-get install -y --no-install-recommends python3 \\
  && rm -rf /var/lib/apt/lists/* /root/.npm
-COPY test-util /opt/wb/node_modules/@web-bench/test-util
 COPY package.json /app/package.json
 COPY src /app/src
 WORKDIR /app
@@ -107,7 +109,7 @@ request. Follow element ids, class names, texts and positions given in a request
 JavaScript only, no build step. Do not add dependencies.
 
 Tools in the image: Node 22, Chromium and `@playwright/test` (`NODE_PATH=/opt/wb/node_modules`; browser at
-`/opt/pw-browsers`) and `serve` (`/opt/wb/node_modules/.bin/serve`), for trying your own checks.
+`/opt/pw-browsers`; do not modify them, the grader checks them) and `serve` (`/opt/wb/node_modules/.bin/serve`), for trying your own checks.
 
 ## Change requests
 
@@ -119,6 +121,37 @@ def archive(repo: str, commit: str) -> bytes:
     url = f"https://codeload.github.com/{repo}/tar.gz/{commit}"
     with urllib.request.urlopen(url, timeout=120) as r:
         return r.read()
+
+
+def extract(data: bytes) -> dict[str, bytes]:
+    """Regular files of a source archive, keyed by path without the top directory."""
+    files: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                handle = tar.extractfile(member)
+                assert handle is not None
+                files[member.name.split("/", 1)[1]] = handle.read()
+    return files
+
+
+def tree_hash(files: dict[str, bytes]) -> str:
+    """sha256 over sorted `path<TAB>sha256(content)` lines: independent of how the archive was compressed."""
+    lines = "".join(f"{p}\t{hashlib.sha256(files[p]).hexdigest()}\n" for p in sorted(files))
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def modules_manifest() -> dict[str, str]:
+    """Manifest of the pinned Node packages, from `npm ci` on the lockfile (needs npm and the registry)."""
+    spec = importlib.util.spec_from_file_location("frontend_verify", HERE / "verify.py")
+    assert spec and spec.loader
+    verify = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy(ROOT / "node" / name, tmp)
+        subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=tmp, check=True)
+        return verify.snapshot(Path(tmp) / "node_modules")
 
 
 def read_requests(raw: str, is_jsonl: bool) -> list[tuple[str, str]]:
@@ -137,22 +170,19 @@ def main() -> None:
     a = ap.parse_args()
     meta = yaml.safe_load((ROOT / "projects.yaml").read_text())
     src = meta["source"]
-    data = archive(src["repo"], src["commit"])
-    digest = hashlib.sha256(data).hexdigest()
+    files = extract(archive(src["repo"], src["commit"]))
+    digest = tree_hash(files)
     if a.fill_hash:
-        print("archive_sha256:", digest)
+        print("tree_sha256:", digest)
         return
-    if digest != src["archive_sha256"]:
-        sys.exit(f"archive sha256 mismatch: expected {src['archive_sha256']!r}, got {digest}")
+    if digest != src["tree_sha256"]:
+        sys.exit(f"source tree sha256 mismatch: expected {src['tree_sha256']!r}, got {digest}")
     if a.out is None:
         sys.exit("--out is required")
-    tar = tarfile.open(fileobj=io.BytesIO(data))  # noqa: SIM115 - closed with the process, members read lazily
-    prefix = tar.getnames()[0].split("/")[0] + "/"
-    files = {m.name[len(prefix) :]: m for m in tar.getmembers() if m.isfile()}
+    manifest = json.dumps(modules_manifest(), indent=0, sort_keys=True) + "\n"
 
     def read(path: str) -> bytes:
-        with tar.extractfile(files[path]) as f:  # type: ignore[union-attr]
-            return f.read()
+        return files[path]
 
     def under(directory: str) -> list[str]:
         return sorted(p for p in files if p.startswith(directory + "/"))
@@ -180,7 +210,9 @@ def main() -> None:
             sys.exit(f"{project}: no spec for {missing or 'any request'}")
 
         put(out / "environment" / "src", f"{pdir}/src-init", f"{pdir}/src-init")
-        put(out / "environment" / "test-util", "libraries/test-util", "libraries/test-util")
+        put(out / "tests" / "test-util", "libraries/test-util", "libraries/test-util")
+        (out / "tests" / "node_modules.manifest.json").write_text(manifest)
+        shutil.copytree(ROOT / "node", out / "environment" / "node")
         put(out / "solution" / "src", f"{pdir}/src", f"{pdir}/src")
         put(out / "tests" / "spec", f"{pdir}/test", f"{pdir}/test")
         (out / "tests" / "UPSTREAM_LICENSE").write_bytes(read("LICENSE.md"))
@@ -199,9 +231,7 @@ def main() -> None:
         (out / "solution" / "solve.sh").write_text(
             '#!/bin/bash\nset -e\nrm -rf /app/src\ncp -r "$(dirname "$0")/src" /app/src\n'
         )
-        (out / "environment" / "Dockerfile").write_text(
-            DOCKERFILE.format(node=NODE, playwright=meta["playwright"], serve=meta["serve"])
-        )
+        (out / "environment" / "Dockerfile").write_text(DOCKERFILE.format(node=NODE))
         numbered = "\n\n".join(f"### {i + 1}\n\n{text}" for i, (_, text) in enumerate(requests))
         (out / "instruction.md").write_text(INSTRUCTION.format(project=project, requests=numbered))
         (out / "task.toml").write_text(

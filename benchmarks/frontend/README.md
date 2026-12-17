@@ -37,10 +37,43 @@ Upstream data is downloaded at generation time and checked against the sha256; i
 holds the starting `src` only: tests, the reference solution and the upstream licence live in `tests/` and
 `solution/`, which the agent does not see.
 
+## Licence, attribution, contamination
+
+- The upstream repository is Apache-2.0 (copy in each task's `tests/UPSTREAM_LICENSE`). The published task
+  descriptions (Hugging Face dataset `bytedance-research/Web-Bench`) are CC-BY-4.0. Both are attributed here:
+  Xu, Mao, Guan, Feng, "Web-Bench: A LLM Code Benchmark Based on Web Standards and Frameworks", arXiv:2505.07473
+  (2025), https://github.com/bytedance/web-bench.
+- Contamination risk is high: upstream's reference solutions (`projects/*/src`) and the tests are public.
+- Profiles follow a fixed rule, not results: project names sorted alphabetically; quick = every second one from the
+  first, smoke = the first two of quick, full = all.
+
 ## Image
 
-`node:22-bookworm-slim` (digest-pinned), `@playwright/test` 1.57.0, `serve` 14.2.4, Chromium headless shell and python3 (for the verifier)
+`node:22-bookworm-slim` (digest-pinned), Node packages from the committed `node/package-lock.json` (`npm ci`:
+`@playwright/test` 1.57.0, `serve` 14.2.4), Chromium headless shell (the build Playwright 1.57.0 pins) and python3 (for
+the verifier)
 (about 1.2 GB per image, layers shared across the tasks). Tasks use `cpus = 2`, 4 GB memory, no GPU.
+
+## Grader integrity and what is not covered
+
+The agent runs as root in the same container, so the verifier cannot assume the image is untouched. Before running,
+`tests/verify.py` compares every file of `/opt/wb/node_modules` with `tests/node_modules.manifest.json` (built by
+the generator from `npm ci` on the lockfile) and gives reward 0 on any difference; `@web-bench/test-util` is
+shipped in `tests/` and copied in, never read from the image; a timeout is reward 0. Control: an edited Playwright
+`expect` implementation scores 0.
+
+Not covered (residual weaknesses): the Node binary, system libraries and the Chromium binary in the image, and
+python3 itself can still be altered; the agent can also leave processes running. The check is a guard against
+casual tampering, not a sandbox.
+
+## Reproducibility
+
+Pinned: source tree (`tree_sha256` over sorted path and content, independent of archive compression), base image
+digest, npm packages by lockfile, Chromium by the Playwright version. Not pinned: apt packages (Playwright system
+libraries and python3 come from the base image's current Debian mirrors) and npm registry availability. The
+generator needs `npm` and the registry (for the verifier manifest); regenerate and compare `agentlab benchmark pin`
+output to check a checkout. There is no `agentlab benchmark prepare` step: that mechanism clones a repository and
+runs a generator per task spec, and this generator downloads an archive instead.
 
 ## Not included
 
