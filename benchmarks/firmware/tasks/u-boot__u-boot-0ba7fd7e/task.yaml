@@ -1,0 +1,46 @@
+id: u-boot__u-boot-0ba7fd7e
+stack: uboot-sandbox
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: medium
+source:
+  repo: u-boot/u-boot
+  base_commit: 32ebe922e574a733d01c3f106fa77d9176bfecad
+  gold_commit: 0ba7fd7e9092c6d219b269210ae87a7b54eb0b06
+  archive_sha256: c1a9a106e5ce7d828037e8dfb6edec44851a628bbeb0c5ee776a84dad915df73
+  author_date: '2026-10-15'
+  license: GPL-2.0-or-later
+  series:
+    evidence: 'Merge commit 0ddc8d91d3f97e22ae636359a6848382783a2bad (Merge patch
+      series "virtio: Fix virtqueue teardown and probe cleanup"); `git log 0ddc8d91d3f97e22ae636359a6848382783a2bad^1..0ddc8d91d3f97e22ae636359a6848382783a2bad^2`
+      lists exactly these eight commits. Supporting: one author, author dates one
+      second apart. base_commit = `git rev-parse bf6310133^` = 32ebe922e574a733d01c3f106fa77d9176bfecad.'
+    merge_commit: 0ddc8d91d3f97e22ae636359a6848382783a2bad
+    link: https://lore.kernel.org/r/20261015111328.1269775-1-bin.meng@processmission.com
+    commits:
+    - bf63101333311a42d5d77d415d2ddb2901458d42
+    - 8c622c79b802d32b94abc32c5c83966d97c0b187
+    - 4a8e9fcb28b602c565fb75d173db338b49b863e9
+    - 9ed51fad740a121e3be7165a9b53053190b1c64f
+    - 3b342531012b304444d681e354136cbec9be70d8
+    - a1804316c43fcb75349f12d29280ea75bf4ad345
+    - d9271bc030eb524216b59236ab34c000a706d89c
+    - 0ba7fd7e9092c6d219b269210ae87a7b54eb0b06
+submodules: []
+test_paths:
+- ^test/
+- ^include/test/
+tests:
+  runner: uboot-ut
+  dsc: []
+  fail_to_pass:
+  - dm::virtio_remove
+  ut_commands:
+  - dm
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

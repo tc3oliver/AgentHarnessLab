@@ -237,7 +237,7 @@ the two test binaries the commit changes (`fw_config-test`, 8 cases; `coreboot_t
 discriminating cases are the eight `fw_config-test` ones. The statement gives the behaviour and the names the tests
 use; the four mainboard edits, the libpayload copy of the structure and the field position are not graded.
 
-Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, final head, `dirty: false`), oracle x3
+Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, run on commit `f387e38`, `dirty: false`), oracle x3
 stable at 65-73 s per run.
 
 Tamper control, two methods:
@@ -258,3 +258,26 @@ Tamper control, two methods:
 | U-Boot `9ab7163710d39` (interconnect DM tests) | The commit adds test infrastructure (a sandbox driver, device-tree nodes, defconfig options) and the tests for it; there is no product-code fix to ask for. |
 | U-Boot `3b748d780a3` (sandbox SPI EEPROM emulator and test) | Same shape: the source part is a sandbox emulator added together with its test. |
 | U-Boot `f252d228be2b` (FIT signing of config image references) | The test is a Python vboot test (`test/py`), not a `ut` suite; it needs mkimage, openssl and a pytest run, which the U-Boot verifier does not run. |
+
+## Series tasks (method B)
+
+A series task takes the base from the parent of the first commit of a series and the gold from the whole series: the
+source and configuration changes become `gold.patch`, the series' test changes become the hidden `test.patch`. The
+fail-to-pass cases are those that fail with the base source plus the series' enabling configuration and pass with
+the full gold. The series is recorded in `task.yaml` under `source.series`.
+
+| Task | Series | F2P / P2P | Evidence it is one series |
+| --- | --- | --- | --- |
+| `u-boot__u-boot-f3c13366` | `51abacb8d` (binop validation and heap overrun), `2b4cf320c` (tests), `8c16a9aa2` (docs), `f3c133668` (enable binop in sandbox); full ids in `task.yaml` | 5 / 16 | Merge commit `709a97a05df66e394f40d249105d0baade46f107` ("Merge tag 'efi-2027-01-rc2'", a custodian pull request) lists the four commits; `git log 51abacb8d^..f3c133668` contains only them. Supporting: one author, consecutive commits, the test commit refers to the previous commit. |
+| `u-boot__u-boot-0ba7fd7e` | `bf6310133` ... `0ba7fd7e9`, eight commits (virtio queue release and transport fixes, MAINTAINERS, test); full ids in `task.yaml` | 1 / 568 | Merge commit `0ddc8d91d3f97e22ae636359a6848382783a2bad` ("Merge patch series \"virtio: Fix virtqueue teardown and probe cleanup\"", Link: https://lore.kernel.org/r/20261015111328.1269775-1-bin.meng@processmission.com); `git log 0ddc8d91d^1..0ddc8d91d^2` lists exactly these eight. F2P `dm::virtio_remove` fails at base plus the tests and passes at gold. |
+
+For `f3c13366` the command is not built in `sandbox_defconfig` at base, so at base plus the tests none of the seven
+binop tests exists. With only the defconfig change applied (command built, old source) five of them fail
+(`binop_env`, `binop_invalid`, `binop_overrun`, `binop_print`, `binop_short`) and two pass (`binop_ops`,
+`binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
+error-message formats and the output layout, because the tests compare them.
+
+Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on `d565e28` (`bios-edk2-runs27`, `dirty: false`, status completed; the current head differs from it only in README lines). Oracle x3 stable (`runs24-s*`, made on the tree that became `da20381`, before the statement edits that `d565e28` added, which did not touch the verifier or the tests): 193-195 s per run for 5 tasks, against 144-164 s per run for the earlier 4 tasks (`runs22-s*`); the difference is the added virtio task (its build and a full `dm` suite run); I did not time it separately. Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
+`tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
+on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
+scores 0.0 with real test output.
