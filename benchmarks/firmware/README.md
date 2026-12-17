@@ -258,3 +258,26 @@ Tamper control, two methods:
 | U-Boot `9ab7163710d39` (interconnect DM tests) | The commit adds test infrastructure (a sandbox driver, device-tree nodes, defconfig options) and the tests for it; there is no product-code fix to ask for. |
 | U-Boot `3b748d780a3` (sandbox SPI EEPROM emulator and test) | Same shape: the source part is a sandbox emulator added together with its test. |
 | U-Boot `f252d228be2b` (FIT signing of config image references) | The test is a Python vboot test (`test/py`), not a `ut` suite; it needs mkimage, openssl and a pytest run, which the U-Boot verifier does not run. |
+
+## Series tasks (method B)
+
+A series task takes the base from the parent of the first commit of a series and the gold from the whole series: the
+source and configuration changes become `gold.patch`, the series' test changes become the hidden `test.patch`. The
+fail-to-pass cases are those that fail with the base source plus the series' enabling configuration and pass with
+the full gold. The series is recorded in `task.yaml` under `source.series`.
+
+| Task | Series | F2P / P2P | Evidence it is one series |
+| --- | --- | --- | --- |
+| `u-boot__u-boot-f3c13366` | `51abacb8d` (binop validation and heap overrun), `2b4cf320c` (tests), `8c16a9aa2` (docs), `f3c133668` (enable binop in sandbox) | 5 / 16 | four consecutive commits by one author with no other commit between them; the test commit says the overrun was fixed "in the previous commit"; the config commit says it builds the binop tests. The external series id (Message-Id, patchwork) could not be retrieved: lore.kernel.org answered 403 and patchwork 502 from this host. |
+
+For `f3c13366` the command is not built in `sandbox_defconfig` at base, so at base plus the tests none of the seven
+binop tests exists. With only the defconfig change applied (command built, old source) five of them fail
+(`binop_env`, `binop_invalid`, `binop_overrun`, `binop_print`, `binop_short`) and two pass (`binop_ops`,
+`binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
+error-message formats and the output layout, because the tests compare them.
+
+Controls on the dataset (4 U-Boot tasks, `bios-edk2-runs22`): oracle 4/4, nop 0/4, oracle x3 stable (144-164 s per
+run). Offline: the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
+`tools/tamper_gold.sh` on `test/cmd/binop.c` with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
+on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
+scores 0.0 with real test output.
