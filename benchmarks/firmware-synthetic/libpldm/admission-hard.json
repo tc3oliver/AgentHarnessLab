@@ -1,0 +1,274 @@
+[
+ {
+  "id": "synth-libpldm-hard-20f9cc8b",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_rw_file_by_type_req",
+   "src/oem/ibm/file_io.c::decode_rw_file_by_type_resp",
+   "src/oem/ibm/file_io.c::encode_rw_file_by_type_req",
+   "src/oem/ibm/file_io.c::encode_rw_file_by_type_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-530e7ded",
+  "targets": [
+   "src/dsp/base.c::decode_get_version_req",
+   "src/dsp/base.c::decode_get_version_resp",
+   "src/dsp/base.c::encode_get_version_req",
+   "src/dsp/base.c::encode_get_version_resp"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/base"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-211d9333",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_read_file_req",
+   "src/oem/ibm/file_io.c::decode_read_file_resp",
+   "src/oem/ibm/file_io.c::encode_read_file_req",
+   "src/oem/ibm/file_io.c::encode_read_file_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-e6b3dce4",
+  "targets": [
+   "src/dsp/base.c::decode_pldm_base_multipart_send_req",
+   "src/dsp/base.c::decode_pldm_base_multipart_send_resp",
+   "src/dsp/base.c::encode_pldm_base_multipart_send_req",
+   "src/dsp/base.c::encode_pldm_base_multipart_send_resp"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/base"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-4d488bb7",
+  "targets": [
+   "src/dsp/platform.c::decode_get_state_sensor_readings_req",
+   "src/dsp/platform.c::decode_get_state_sensor_readings_resp",
+   "src/dsp/platform.c::encode_get_state_sensor_readings_req",
+   "src/dsp/platform.c::encode_get_state_sensor_readings_resp"
+  ],
+  "files": [
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/platform"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-7a8fa2eb",
+  "targets": [
+   "src/dsp/platform.c::decode_set_event_receiver_req",
+   "src/dsp/platform.c::decode_set_event_receiver_resp",
+   "src/dsp/platform.c::encode_set_event_receiver_req",
+   "src/dsp/platform.c::encode_set_event_receiver_resp"
+  ],
+  "files": [
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/platform"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-103da5e3",
+  "targets": [
+   "src/dsp/platform.c::decode_get_state_effecter_states_req",
+   "src/dsp/platform.c::decode_get_state_effecter_states_resp",
+   "src/dsp/platform.c::encode_get_state_effecter_states_req",
+   "src/dsp/platform.c::encode_get_state_effecter_states_resp"
+  ],
+  "files": [
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/platform"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-5358102b",
+  "targets": [
+   "src/dsp/file.c::decode_pldm_file_df_heartbeat_req",
+   "src/dsp/file.c::decode_pldm_file_df_heartbeat_resp",
+   "src/dsp/file.c::encode_pldm_file_df_heartbeat_req",
+   "src/dsp/file.c::encode_pldm_file_df_heartbeat_resp"
+  ],
+  "files": [
+   "src/dsp/file.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/file"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-23c746eb",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_write_file_req",
+   "src/oem/ibm/file_io.c::decode_write_file_resp",
+   "src/oem/ibm/file_io.c::encode_write_file_req",
+   "src/oem/ibm/file_io.c::encode_write_file_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-fbdc74e8",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_rw_file_by_type_memory_req",
+   "src/oem/ibm/file_io.c::decode_rw_file_by_type_memory_resp",
+   "src/oem/ibm/file_io.c::encode_rw_file_by_type_memory_req",
+   "src/oem/ibm/file_io.c::encode_rw_file_by_type_memory_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-43d95787",
+  "targets": [
+   "src/dsp/base.c::decode_get_commands_req",
+   "src/dsp/base.c::decode_get_commands_resp",
+   "src/dsp/base.c::encode_get_commands_req",
+   "src/dsp/base.c::encode_get_commands_resp"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/base"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-0bf9fad8",
+  "targets": [
+   "src/dsp/platform.c::decode_platform_event_message_req",
+   "src/dsp/platform.c::decode_platform_event_message_resp",
+   "src/dsp/platform.c::encode_platform_event_message_req",
+   "src/dsp/platform.c::encode_platform_event_message_resp"
+  ],
+  "files": [
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/platform"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-9698011a",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_rw_file_memory_req",
+   "src/oem/ibm/file_io.c::decode_rw_file_memory_resp",
+   "src/oem/ibm/file_io.c::encode_rw_file_memory_req",
+   "src/oem/ibm/file_io.c::encode_rw_file_memory_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-c31e3580",
+  "targets": [
+   "src/dsp/platform.c::decode_pldm_platform_set_numeric_effecter_enable_req",
+   "src/dsp/platform.c::decode_pldm_platform_set_numeric_effecter_enable_resp",
+   "src/dsp/platform.c::encode_pldm_platform_set_numeric_effecter_enable_req",
+   "src/dsp/platform.c::encode_pldm_platform_set_numeric_effecter_enable_resp"
+  ],
+  "files": [
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "dsp/platform"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-021c4dd7",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_new_file_with_metadata_req",
+   "src/oem/ibm/file_io.c::decode_new_file_with_metadata_resp",
+   "src/oem/ibm/file_io.c::encode_new_file_with_metadata_req",
+   "src/oem/ibm/file_io.c::encode_new_file_with_metadata_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-hard-11282f0f",
+  "targets": [
+   "src/oem/ibm/file_io.c::decode_get_file_table_req",
+   "src/oem/ibm/file_io.c::decode_get_file_table_resp",
+   "src/oem/ibm/file_io.c::encode_get_file_table_req",
+   "src/oem/ibm/file_io.c::encode_get_file_table_resp"
+  ],
+  "files": [
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "hard",
+  "binaries": [
+   "oem/ibm/fileio"
+  ]
+ }
+]

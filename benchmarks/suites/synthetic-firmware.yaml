@@ -1,0 +1,4 @@
+name: synthetic-firmware
+version: 1
+description: Synthetic firmware benchmarks (code removed from real repositories). Never part of `firmware`; scores are reported apart.
+members: [firmware-synthetic-libpldm]

@@ -56,6 +56,9 @@ class BenchmarkEntry(Strict):
     """Path of a dataset config (configs/datasets/*.yaml); required when available."""
     license: str | None = None
     notes: str = ""
+    synthetic: bool = False
+    """The tasks are made from real code by a fixed rule (for example by removing function bodies), not taken
+    from upstream history. Reports label such a run, and its scores are not mixed with real-task scores."""
     profiles: dict[Profile, list[str] | Literal["all"]] = Field(default_factory=dict)
     """Pinned task names per profile. `all` means the dataset config's whole task list. A profile that is
     not listed is not offered by this benchmark."""
