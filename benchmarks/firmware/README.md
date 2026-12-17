@@ -198,21 +198,30 @@ a hidden test would have to be written by us; skipped.
 
 ### Hash history of `firmware-coreboot` and `firmware-uboot`
 
-The baseline used coreboot `5035432d00b78a0ff39dace3c579a554aa1bf84782da3fdf41fd1503626b1177` and U-Boot
-`5ebc6bbab7766650e1f710360c988af940ba0c45b4b254fcacfbada28d9afa7e`, made before the generator was independent of
-the clone. coreboot changed once, to `0aad5375...`, for the same reasons as `firmware-bios` (full blob ids in the
-patches; no user or system git configuration) plus `config.json` carrying `ut_commands` only for U-Boot. U-Boot
-changed twice: to `ea14ff51...` for those reasons, then to `466fb8fb...` (quick and full) because `verify_uboot.py`,
-which is copied into every U-Boot task, now reads `ut_commands` with a default. Task sources, statements and test
-content did not change.
+The baseline used coreboot `sha256:5035432d00b78a0ff39dace3c579a554aa1bf84782da3fdf41fd1503626b1177` and U-Boot
+`sha256:5ebc6bbab7766650e1f710360c988af940ba0c45b4b254fcacfbada28d9afa7e`, made before the generator was independent
+of the clone. Current pins (full profile):
 
-### Control results on the final tip
+- `firmware-coreboot` (current): `sha256:0aad5375e450de6bcbdf96d6382aa1c001746a8e976976bc63bbcb2d6530d23f`, for the
+  same reasons as `firmware-bios` (full blob ids in the patches; no user or system git configuration) plus
+  `config.json` carrying `ut_commands` only for U-Boot.
+- `firmware-uboot` (current): `sha256:466fb8fbcfa61bbcac00a05939ae61fd0c70ee67e91c4e56bec62dd3552b649c`. It changed twice:
+  to `sha256:ea14ff51643f8b649dc0af43baea0775bd7cebced49b866c7842908b72668809` for those reasons, then to the current
+  value because `verify_uboot.py`, which is copied into every U-Boot task, now reads `ut_commands` with a default.
+  The smoke and quick pins moved the same way.
 
-Run on the commit that holds the pins (manifests `dirty: false`, Harbor 0.27.0, no model):
+Other pins pushed during review (intermediate states) are not listed. Task sources, statements and test content did
+not change.
 
-| Check | EDK II (8) | coreboot (4) | U-Boot (3) |
+### Control results
+
+Harbor 0.27.0, no model, manifests `dirty: false`. Run directories are under `bios-edk2-*` in the experiments root.
+
+| Check | EDK II (8) | coreboot (4, on #81) | U-Boot (3) |
 | --- | --- | --- | --- |
-| oracle | 8/8 | 4/4 | 3/3 |
-| nop | 0/8 | 0/4 | 0/3 |
-| tamper control (`tools/tamper_control.sh`, emptied tests, `#error` in framework headers) | 0.0 on 7 of 8 with real test output; `c7b27944` stops at `build_failed` (its tests need a new API), so its 0 does not exercise the restore logic and is not counted as a passed tamper check | 0.0 on all, tests ran | 0.0 on all, tests ran |
+| oracle | 8/8 (`runs16`, commit `beb88fa`) | 4/4 (`runs16`, `beb88fa`) | 3/3 (`runs19`, `65406c9`) |
+| nop | 0/8 (`runs16`, `beb88fa`) | 0/4 (`runs16`, `beb88fa`) | 0/3 (`runs19`, `65406c9`) |
+| tamper control (`tools/tamper_control.sh`: emptied tests, `#error` in framework headers) | 0.0 on 7 of 8 with real test output; `c7b27944` stops at `build_failed` (its tests need a new API), so its 0 does not exercise the restore logic and is not counted as a passed tamper check | 0.0 on all 4, tests ran (`beb88fa` verifier) | 0.0 on all 3, tests ran (`65406c9` verifier) |
 | mutation control (`tools/mutation_control.sh`) | not run | `ef8bad34`, `078a5a0e` | `c1958b5f` |
+
+(`beb88fa` and `65406c9` are the commits the runs were made on; later rebases of the same content changed the hashes.)
