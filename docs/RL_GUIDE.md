@@ -317,6 +317,45 @@ to Qwen4-35B-A3B (a mixture of experts with 3B active parameters, 10 sparse-atte
   own dilation. Its n-gram context (2 previous ids) at the first tokens of a segment still comes from the neighbouring segment of the packed row;
   `Stats` counts these tokens and the trainer logs the count.
 
+## RFT data
+
+`scripts/rl/rft/rft_data.py` turns solved Pi trajectories into the dataset of a rejection-sampling fine-tuning (RFT) arm: token ids of the whole
+chat as the engine saw it, with a mask that is 1 only on the model's own tokens. It needs no GPU and no network; `verify` and `check` need
+`transformers` and the model's tokenizer (the trainer image has both). The rule is Amendment 20 (b) of `docs/plans/swe-grpo-run1.md`
+(`--profile qwen4`, the default); `--profile rft1` is the Qwen3.8 variant (`enable_thinking` off, completion tolerance -1 to 2, none of the
+filters added in Amendment 20).
+
+Input is a directory of Harbor trial directories and a `manifest.tsv` (trial, task, source, model_calls, prompt_tokens, completion_tokens, trajectory_sha256).
+Every path, task list and model directory is an argument; nothing is read from the environment.
+
+```bash
+rft_data.py select --transcripts TRIALS --out candidates.jsonl --report candidates_report.json \
+    --exclude final-evaluation=eval_ids.txt --exclude dev=dev_ids.txt --exclude-repo SOME_REPO --allowed training_ids.txt \
+    [--ledger "attempt 2=run2/rollouts.jsonl" --ledger-tasks staged/index.json]
+rft_data.py verify --model-dir MODEL --transcripts TRIALS --candidates candidates.jsonl --out verified.jsonl --workers 8 --trust-remote-code
+rft_data.py build  --verified verified.jsonl --report candidates_report.json --out-dir out   # rft_data.jsonl, rft_selection.json
+rft_data.py check  --data out/rft_data.jsonl --report candidates_report.json --model-dir MODEL --trust-remote-code
+```
+
+- **select** keeps a trajectory if the reward is 1 and valid, there is no `forbidden` or `suspicious` flag, the agent had no exception other than a
+  timeout after a graded pass, no model call ended in an error, there is no compaction step, and (when a ledger is given) its ledger row, matched by task
+  and finish time, is `graded`. A task in an exclusion list (one id per line; ids are compared after dropping the prefix and turning `.` into `-`),
+  a repository named by `--exclude-repo` or a task outside `--allowed` is rejected, and the manifest's tasks that are in an exclusion list are reported (that list is expected to be non-empty). Profile `qwen4` refuses to run without `--exclude` or `--allowed`. What must be empty is the overlap of the *selection* with the exclusion lists: `build` and `check` stop with an error if a dataset task is in them.
+- **verify** re-renders each Pi session (system prompt and tool schemas are in the session log) with the chat template and the switch the engine
+  served, and checks every assistant turn: the prompt has the engine's exact input token count, the completion's count differs from the engine's by at most 2,
+  and every render is a prefix of the last, so one sequence carries the trajectory. `--drop-synthetic-tail` (sensitivity only) removes the message the
+  proxy writes when its budget ends, which has no usage and is not a model sample.
+- **build** keeps at most `--cap` (4) trajectories per task, fewest model calls first, then fewest tokens, none above `--max-tokens` (32768), writes
+  `rft_data.jsonl` (`input_ids`, `completion_mask`, `trained_spans`, the trial and its source) and `rft_selection.json` (per-task counts, source split,
+  rejection reasons with counts, per-turn exactness, the sha1 of the dataset). It exits 2 below the floor (100 trajectories, 30 tasks by default).
+  Rows are in task order, so the same input gives the same file byte for byte.
+- **check** reads the dataset again without rendering it: masks hold only 0 and 1 and equal their spans, every row has a span, each span ends in the stop token, the first token is never trained, no row is over `--max-tokens`, no task is in the exclusion lists of the `select` report. It does not repeat the re-tokenisation check; `build` also stops if `verify` ran with another `--profile` than `select`.
+
+The repo build reproduces the q4-rft1 dataset row for row (147 rows, 48 tasks; the sha1 of the sorted rows matches, `7a489909...`); the file order differs from the one used for training, so a retrain shuffles differently.
+
+`tests/test_rft_data.py` covers the selection order and cap, the filters and exclusions, the span and mask logic and the prefix and tolerance
+checks with a toy chat template; the real tokenizer path is exercised only when run on data.
+
 ## RFT training
 
 `scripts/rl/rft/train_rft.py` fine-tunes a LoRA on selected solved trajectories (rejection-sampling fine-tuning, supervised, no rollouts), one GPU in the
@@ -353,7 +392,7 @@ seed 0, wall limit 10,800 s (`LR`, `EPOCHS`, `BATCH`, `MAX_TOKENS`, `WARMUP`, `S
 `tests/test_selection.py` (sampling, hashing, split checks, band rule, staging and its refusals, the command line, on small fixtures),
 `tests/test_grpo_plan.py` (reward, pre-registered values, the stop rules including time and the no-verdict ledger, the container scripts compile
 and import only names that exist, the shell scripts parse and keep the safeguards, the S0 gate and the engine checks), `tests/test_serve_args.py` (the env server's bind address and
-the refused options, the egress probe against a local server), `tests/test_images.py` (staging with `allowed_hosts`). Dry runs on the real data (no
+the refused options, the egress probe against a local server), `tests/test_images.py` (staging with `allowed_hosts`), `tests/test_rft_data.py` (the RFT data pipeline on toy sessions). Dry runs on the real data (no
 model): the validation selections and dataset configs, the two pools, and `stage` of both pools (140 tasks, 17 MB, after the amendment of the plans) all work.
 Config validity of `AsyncGRPOConfig(**Run1().trl_args())` was checked inside the trainer image on CPU. Everything that needs a
 GPU, vLLM or a sandbox running a rollout is untested.
