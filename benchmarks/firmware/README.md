@@ -276,7 +276,7 @@ binop tests exists. With only the defconfig change applied (command built, old s
 `binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
 error-message formats and the output layout, because the tests compare them.
 
-Controls on the dataset (4 U-Boot tasks, `bios-edk2-runs22`): oracle 4/4, nop 0/4, oracle x3 stable (144-164 s per
+Controls on the dataset (4 U-Boot tasks): oracle 4/4 and nop 0/4 on the final head (`bios-edk2-runs23`, commit `4796e34`, `dirty: false`); oracle x3 stable (`runs22-s*`) (144-164 s per
 run). Offline: the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
 `tools/tamper_gold.sh` on `test/cmd/binop.c` with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
 on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
