@@ -195,3 +195,22 @@ a hidden test would have to be written by us; skipped.
 - coreboot tasks beyond `tests/` unit tests (for example the AMD openSIL tests need vendor sources that are not in
   the archive).
 - Fix-and-test pairs in edk2 BaseLib, PE/COFF, FV and variable code, as upstream adds host tests there.
+
+### Hash history of `firmware-coreboot` and `firmware-uboot`
+
+First pins, coreboot `5035432d...1177` and U-Boot `5ebc6bba...fa7e`, were made before the generator was
+independent of the clone. They changed to coreboot `0aad5375...` and U-Boot `ea14ff51...` for the same reasons as
+`firmware-bios` (full blob ids in the patches; no user or system git configuration), plus: `config.json` now
+carries `ut_commands` only for U-Boot, so the coreboot config bytes no longer hold an empty key. Task sources,
+statements and test content did not change.
+
+### Control results on the final tip
+
+Run on the commit that holds the pins (manifests `dirty: false`, Harbor 0.27.0, no model):
+
+| Check | EDK II (8) | coreboot (4) | U-Boot (3) |
+| --- | --- | --- | --- |
+| oracle | 8/8 | 4/4 | 3/3 |
+| nop | 0/8 | 0/4 | 0/3 |
+| tamper control (`tools/tamper_control.sh`, emptied tests, `#error` in framework headers) | 0.0 on all, tests really ran; `c7b27944` stops at `build_failed` | 0.0 on all, tests ran | 0.0 on all, tests ran |
+| mutation control (`tools/mutation_control.sh`) | not run | `ef8bad34`, `078a5a0e` | `c1958b5f` |
