@@ -368,24 +368,31 @@ tests that need mbedTLS or a HAL still fail to build and are rejected. The verif
 Resources per trial: 4 CPUs, 12 GiB; a trial takes about 15 to 60 s to verify, and with `n_concurrent: 4` the ten
 tasks of the first version took about 155 s.
 
-**Controls** (Harbor 0.27.0, no model, `n_concurrent: 4`, commit `42d267e`, `dirty: false` on every run):
+**Controls** (Harbor 0.27.0, no model, `n_concurrent: 4`, commit `07ead06`, `dirty: false` on every run, 20 tasks):
 
 | Run | Result |
 |---|---|
-| oracle | 10/10 (`bios-edk2-zfin-o1`), 10/10 (`o2`), 10/10 (`o3`); 154-156 s per run |
-| nop | 0/10 (`bios-edk2-zfin-nop1`) |
-The controls ran on `42d267e`; later commits only add the pinned hashes to the catalog entry and change this README.
-Offline: each task's verifier, run with `docker run --network none` on the gold tree, scores 1.0 (10/10). Tamper:
-`tools/tamper_gold.sh` on the main test file of each task with an emptied file and with an exit-0 stand-in scores
-1.0 on the gold tree (10/10; the restored test ran), and the same stand-in on the unpatched tree scores 0.0 (10/10).
-Twister and ztest tampering (deleting `scripts/twister`, overwriting `subsys/testsuite/ztest/src/ztest.c` and
-`include/zephyr/ztest_test.h`) on the unpatched `670f6ff3` tree is restored and scores 0.0 at stage `graded`.
-Wrong-fix mutation on `15da895c` (the gold patch plus clearing the buffer flags of every CQE) scores 0.0
-(4 fail-to-pass and 8 pass-to-pass cases fail), so pass-to-pass does reach the verdict. Reproduce with
-`tools/mutation_control.sh` and `tools/tamper_gold.sh` (`FW_CPUS=4`).
+| oracle | 20/20 (`bios-edk2-zfin2-o1`, 300 s), 20/20 (`o2`, 304 s), 20/20 (`o3`, 308 s) |
+| nop | 0/20 (`bios-edk2-zfin2-nop1`, 383 s including the image builds) |
 
-Two fresh clones of `6f3fa15` ran `agentlab benchmark prepare --suite bios`; all four benchmarks (EDK II, coreboot,
-U-Boot, Zephyr) matched their pinned hashes in both.
+The first version of this benchmark (ten tasks, commit `42d267e`, `bios-edk2-zfin-*`) gave oracle 10/10 three times
+(154-156 s) and nop 0/10. A still earlier run (`zruns1`, `28ff5a5`) scored 0.0 for every task because the generated
+`tests/verify.py` was an empty file; that run is not a result.
+
+The controls ran on `07ead06`; later commits only change this README. Offline: each task's verifier, run with
+`docker run --network none` on the gold tree, scores 1.0 (20/20). Tamper: `tools/tamper_gold.sh` on the main test
+file of each task with an emptied file and with an exit-0 stand-in scores 1.0 on the gold tree (20/20; the restored
+test ran), and the same stand-in on the unpatched tree scores 0.0 (20/20). Twister and ztest tampering (deleting
+`scripts/twister`, overwriting `subsys/testsuite/ztest/src/ztest.c` and `include/zephyr/ztest_test.h`) on the
+unpatched `670f6ff3` tree is restored and scores 0.0 at stage `graded`. Wrong-fix mutations score 0.0 through
+pass-to-pass: `15da895c` (the gold patch plus clearing the buffer flags of every CQE; 4 fail-to-pass and 8
+pass-to-pass cases fail), `a08e6b95` (the gold patch plus `k_sem_give()` no longer waking pollers; 2 and 4) and
+`9d0ef3cb` (the gold patch plus rejecting every padded frame; 0 fail-to-pass and 5 pass-to-pass fail). Reproduce
+with `tools/mutation_control.sh` and `tools/tamper_gold.sh` (`FW_CPUS=4`). Per-task verify times were not recorded
+separately; the whole 20-task oracle run takes about 5 minutes.
+
+Two fresh clones of the final head ran `agentlab benchmark prepare --suite bios`; all four benchmarks (EDK II,
+coreboot, U-Boot, Zephyr) matched their pinned hashes in both (see the PR for the head).
 
 Residual risks: the candidates are all recent, so the set will not be a contamination test for older models; most
 of the fixes are small, and an agent that reads the touched subsystem finds them quickly (no real-model run was made
