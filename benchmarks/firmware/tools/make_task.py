@@ -14,6 +14,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -86,8 +87,16 @@ gpus = 0
 """
 
 
+# Ignore the user's and the system's git config, so diff options such as diff.noprefix cannot change the bytes.
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+DIFF = ["diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"]
+DIFF += ["--src-prefix=a/", "--dst-prefix=b/"]
+
+
 def git(clone: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(clone), *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(
+        ["git", "-C", str(clone), *args], check=True, capture_output=True, text=True, env=GIT_ENV
+    ).stdout
 
 
 def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -> None:
@@ -101,7 +110,10 @@ def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -
     with gzip.GzipFile(target, "wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
         for name in sorted(names):
             data = subprocess.run(
-                ["git", "-C", str(clone), "show", f"{base}:{name}"], check=True, capture_output=True
+                ["git", "-C", str(clone), "show", f"{base}:{name}"],
+                check=True,
+                capture_output=True,
+                env=GIT_ENV,
             ).stdout
             mode = git(clone, "ls-tree", base, "--", name).split()[0]
             info = tarfile.TarInfo(name)
@@ -110,15 +122,15 @@ def write_base_tests(clone: Path, base: str, test_re: list[str], target: Path) -
 
 
 def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tuple[str, str]:
-    files = git(clone, "diff", "--name-only", base, gold).split()
+    files = git(clone, *DIFF, "--name-only", "-z", base, gold).split("\0")[:-1]
     is_test = lambda f: any(re.search(p, f) for p in test_re)  # noqa: E731
     tests = [f for f in files if is_test(f)]
     src = [f for f in files if not is_test(f)]
     if not tests or not src:
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
     return (
-        git(clone, "diff", "--binary", "--full-index", base, gold, "--", *src),
-        git(clone, "diff", "--binary", "--full-index", base, gold, "--", *tests),
+        git(clone, *DIFF, base, gold, "--", *src),
+        git(clone, *DIFF, base, gold, "--", *tests),
     )
 
 

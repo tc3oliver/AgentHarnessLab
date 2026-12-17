@@ -13,11 +13,18 @@ General Coding and Frontend have no valid baseline yet, for the reasons under "W
 | Coverage | proxy (host unit tests, no hardware) | proxy (host unit tests, no firmware boot) |
 | Pinned `tasks_hash` | `sha256:822a7c9d…6383` | `sha256:fb0f23a7…1050`, `sha256:5035432d…1177`, `sha256:5ebc6bba…fa7e` |
 
-These are the hashes the runs used, not the current pins. The generators wrote patches with abbreviated blob
-ids, whose length depends on the size of the clone, so a later clone could produce different bytes. They now
-write full ids (`git diff --full-index`). Only the `index` lines of the patches changed; the code, the tests
-and the grading are the same. `compare` still reports a `tasks_hash` difference against these runs, so a new
-run should compare with a rerun of this baseline, or pass `--allow-mismatch` and cite this note.
+These are the hashes the runs used. Pins changed after the runs:
+
+- BMC: the generator wrote patches with abbreviated blob ids, whose length depends on the size of the clone,
+  and it read the user's git config. It now writes full ids (`git diff --full-index`) and ignores that config.
+  Comparing the old and new output, only the `index` lines of the patches differ; the code, the tests and the
+  grading are the same.
+- BIOS: the EDK II generator, which also builds the coreboot and U-Boot tasks, got the same full-id fix with
+  other changes. The pull requests that re-pin `firmware-bios`, `firmware-coreboot` and `firmware-uboot` give
+  what changed.
+
+`compare` reports a `tasks_hash` difference against these runs and stops. A new run should compare with a
+rerun of this baseline, or pass `--allow-mismatch` and cite this note.
 
 Shared settings, as recorded in each run's manifest:
 
