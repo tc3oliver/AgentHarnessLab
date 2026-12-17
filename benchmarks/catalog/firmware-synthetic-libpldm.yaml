@@ -19,7 +19,7 @@ notes: 'SYNTHETIC. 76 tasks (full) made from libpldm 0.18.0 (OpenBMC, commit be5
   the spec-driven benchmark, exact duplicate bodies dropped); a candidate whose stubbed tree does not compile or
   whose removal fails no test is replaced by the next in the list (1 of 77 tried was dropped). F2P and P2P are gtest
   cases (non-gtest tests are one case), 3 runs each; the statement lists test binaries, not case names. Controls
-  (Harbor 0.27.0): to be recorded after the Harbor run. The code is public and may be in the model''s training data; unit tests
+  (Harbor 0.27.0): quick (21 tasks), clean tree ce800d5: oracle 21 of 21 solved in 3 runs, nop 0 of 21; on all 76 tasks, oracle 1.0 and nop 0.0 with the verifier run in Docker; on the 21 quick tasks the restore control (oracle, then tests and build files wrecked) stays 1.0 and the tamper control (empty test mains, emptied tests/meson.build, a library constructor that exits 0, no restored code) stays 0.0; two independent clones of libpldm generate byte-identical tasks (same full hash). The code is public and may be in the model''s training data; unit tests
   only, not hardware.'
 profiles:
   smoke:
