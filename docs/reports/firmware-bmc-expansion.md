@@ -1,7 +1,7 @@
 # firmware-bmc expansion: bmcweb and dbus-sensors
 
-Date: 2026-12-17. CPU/Docker only. Adds 17 bmcweb and 2 dbus-sensors repository tasks to the 7 sdbusplus ones
-(26 tasks in `firmware-bmc`). Task format, tooling and the difficulty rule are in
+Date: 2026-12-17. CPU/Docker only. Adds 16 bmcweb and 2 dbus-sensors repository tasks to the 7 sdbusplus ones
+(25 tasks in `firmware-bmc`). Task format, tooling and the difficulty rule are in
 [benchmarks/firmware/README.md](../../benchmarks/firmware/README.md).
 
 ## What changed in the environment
@@ -39,32 +39,30 @@ with `inference_only` networking: the oracle (gold patch, then `tests/test.sh`) 
 Stage at base plus test is `runtime` for every task listed: the tests compile at base and the F2P cases fail when
 run.
 
-Controls were run on the tasks as generated before the last three generator rebases (full blob ids, git-config independence, raw-byte patches); those only change patch bytes, not their content, and a fresh clone with `benchmark prepare --suite bmc` regenerates all 26 tasks with the pinned hashes. The oracle was run once under the new verifier on all 19 (17 solved; the two dbus-sensors tasks failed on the built-from-test-files check and solved after the verifier fix, rerun as `oracle-dbus`); nop 0.0 on 19/19 (one trial was cancelled by a host event and rerun alone).
+Controls were run on the tasks as generated before the last three generator rebases (full blob ids, git-config independence, raw-byte patches); those only change patch bytes, not their content, and a fresh clone with `benchmark prepare --suite bmc` regenerates all 25 tasks with the pinned hashes. The oracle was run once under the new verifier on all 19 (17 solved; the two dbus-sensors tasks failed on the built-from-test-files check and solved after the verifier fix, rerun as `oracle-dbus`); nop 0.0 on 19/19 (one trial was cancelled by a host event and rerun alone).
 
 | task | repo | tier | gold files / changed lines | F2P | P2P | stage at base+test | P2P stability (3 runs) | oracle | nop | oracle, --network none |
 |---|---|---|---|---|---|---|---|---|---|---|
-| bmcweb-1a972a35 | bmcweb | easy | 1 / 14 | 1 | 68 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
+| bmcweb-1a972a35 | bmcweb | easy | 1 / 14 | 1 | 68 | runtime | 3/3 identical (68 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-1bda4f73 | bmcweb | hard | 2 / 62 | 2 | 67 | runtime | 3/3 identical (67 suites) | 1.0 | 0.0 | 1.0 |
-| bmcweb-27e0930b | bmcweb | easy | 1 / 2 | 1 | 78 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
-| bmcweb-300495d5 | bmcweb | medium | 1 / 12 | 3 | 78 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
-| bmcweb-31dbec71 | bmcweb | hard | 1 / 62 | 1 | 74 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
-| bmcweb-33371025 | bmcweb | medium | 1 / 28 | 2 | 85 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
-| bmcweb-4d7aaa03 | bmcweb | easy | 1 / 2 | 1 | 78 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
-| bmcweb-50887eb9 | bmcweb | easy | 1 / 5 | 1 | 79 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
+| bmcweb-27e0930b | bmcweb | easy | 1 / 2 | 1 | 78 | runtime | 3/3 identical (78 suites) | 1.0 | 0.0 | 1.0 |
+| bmcweb-300495d5 | bmcweb | medium | 1 / 12 | 3 | 78 | runtime | 3/3 identical (78 suites) | 1.0 | 0.0 | 1.0 |
+| bmcweb-31dbec71 | bmcweb | hard | 1 / 62 | 1 | 74 | runtime | 3/3 identical (74 suites) | 1.0 | 0.0 | 1.0 |
+| bmcweb-33371025 | bmcweb | medium | 1 / 28 | 2 | 85 | runtime | 3/3 identical (85 suites) | 1.0 | 0.0 | 1.0 |
+| bmcweb-4d7aaa03 | bmcweb | easy | 1 / 2 | 1 | 78 | runtime | 3/3 identical (78 suites) | 1.0 | 0.0 | 1.0 |
+| bmcweb-50887eb9 | bmcweb | easy | 1 / 5 | 1 | 79 | runtime | 3/3 identical (79 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-5ba81b8e | bmcweb | hard | 2 / 69 | 1 | 62 | runtime | 3/3 identical (62 suites) | 1.0 | 0.0 | 1.0 |
-| bmcweb-5f15b5f0 | bmcweb | easy | 1 / 5 | 1 | 64 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
-| bmcweb-762a7418 | bmcweb | hard | 4 / 852 | 5 | 66 | runtime | 3/3 identical (66 suites) | 1.0 | 0.0 | 1.0 |
+| bmcweb-5f15b5f0 | bmcweb | easy | 1 / 5 | 1 | 64 | runtime | 3/3 identical (64 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-82570f3f | bmcweb | easy | 1 / 2 | 1 | 78 | runtime | 3/3 identical (78 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-86a6fab2 | bmcweb | easy | 1 / 4 | 1 | 64 | runtime | 3/3 identical (64 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-8790bfdb | bmcweb | medium | 2 / 21 | 4 | 79 | runtime | 3/3 identical (79 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-ab423209 | bmcweb | easy | 1 / 9 | 1 | 66 | runtime | 3/3 identical (66 suites) | 1.0 | 0.0 | 1.0 |
 | bmcweb-af44b2bd | bmcweb | easy | 1 / 6 | 1 | 63 | runtime | 3/3 identical (63 suites) | 1.0 | 0.0 | 1.0 |
-| bmcweb-e8e392ff | bmcweb | medium | 2 / 52 | 2 | 85 | runtime | 3 runs, intersection kept (per-run counts not logged) | 1.0 | 0.0 | 1.0 |
+| bmcweb-e8e392ff | bmcweb | medium | 2 / 52 | 2 | 85 | runtime | 3/3 identical (85 suites) | 1.0 | 0.0 | 1.0 |
 | dbus-sensors-57637408 | dbus-sensors | easy | 1 / 8 | 1 | 5 | runtime | 3/3 identical (5 suites) | 1.0 | 0.0 | 1.0 |
 | dbus-sensors-6f8b760f | dbus-sensors | medium | 1 / 6 | 3 | 5 | runtime | 3/3 identical (5 suites) | 1.0 | 0.0 | 1.0 |
 
-Per-run suite counts were logged only for the tasks derived after that logging was added; nine bmcweb tasks were derived earlier (`3 runs, intersection kept`);
-for the others all three runs returned the same suite set, so no suite was dropped as flaky. P2P counts include the
+Per-run suite counts are logged for all 18 tasks; in every task all three runs returned the same suite set, so no suite was dropped as flaky (nine bmcweb tasks were re-derived with counts logged and matched the committed lists). P2P counts include the
 suite of the changed test file (it passes with the gold patch). Tier rule and F2P/P2P method as above.
 
 ## Candidates screened and not included
@@ -72,6 +70,7 @@ suite of the changed test file (it passes with the gold patch). Tier rule and F2
 | Candidate | Reason |
 |---|---|
 | bmcweb 64fe802, 77bc4d1 | base predates the Boost 1.90 upgrade; does not compile against the distro Boost |
+| bmcweb 762a7418 | the hidden tests only check the `@odata.type` version strings (`v1_1_0`); the new properties and schema files in the statement are untested, so a correct implementation could not be told from a wrong one. Dropped |
 | bmcweb d7744fe | all tests already pass at base plus tests: no F2P |
 | bmcweb dbc915a, 8b09939 | the changed test binary prints no gtest result with or without the gold patch (`NOGTEST`); not investigated |
 | bmcweb 60a0de1, ee00e47, c910864 | refactors whose tests only assert a changed return type or constructor shape: no behaviour a statement could specify |
@@ -82,8 +81,6 @@ suite of the changed test file (it passes with the gold patch). Tier rule and F2
 
 ## Known limits
 
-- bmcweb-762a7418: the hidden tests only check the `@odata.type` version strings (`v1_1_0`); the statement also
-  specifies the new properties and schema files, which are not tested.
 - Several easy tasks change a constant or one call (27e0930b, 4d7aaa03, 82570f3f); their statements give the exact
   expected values.
 - Pass-to-pass is suite level. For dbus-sensors it is 5 suites, because nvidia-gpu cannot pass in a container.
