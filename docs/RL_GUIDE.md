@@ -317,6 +317,37 @@ to Qwen4-35B-A3B (a mixture of experts with 3B active parameters, 10 sparse-atte
   own dilation. Its n-gram context (2 previous ids) at the first tokens of a segment still comes from the neighbouring segment of the packed row;
   `Stats` counts these tokens and the trainer logs the count.
 
+## RFT training
+
+`scripts/rl/rft/train_rft.py` fine-tunes a LoRA on selected solved trajectories (rejection-sampling fine-tuning, supervised, no rollouts), one GPU in the
+trainer image, no network. `scripts/rl/rft/run_rft.sh` starts it in a container. Data rows hold `input_ids`, `trained_spans` (the model's own tokens)
+and `n_tokens`; the loss is the next-token cross-entropy on those tokens only (TRL `SFTTrainer`, `completion_only_loss`).
+
+```bash
+MODEL_DIR=/path/to/model RFT_DATA=/path/to/rft_data.jsonl TRAIN_RENDER=renderD128 SMOKE=1 scripts/rl/rft/run_rft.sh   # smoke first
+MODEL_DIR=/path/to/model RFT_DATA=/path/to/rft_data.jsonl TRAIN_RENDER=renderD128 scripts/rl/rft/run_rft.sh           # full run
+```
+
+Output goes to `$OUT_ROOT/$NAME` (default `runs/rft/rft`, `-smoke` for the smoke). `DRY_RUN=1` prints the run record and the docker command and starts nothing.
+Defaults are the frozen configuration of the Qwen4 run: LR 1e-4 cosine with 3 warm-up steps, 2 epochs, 8 trajectories per step, at most 32,768 tokens,
+seed 0, wall limit 10,800 s (`LR`, `EPOCHS`, `BATCH`, `MAX_TOKENS`, `WARMUP`, `SEED`, `WALL_S`). `ALLOWED_RENDERS` restricts the render node (set it on a shared host: the idle check alone does not keep a run off a GPU someone is about to use, and the script warns when it is empty),
+`INIT_ADAPTER` (with `EXPECT_ADAPTER_SHA1`) starts from an existing LoRA instead of a fresh one.
+
+- **Qwen4-35B-A3B.** A fresh LoRA (rank 32, alpha 64, `QWEN4_LORA_TARGETS`) on the bf16-dequantised model, loaded as in the GRPO trainer. TRL's `SFTTrainer`
+  has no tree packing and Qwen4 refuses `flash_attention_2`, so the script runs plain sequences with `sdpa` and makes the sparse-attention indexer return
+  nothing: dense causal attention, the approximation of the section above, applied to every forward.
+- **Safeguards.** The GPU must be idle (under 1 GB of VRAM); an existing `final/` is never overwritten and a non-empty output directory is refused; `run.json`
+  records the config, the image id, the source commit and the sha1 of the data, the selection, both scripts and the Qwen4 patch.
+- **Smoke** (`SMOKE=1`: the longest trajectory, one optimiser step, warm-up 0 because with warm-up the only update has learning rate 0 and `lora_B` stays 0).
+  It fails loudly on: peak memory not logged, a non-finite loss, the patch line `qwen4 tree-packing patches applied` missing, attention not dense, no
+  `lora_B` non-zero after the step, the step-0 NLL missing, collator labels differing from the completion mask, or any module or parameter off the GPU
+  (`device_map="auto"` offloads silently when a model does not fit; `device_map.json` records the placement).
+- **Full run.** Logs the mean NLL of the first batch before any update (`step0_nll.json`), loss, gradient norm and memory per step (`metrics.jsonl`), and writes
+  `result.json`. It stops on a non-finite loss or gradient norm, a gradient norm above 50 for 3 steps in a row, or the wall limit (`stopped.json`, no `final/`).
+  `final/` is the result; no intermediate checkpoint is kept.
+- **Tested** (`tests/test_rft_train.py`, CPU): the completion mask and the labels the collator must keep, the stop rules, the step-0 NLL, the device-placement check, the run
+  record, and `run_rft.sh` with a stand-in `docker` (dry run, smoke arguments, the refusals). The model, the memory and the step time are not: only a run shows them.
+
 ## What is tested
 
 `tests/test_selection.py` (sampling, hashing, split checks, band rule, staging and its refusals, the command line, on small fixtures),
