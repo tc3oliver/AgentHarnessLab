@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import http.client
 import json
 import logging
 import math
+import re
 import statistics
 import threading
 import time
+import urllib.request
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -39,6 +42,40 @@ def verifier_reward(outcome: Outcome) -> float | None:
     if outcome.env_reward is None:
         return None
     return 1.0 if float(outcome.env_reward) >= 1.0 else 0.0
+
+
+QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
+"""The second model the trainer accepts (`AGENTLAB_MODEL=...`): a 35B mixture of experts with 3B active
+parameters, trained with the dense approximation of its sparse attention (`training.qwen4_patch`)."""
+QWEN4_LORA_TARGETS = (
+    "self_attn.q_proj",
+    "self_attn.k_proj",
+    "self_attn.v_proj",
+    "self_attn.o_proj",
+    "linear_attn.in_proj_qkv",
+    "linear_attn.in_proj_z",
+    "linear_attn.out_proj",
+    "mlp.shared_expert.gate_proj",
+    "mlp.shared_expert.up_proj",
+    "mlp.shared_expert.down_proj",
+)
+"""Full-attention projections, linear-attention projections and the shared expert, by dotted suffix: PEFT
+matches a suffix at a module boundary, so the vision tower, the routed experts (fused tensors, not modules),
+the router and the sparse-attention indexer are not hit, which "all-linear" would not guarantee."""
+QWEN4_MAX_CONTEXT = 32768
+QWEN4_MAX_STEPS = 24
+QWEN4_MAX_WALL_LIMIT_S = 16200
+QWEN4_SAVE_STEPS = 10
+QWEN4_IMPORTANCE_RATIO_LIMIT = 100.0
+QWEN4_DURATION_WINDOW = 6
+QWEN4_FLOOR = 0.07
+"""The engine's own prefill-vs-decode mean |log-prob difference| (Amendment 13 (d))."""
+FLOOR_TOLERANCE = 0.2
+QWEN4_LOGP_GAP_FACTOR = 2.0
+"""Amendment 15 (q4-r1): a run of Qwen4 without SMOKE=1 may set `MAX_STEPS` up to 24 and `LIMIT` up to
+16,200 s (4.5 h); it saves every 10 steps; the importance ratio stops it above 100 (2 steps in a row); the
+sampling logp difference stops it above 2F (2 steps in a row, F = `SAMPLING_FLOOR`, required); the
+duration stop looks at 6 groups (48 rollouts)."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +115,10 @@ class Run1:
     """Per model turn."""
     max_context: int = 65536
     """vLLM --max-model-len for training; the longest sequence the trainer was shown to fit (pilot rung 2)."""
+    attention_backend: str | None = "ROCM_AITER_FA"
+    """vLLM --attention-backend the engine must be started with; None: the engine's own choice is accepted."""
+    trust_remote_code: bool = False
+    """Load the tokenizer with the checkpoint's own code (the Qwen4 tokenizer is such code)."""
     agent_step_limit: int = 64
     """Model calls per rollout: 64, not 40, since in S0 almost every rollout hit 40 (plan Amendment 5)."""
     agent_timeout_sec: float = 1200.0
@@ -88,6 +129,11 @@ class Run1:
     stop_margin_s: int = 900
     """The run stops itself, saves and writes its log this long before the wall limit (the hard stop). The
     margin grows to 1.2 times the longest step seen, so a step that starts at the limit still ends in time."""
+    importance_ratio_limit: float = 20.0
+    """Stop when `importance_sampling_ratio/max` is above this for 2 steps in a row (Qwen4: 100)."""
+    logp_gap_limit: float | None = None
+    """Stop when `sampling_logp_difference/mean` is above this for 2 steps in a row; None: no such rule
+    (Qwen4: 2F, Amendment 15)."""
     duration_stop_frac: float = 0.5
     duration_window: int = 3
     """Stop when the median agent `wall_s` of the last `duration_window * num_generations` logged
@@ -107,7 +153,7 @@ class Run1:
             "temperature": self.temperature,
             "top_p": 1.0,
             "top_k": -1,
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": self.chat_template_kwargs(),
             "max_concurrent_rollouts": self.max_concurrent_rollouts,
             "max_staleness": self.max_staleness,
             "save_strategy": "steps",
@@ -122,6 +168,11 @@ class Run1:
             "seed": 0,
             "log_completions": False,
         }
+
+    def chat_template_kwargs(self) -> dict[str, Any]:
+        """The template switch that turns reasoning off, spelled as the engine's default is: Qwen3.8 takes
+        `enable_thinking`, Qwen4 `reasoning_effort` (the engine is started with `reasoning_effort: off`)."""
+        return {"reasoning_effort": "off"} if self.model == QWEN4_MODEL else {"enable_thinking": False}
 
     @property
     def soft_limit_s(self) -> int:
@@ -150,6 +201,53 @@ BOUNDED = {"gradient_accumulation_steps": (1, 8)}
 sets it records it in `plan.json` (`plan.gradient_accumulation_steps`, `overrides`)."""
 
 
+def effective_floor(measured: float | None) -> float:
+    """F for the limits: 0.07, unless the measured floor differs from it by more than 20% (Amendment 13 (d)4).
+    The trainer's stop rule and `scripts/rl/s0_gate.py` both use this function."""
+    if measured is None:
+        return QWEN4_FLOOR
+    if not math.isfinite(measured) or not 0 < measured <= 0.5:
+        raise ValueError(f"the measured floor must be a positive number, at most 0.5, got {measured}")
+    return measured if abs(measured - QWEN4_FLOOR) / QWEN4_FLOOR > FLOOR_TOLERANCE else QWEN4_FLOOR
+
+
+def qwen4_floor(environ: Mapping[str, str]) -> float:
+    """F of the run: `effective_floor` of `SAMPLING_FLOOR`. Unset gives 0.07 here (the smoke of S0 had no
+    measurement); `qwen4_limits_problem` refuses a run without the smoke that does not set it."""
+    raw = environ.get("SAMPLING_FLOOR")
+    return effective_floor(float(raw) if raw else None)
+
+
+def qwen4_floor_note(environ: Mapping[str, str]) -> str:
+    """One line for the log: the measured floor, the F used and the limit 2F."""
+    raw = environ.get("SAMPLING_FLOOR")
+    used = qwen4_floor(environ)
+    kept = "kept" if used == QWEN4_FLOOR else "used"
+    return (
+        f"SAMPLING_FLOOR {raw or 'unset'}: F = {used} {kept} ({FLOOR_TOLERANCE:.0%} tolerance around "
+        f"{QWEN4_FLOOR}); the logp stop limit is {round(QWEN4_LOGP_GAP_FACTOR * used, 6)}"
+    )
+
+
+def qwen4_limits_problem(environ: Mapping[str, str]) -> str | None:
+    """A Qwen4 run without SMOKE=1 must set `SAMPLING_FLOOR` and may set `MAX_STEPS` and `LIMIT` up to
+    Amendment 15's 24 steps and 16,200 s. Returns why not (the caller refuses), or None when that holds or
+    does not apply (another model, the smoke)."""
+    if environ.get("AGENTLAB_MODEL") != QWEN4_MODEL or environ.get("SMOKE") == "1":
+        return None
+    if not environ.get("SAMPLING_FLOOR"):
+        return "SAMPLING_FLOOR must be set to the floor measured for the run's prompts (Amendment 15: 0.0905)"
+    try:
+        qwen4_floor(environ)
+    except ValueError as error:
+        return str(error)
+    for name, high in (("MAX_STEPS", QWEN4_MAX_STEPS), ("LIMIT", QWEN4_MAX_WALL_LIMIT_S)):
+        raw = environ.get(name)
+        if raw and int(raw) > high:
+            return f"{name} {raw} is above the {high} of Amendment 15"
+    return None
+
+
 def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
     """Run1 with the overrides (shortened `max_steps` and `wall_limit_s`, lowered `max_concurrent_rollouts`,
     `gradient_accumulation_steps` set to 1 to 8) and the values that differ from it.
@@ -176,6 +274,22 @@ def run1_from_env(environ: Mapping[str, str]) -> tuple[Run1, dict[str, int]]:
                 overrides[field] = value
     changes: dict[str, Any] = dict(overrides)
     plan = replace(default, **changes)
+    model = environ.get("AGENTLAB_MODEL") or default.model
+    if model == QWEN4_MODEL:
+        plan = replace(
+            plan,
+            model=model,
+            lora_targets=QWEN4_LORA_TARGETS,
+            max_context=QWEN4_MAX_CONTEXT,
+            attention_backend=None,
+            trust_remote_code=True,
+            save_steps=QWEN4_SAVE_STEPS,
+            importance_ratio_limit=QWEN4_IMPORTANCE_RATIO_LIMIT,
+            logp_gap_limit=round(QWEN4_LOGP_GAP_FACTOR * qwen4_floor(environ), 6),
+            duration_window=QWEN4_DURATION_WINDOW,
+        )
+    elif model != default.model:
+        raise ValueError(f"AGENTLAB_MODEL must be {default.model} or {QWEN4_MODEL}, got {model}")
     return plan, overrides
 
 
@@ -338,8 +452,9 @@ def serving_problems(args: Sequence[str], run: Run1 | None = None) -> list[str]:
         "--max-lora-rank": str(plan.lora_rank),
         "--max-loras": "4",
         "--max-model-len": str(plan.max_context),
-        "--attention-backend": "ROCM_AITER_FA",
     }
+    if plan.attention_backend is not None:
+        wanted["--attention-backend"] = plan.attention_backend
     problems = [
         f"{flag} must be {value}, the engine has {flag_value(args, flag)}"
         for flag, value in wanted.items()
@@ -347,10 +462,12 @@ def serving_problems(args: Sequence[str], run: Run1 | None = None) -> list[str]:
     ]
     if "--enable-lora" not in args:
         problems.append("--enable-lora is missing")
+    if plan.trust_remote_code and "--trust-remote-code" not in args:
+        problems.append("--trust-remote-code is missing")
     return problems
 
 
-def serving_record(inspected: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def serving_record(inspected: Sequence[Mapping[str, Any]], run: Run1 | None = None) -> dict[str, Any]:
     """What to keep of `docker inspect` of the engine: image, entrypoint, arguments and render nodes. The
     environment (it holds the API key) and the host mounts are left out."""
     if len(inspected) != 1:
@@ -366,7 +483,7 @@ def serving_record(inspected: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "args": redact_secrets(args),
         "render_nodes": sorted(d.rsplit("/", 1)[-1] for d in devices if "/dri/render" in d),
         "speculative_decoding": flag_value(args, "--speculative-config") is not None,
-        "problems": serving_problems(args),
+        "problems": serving_problems(args, run),
     }
 
 
@@ -399,9 +516,17 @@ def stop_reason(
     if len(steps) >= 3 and all(_number(h, "grad_norm") > 50.0 for h in steps[-3:]):
         return "grad_norm above 50 for 3 steps in a row"
     if len(steps) >= 2 and all(
-        _number(h, "sampling/importance_sampling_ratio/max") > 20.0 for h in steps[-2:]
+        _number(h, "sampling/importance_sampling_ratio/max") > plan.importance_ratio_limit for h in steps[-2:]
     ):
-        return "importance ratio above 20 for 2 steps in a row"
+        return f"importance ratio above {plan.importance_ratio_limit:g} for 2 steps in a row"
+    if (
+        plan.logp_gap_limit is not None
+        and len(steps) >= 2
+        and all(
+            _number(h, "sampling/sampling_logp_difference/mean") > plan.logp_gap_limit for h in steps[-2:]
+        )
+    ):
+        return f"sampling logp difference above {plan.logp_gap_limit:.3f} (2F) for 2 steps in a row"
     if len(steps) >= 3 and all(_number(h, "frac_zero_std_groups", 0.0) >= 1.0 for h in steps[-3:]):
         return "every group had the same rewards for 3 steps in a row: nothing to learn from"
     durations = [
@@ -574,6 +699,96 @@ def log_step(clock: StepClock, out: str, step: int, step_s: float, end_time: flo
         logging.exception("step %s: could not log the step time (training goes on)", step)
 
 
+ADAPTER_FILES = ("adapter_model.safetensors", "adapter_config.json")
+
+
+def make_adapter_readable(out: str) -> None:
+    """Add group and other read permission to the adapter files (`ADAPTER_FILES`, nothing else) of `final/`
+    and of every `checkpoint-*/` under `out`: the trainer container runs as root and writes mode 600, so the
+    evaluation could not read them. Regular files only (a symbolic link is skipped, never followed); a missing
+    file or directory is fine. Bookkeeping: a failure is logged and swallowed."""
+    try:
+        root = Path(out)
+        for directory in [root / "final", *sorted(root.glob("checkpoint-*"))]:
+            for name in ADAPTER_FILES:
+                path = directory / name
+                if path.is_file() and not path.is_symlink():
+                    path.chmod(path.stat().st_mode | 0o044)
+    except Exception:
+        logging.exception("could not make the adapter files under %s readable (the adapter is saved)", out)
+
+
+def add_memory_peak(log_history: list[Any], logs: dict[str, Any] | None, cuda: Any) -> None:
+    """Add the GPU memory peak since the previous log to `logs` and to the newest `log_history` entry (the
+    trainer appends it before `on_log` runs), as `perf/max_memory_allocated_gb` and
+    `perf/max_memory_reserved_gb` (10^9 bytes), then reset the peak so that the next entry holds its own
+    interval. The first interval includes the transient of the model load and the FP8 dequantization, so read
+    the later entries for the steady peak. `cuda` is `torch.cuda`. Bookkeeping: whatever goes wrong is logged
+    and swallowed."""
+    try:
+        peak = {
+            "perf/max_memory_allocated_gb": round(cuda.max_memory_allocated() / 1e9, 2),
+            "perf/max_memory_reserved_gb": round(cuda.max_memory_reserved() / 1e9, 2),
+        }
+        if isinstance(logs, dict):
+            logs.update(peak)
+        if log_history and isinstance(log_history[-1], dict):
+            log_history[-1].update(peak)
+        cuda.reset_peak_memory_stats()
+    except Exception:
+        logging.exception("could not read the GPU memory peak (training goes on)")
+
+
+logger = logging.getLogger(__name__)
+
+NOT_SERVED_PREFIX = "[WARN] model_not_served:"
+"""Our finding (`training.model_not_served`, written by the OpenEnv server): a 404 for a model."""
+
+
+def not_served_finding(model: str) -> str:
+    return f"{NOT_SERVED_PREFIX} upstream returned 404: the model `{model}` does not exist"
+
+
+def not_served_models(findings: Iterable[Any]) -> list[str]:
+    """The model names that a rollout's findings record a 404 for (`not_served_finding`), in order."""
+    names = []
+    for finding in findings:
+        text = str(finding)
+        if text.startswith(NOT_SERVED_PREFIX):
+            found = re.search(r"the model `([^`]+)` does not exist", text)
+            if found:
+                names.append(found.group(1))
+    return names
+
+
+POLICY_PREFIX = "trl-policy-"
+"""The adapter names TRL's weight sync gives the policy (`trl-policy-v{N}`)."""
+
+
+class EngineModels:
+    """The model names the engine serves right now (`/v1/models`), or None when it cannot be read.
+
+    Picklable (TRL pickles the ledger into its rollout worker). Standard library only.
+    """
+
+    def __init__(self, base_url: str, api_key: str, timeout: float = 5.0) -> None:
+        self.url, self.api_key, self.timeout = base_url.rstrip("/") + "/v1/models", api_key, timeout
+
+    def __call__(self) -> set[str] | None:
+        request = urllib.request.Request(self.url, headers={"Authorization": f"Bearer {self.api_key}"})  # noqa: S310
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
+                return {str(model["id"]) for model in json.load(response)["data"]}
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+        ):  # IncompleteRead is no OSError
+            return None
+
+
 @dataclass(frozen=True)
 class StopWindow:
     """The no-verdict and verifier-failed stop windows of one harness (`RewardLedger`)."""
@@ -608,7 +823,12 @@ class RewardLedger:
         step_limit: int | None = None,
         harness_windows: Mapping[str, StopWindow] | None = None,
         step_limits: Mapping[str, int] | None = None,
+        loaded_models: Callable[[], set[str] | None] | None = None,
     ) -> None:
+        self._no_model_warned = False
+        self.loaded_models = (
+            loaded_models  # None: a rollout whose adapter was unloaded is counted like any other
+        )
         self.harness_windows = dict(harness_windows or {})
         self.step_limits = dict(step_limits or {})
         self.by_harness: dict[str, tuple[deque[bool], deque[bool]]] = {
@@ -629,6 +849,15 @@ class RewardLedger:
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
         self._lock = threading.Lock()
+
+    def warn_no_model(self) -> None:
+        """Once per ledger: a session of a run that checks adapters carries no model name. The check reads the
+        findings, so it still works; this says that TRL's per-rollout adapter name (set on the factory, passed
+        to `HarborSession._model`) did not reach the session, which is not what a LoRA run expects."""
+        with self._lock:
+            warned, self._no_model_warned = self._no_model_warned, True
+        if not warned:
+            logger.warning("a session has no `_model`: TRL's per-rollout adapter name did not reach it")
 
     def step_limit_for(self, harness: str | None) -> int | None:
         return self.step_limits.get(harness or "", self.step_limit)
@@ -695,6 +924,8 @@ class LedgeredSession:
         self._waited = self._recorded = self._closed = False
         self._exit_code: int | None = None
         self._row: dict[str, Any] | None = None
+        if ledger.loaded_models is not None and not getattr(session, "_model", None):
+            ledger.warn_no_model()  # TRL names the adapter on the factory; a session without it is not on one
 
     def _finish(self, status: str, verdict: bool | None, **row: Any) -> bool:
         """The one outcome of this rollout: counted by the ledger now (`verdict` None: not counted, the
@@ -797,6 +1028,38 @@ class LedgeredSession:
             result.env_reward = None
         return result
 
+    def _lost_adapter(self) -> str | None:
+        """The policy adapter the engine refused this rollout (404) and no longer serves, else None.
+
+        TRL's weight sync unloads `trl-policy-v{N - max_staleness - 1}` when it loads v{N}: a rollout that
+        spans more syncs than `max_staleness` loses its adapter (404 on its next model call) and its sample
+        is dropped as stale whatever happens to it. That is no infrastructure failure. The name comes from
+        the rollout's own findings (the 404 record of `training.model_not_served`), not from the session; it
+        must be a policy adapter that `/v1/models` no longer lists. An adapter that is still served, a name
+        that is not a policy adapter, an engine that cannot be asked, or a failure with no such 404 (a reset,
+        no model call) counts as before.
+        """
+        if self._ledger.loaded_models is None:
+            return None
+        result = getattr(self._session, "result", None)
+        names = [
+            name.rsplit("/", 1)[-1]
+            for name in not_served_models(list(getattr(result, "findings", None) or []))
+        ]
+        names = [name for name in names if name.startswith(POLICY_PREFIX)]
+        if not names:
+            logger.info("rollout without a verdict has no 404 for a policy adapter in its findings: counted")
+            return None
+        loaded = self._ledger.loaded_models()
+        if loaded is None:
+            logger.warning("the engine's models could not be read: a rollout refused %s is counted", names)
+            return None
+        gone = [name for name in names if name not in loaded]
+        if not gone:
+            logger.info("the engine still serves %s, the rollout's 404 is counted", names)
+            return None
+        return gone[0]
+
     def close(self) -> None:
         self._closed = True
         if self._waited:
@@ -804,9 +1067,11 @@ class LedgeredSession:
             # capture of an OpenCode harness, for one), or a STOP_INFRA caused by them cannot be diagnosed.
             result = getattr(self._session, "result", None)
             fatal = next((f for f in getattr(result, "findings", None) or [] if "[FATAL" in str(f)), None)
+            lost = self._lost_adapter()
             self._finish(
-                "no_verify",
-                False,
+                "stale_adapter" if lost else "no_verify",
+                None if lost else False,  # lost: stale by rule, the trainer drops it anyway
+                **({"model": lost} if lost else {}),
                 **{
                     k: str(v)[:300]
                     for k, v in (("error", getattr(result, "error", None)), ("finding", fatal))
