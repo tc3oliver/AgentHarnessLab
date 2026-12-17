@@ -237,7 +237,7 @@ the two test binaries the commit changes (`fw_config-test`, 8 cases; `coreboot_t
 discriminating cases are the eight `fw_config-test` ones. The statement gives the behaviour and the names the tests
 use; the four mainboard edits, the libpayload copy of the structure and the field position are not graded.
 
-Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, final head, `dirty: false`), oracle x3
+Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, run on commit `f387e38`, `dirty: false`), oracle x3
 stable at 65-73 s per run.
 
 Tamper control, two methods:
@@ -277,7 +277,7 @@ binop tests exists. With only the defconfig change applied (command built, old s
 `binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
 error-message formats and the output layout, because the tests compare them.
 
-Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on the final head (`bios-edk2-runs27`, commit `d565e28`, `dirty: false`); oracle x3 stable (`runs24-s*`, 193-195 s per run for the 5 tasks). Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
+Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs28`, run on commit `01d9b40`, `dirty: false`, status completed; later commits change documentation only); oracle x3 stable (`runs24-s*`, 193-195 s per run for the 5 tasks, run before the last statement edits, which did not touch the verifier or the tests). Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
 `tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
 on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
 scores 0.0 with real test output.
