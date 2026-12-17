@@ -108,8 +108,8 @@ publishing traces. Mitigations are limited to hiding the tests and pinning a rec
 
 ## Controls
 
-Run at commit `0c3f864` from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle,
-nop; run directories `fwspec-runs/oracle3b` and `fwspec-runs/nopb` under the experiments output root), and with
+Run at commit `b27d1cc` from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle,
+nop; run directories `fwspec-runs/oracle3c` and `fwspec-runs/nopc` under the experiments output root), and with
 `docker run --network none` on the same generated task (everything else). Pinned task hash (all profiles)
 `sha256:d369ebd590b01827d6e22c452cdbde50bb036e78d981af2041588f735078fa96`.
 
