@@ -1,0 +1,23 @@
+id: edk2__edk2-9bf69ed7
+stack: edk2-host
+domain: bios
+category: bugfix
+language: [c]
+difficulty_estimate: easy
+source:
+  repo: tianocore/edk2
+  base_commit: 3b61f4d266ba8e8a4c320a06295637b01f098c2b
+  gold_commit: 9bf69ed7ed03d88535a43987e5b8105406b42d57
+  archive_sha256: 8a780a54be46bfd36922af21d0a7a2368e6862adb2b82ecca3f28bc8f1c8c2d3
+  author_date: "2026-05-30"
+  license: BSD-2-Clause-Patent
+test_paths: ["/GoogleTest/"]
+tests:
+  runner: gtest-edk2
+  dsc: [NetworkPkg/Test/NetworkPkgHostTest.dsc]
+  fail_to_pass:
+    - "Dhcp6DxeGoogleTest::Dhcp6SeekInnerOptionSafeTest.IANAInnerLenExceedsBufferExpectFail"
+    - "Dhcp6DxeGoogleTest::Dhcp6SeekInnerOptionSafeTest.IANAInnerLenOffByOneExpectFail"
+    - "Dhcp6DxeGoogleTest::Dhcp6SeekInnerOptionSafeTest.IATAInnerLenExceedsBufferExpectFail"
+    - "Dhcp6DxeGoogleTest::Dhcp6SeekInnerOptionSafeTest.IATAInnerLenOffByOneExpectFail"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 1800}
