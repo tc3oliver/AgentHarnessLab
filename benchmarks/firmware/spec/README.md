@@ -90,7 +90,7 @@ Before this check the instruction did not state that NULL pointers are checked b
 completion code still returns SUCCESS, or the wildcard and in/out size contract of the helper `get_fru_record_by_option`; those were added to the
 instruction (`R1`, `R3`, `R4`). R4 first also stated how every record is walked and when a capacity is too small;
 that was removed on review because it spelled out the expected values of single tests, and the two tests that
-depended on it were dropped instead.
+depended on it were dropped at first and are graded again since the derivation in the previous paragraph.
 
 ## Specification text and licence
 
