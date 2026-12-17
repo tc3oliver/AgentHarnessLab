@@ -345,7 +345,7 @@ rft_data.py check  --data out/rft_data.jsonl --report candidates_report.json --m
   served, and checks every assistant turn: the prompt has the engine's exact input token count, the completion's count differs from the engine's by at most 2,
   and every render is a prefix of the last, so one sequence carries the trajectory. `--drop-synthetic-tail` (sensitivity only) removes the message the
   proxy writes when its budget ends, which has no usage and is not a model sample.
-- **build** keeps at most `--cap` (4) trajectories per task, fewest model calls first, then fewest tokens, none above `--max-tokens` (32768), writes
+- **build** keeps at most `--cap` (4) trajectories per task, fewest model calls first, then fewest tokens, none above `--max-tokens` (32768), and, with `--max-model-calls N` (default: no limit), none with more than N model calls (dropped before the cap; the limit and the count removed go into `rft_selection.json`), writes
   `rft_data.jsonl` (`input_ids`, `completion_mask`, `trained_spans`, the trial and its source) and `rft_selection.json` (per-task counts, source split,
   rejection reasons with counts, per-turn exactness, the sha1 of the dataset). It exits 2 below the floor (100 trajectories, 30 tasks by default).
   Rows are in task order, so the same input gives the same file byte for byte.
