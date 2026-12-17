@@ -1,0 +1,4 @@
+name: frontend
+version: 1
+description: Frontend feature implementation checked by browser end-to-end tests.
+members: [web-bench]

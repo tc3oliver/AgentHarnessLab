@@ -1,0 +1,22 @@
+# Pinned upstream revision and the Web-Bench projects that become Harbor tasks (see README.md).
+source:
+  repo: bytedance/web-bench
+  commit: 7b31ca2b786eef120dd49ce63dd03d0c0006046d
+  archive_sha256: 2c1e63007ac8a63e71f620e7cfe66f2639fc1d902eed9a138a7bb7a7846fa28a
+  license: Apache-2.0
+playwright: 1.57.0
+serve: 14.2.4
+projects:
+  - calculator
+  - calculator-files
+  - color
+  - dom
+  - dom1
+  - esmodule
+  - flex
+  - float
+  - form
+  - grid
+  - selector
+  - survey
+  - table

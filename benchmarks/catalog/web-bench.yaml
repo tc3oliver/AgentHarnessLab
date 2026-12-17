@@ -1,0 +1,28 @@
+name: web-bench
+title: Web-Bench (frontend feature projects, browser end-to-end tests)
+domain: frontend
+coverage: direct
+level: agent
+status: available
+verification: Hidden upstream Playwright specs in headless Chromium inside a Harbor verifier; reward is the share of passing change-request specs
+dataset: configs/datasets/frontend.yaml
+license: Apache-2.0
+notes: >-
+  Static HTML/CSS/JS projects from ByteDance Web-Bench at a pinned commit, text-only (no images in any prompt).
+  Proxy protocol: all 20 change requests of a project are given at once and only the end state is tested, so
+  scores are not comparable with published Web-Bench numbers. 13 projects; framework, bundler and backend projects are not
+  included. Oracle 13/13 at 1.0 and nop 13/13 at 0.0 on Harbor 0.27.0, oracle also 1.0 with `--network none`. Tasks are generated, not committed (benchmarks/frontend/README.md).
+profiles:
+  smoke: [ahl-fe-webbench-calculator, ahl-fe-webbench-flex]
+  quick:
+    - ahl-fe-webbench-calculator
+    - ahl-fe-webbench-color
+    - ahl-fe-webbench-dom1
+    - ahl-fe-webbench-flex
+    - ahl-fe-webbench-selector
+    - ahl-fe-webbench-table
+  full: all
+hashes:
+  smoke: sha256:99001b9100679180f067ae0f6765f5a88a4f63fabc781a4043a3067d73bd23c8
+  quick: sha256:fa2d77eb3349aa31df9ad06bb878e40233e4dd8742c2ba66f0d4ee554deb5ae5
+  full: sha256:03e89614bfb83627b5f3c3deb6e81f66ecd6d2ae4957e169704f7402a7956a6f

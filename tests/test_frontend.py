@@ -1,0 +1,131 @@
+"""Frontend benchmark: generator parsing and the in-container verifier (benchmarks/frontend/tools)."""
+
+import importlib.util
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+TOOLS = Path(__file__).parents[1] / "benchmarks/frontend/tools"
+
+
+def load(name: str):
+    spec = importlib.util.spec_from_file_location(f"frontend_{name}", TOOLS / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+make_tasks = load("make_tasks")
+verify = load("verify")
+
+
+def test_requests_are_sorted_numerically_and_skip_init():
+    raw = "\n".join(
+        json.dumps({"id": i, "description": f" do {i} "}) for i in ("task-10", "init", "task-2", "task-1")
+    )
+    assert make_tasks.read_requests(raw, True) == [
+        ("task-1", "do task-1"),
+        ("task-2", "do task-2"),
+        ("task-10", "do task-10"),
+    ]
+
+
+def test_requests_from_yaml():
+    raw = "- id: init\n  description: x\n- id: task-1\n  description: |\n    - a\n    - b\n"
+    assert make_tasks.read_requests(raw, False) == [("task-1", "- a\n- b")]
+
+
+def fake_playwright(path: Path, results: dict[str, list[str]]) -> None:
+    """A stand-in for the playwright binary: writes a JSON report with the given per-file test statuses."""
+    specs = [
+        {"file": f"{name}", "tests": [{"results": [{"status": s}]} for s in statuses]}
+        for name, statuses in results.items()
+    ]
+    report = {"suites": [{"suites": [{"specs": specs}]}]}
+    path.write_text(f"#!/bin/sh\ncat > \"$WB_REPORT\" <<'EOF'\n{json.dumps(report)}\nEOF\n")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+@pytest.fixture
+def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    tests = tmp_path / "tests"
+    (tests / "spec").mkdir(parents=True)
+    for n in ("init", "task-1", "task-2", "task-3", "task-4"):
+        (tests / "spec" / f"{n}.spec.js").write_text("")
+    (tests / "playwright.config.cjs").write_text("")
+    monkeypatch.setattr(verify, "TESTS", tests)
+    monkeypatch.setattr(verify, "OUT", tmp_path / "out")
+    monkeypatch.setattr(verify, "PLAYWRIGHT", str(tmp_path / "pw"))
+    return tmp_path
+
+
+def reward(container: Path) -> float:
+    return float((container / "out" / "reward.txt").read_text())
+
+
+def test_reward_is_the_share_of_fully_passing_task_specs(container: Path):
+    fake_playwright(
+        container / "pw",
+        {
+            "init.spec.js": ["passed"] * 3,
+            "task-1.spec.js": ["passed", "passed"],
+            "task-2.spec.js": ["passed", "failed"],
+            "task-3.spec.js": ["passed"],
+            "task-4.spec.js": ["timedOut"],
+        },
+    )
+    verify.main()
+    assert reward(container) == pytest.approx(0.5)
+    details = json.loads((container / "out" / "details.json").read_text())
+    assert details["passed_specs"] == ["task-1.spec.js", "task-3.spec.js"]
+
+
+def test_nop_start_state_scores_zero(container: Path):
+    fake_playwright(
+        container / "pw",
+        {"init.spec.js": ["passed"], **{f"task-{i}.spec.js": ["failed"] for i in (1, 2, 3, 4)}},
+    )
+    verify.main()
+    assert reward(container) == 0.0
+
+
+def test_broken_init_zeroes_the_reward(container: Path):
+    fake_playwright(
+        container / "pw",
+        {"init.spec.js": ["failed"], **{f"task-{i}.spec.js": ["passed"] for i in (1, 2, 3, 4)}},
+    )
+    verify.main()
+    assert reward(container) == 0.0
+
+
+def test_missing_report_is_a_zero_not_a_crash(container: Path):
+    (container / "pw").write_text("#!/bin/sh\nexit 1\n")
+    (container / "pw").chmod(0o755)
+    verify.main()
+    assert reward(container) == 0.0
+
+
+def test_a_task_spec_without_results_is_not_passed(container: Path):
+    fake_playwright(container / "pw", {"init.spec.js": ["passed"], "task-1.spec.js": ["passed"]})
+    verify.main()
+    assert reward(container) == pytest.approx(0.25)
+
+
+def test_catalog_profiles_name_projects_that_the_generator_builds():
+    import yaml
+    from conftest import ROOT
+
+    from agent_harness_lab.benchmark.spec import Catalog
+
+    projects = yaml.safe_load((ROOT / "benchmarks/frontend/projects.yaml").read_text())["projects"]
+    built = {f"ahl-fe-webbench-{p}" for p in projects}
+    entry = Catalog(ROOT / "benchmarks").benchmarks["web-bench"]
+    assert entry.domain == "frontend" and entry.coverage == "direct"
+    for profile in ("smoke", "quick"):
+        tasks = entry.profiles[profile]
+        assert isinstance(tasks, list) and set(tasks) <= built
+    assert entry.hashes.keys() == entry.profiles.keys()
+    assert {b.name for b in Catalog(ROOT / "benchmarks").expand("all")} >= {"web-bench"}
