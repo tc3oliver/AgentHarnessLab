@@ -57,6 +57,18 @@ class HarnessInfo(BaseModel):
     observed_versions: list[str] = []
 
 
+class BenchmarkInfo(BaseModel):
+    """Which suite and profile a run came from and which members were left out, with the reason."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    suite: str
+    suite_version: int
+    profile: str
+    benchmarks: list[str]
+    skipped: dict[str, str] = {}
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -80,6 +92,8 @@ class Manifest(BaseModel):
     packages: dict[str, str]
     runtime: dict[str, str]
     """Versions reported by the runner at preflight: Harbor, Docker, served model, engine."""
+    benchmark: BenchmarkInfo | None = None
+    """Set by `agentlab benchmark run`; absent for runs made from a config file."""
 
     @model_validator(mode="before")
     @classmethod
@@ -99,6 +113,7 @@ class Manifest(BaseModel):
         c = self.config
         return {
             "simulated": self.simulated,
+            "benchmark": None if self.benchmark is None else self.benchmark.model_dump(exclude={"skipped"}),
             "package_version": self.code.package_version,
             "seed": self.seed,
             "n_attempts": c.n_attempts,
@@ -187,6 +202,7 @@ def new_manifest(
     n_planned: int,
     simulated: bool,
     runtime: dict[str, str],
+    benchmark: BenchmarkInfo | None = None,
 ) -> Manifest:
     return Manifest(
         name=config.name,
@@ -216,4 +232,5 @@ def new_manifest(
         platform=f"{platform.system()}-{platform.machine()}",
         packages=installed_packages(),
         runtime=runtime,
+        benchmark=benchmark,
     )

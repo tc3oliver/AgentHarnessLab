@@ -1,0 +1,16 @@
+domains:
+  - id: bios
+    title: BIOS / UEFI
+    description: EDK II, boot flow (PEI, DXE), memory, register and bit operations, hardware initialisation, firmware debugging, build errors.
+  - id: bmc
+    title: BMC / embedded Linux
+    description: OpenBMC, kernel and drivers, Yocto and BitBake, device tree, Kconfig, D-Bus, IPMI, Redfish, crash analysis.
+  - id: frontend
+    title: Frontend
+    description: JavaScript and TypeScript, React and Vue, HTML and CSS, UI implementation, bug fixes, screenshot-to-code, visual regression.
+  - id: general-coding
+    title: General software engineering
+    description: Repository-level issue resolution, code generation, refactoring, test generation, terminal operation, tool calling.
+  - id: pipeline-check
+    title: Pipeline check
+    description: Tasks that test the evaluation pipeline itself. Never reported as a capability measurement.

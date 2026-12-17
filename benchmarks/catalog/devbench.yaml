@@ -1,0 +1,30 @@
+name: devbench
+title: devbench (repository tasks on small Python libraries)
+domain: general-coding
+coverage: proxy
+level: agent
+status: available
+verification: Hidden upstream unit tests in a Harbor verifier; network closed during the trial
+dataset: configs/datasets/devbench.yaml
+license: Apache-2.0 AND MIT AND BSD-3-Clause
+notes: 30 tasks, Python only. A development benchmark of this project, not a SWE-bench result; never a training source.
+profiles:
+  smoke:
+    - ahl-dev-semver-failing-suite
+    - ahl-dev-jmespath-error-messages
+  quick:
+    - ahl-dev-markdown-footnote-backrefs
+    - ahl-dev-markdown-attr-list-class
+    - ahl-dev-markdown-wikilinks-meta
+    - ahl-dev-more-itertools-collapse-levels
+    - ahl-dev-more-itertools-seekable-index
+    - ahl-dev-more-itertools-primes
+    - ahl-dev-tablib-ragged-import
+    - ahl-dev-tablib-sql-commit
+    - ahl-dev-jmespath-function-types
+    - ahl-dev-semver-match-and-cli
+  full: all
+hashes:
+  smoke: sha256:88e9d8a70a5d99922744c79fa09828dff312cbc11be4d841cfd5232806178698
+  quick: sha256:e86dc19d6c1d2de3690c71e931e96957396a1f33ffd5c8fc99251e3a2c078b81
+  full: sha256:fffb77f8bb6cfa5159b5cc4ddf139a345dffee28063adb0a0f908bb8f05a2cb1

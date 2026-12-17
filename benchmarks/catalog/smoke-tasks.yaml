@@ -1,0 +1,12 @@
+name: smoke-tasks
+title: Smoke tasks (pipeline check)
+domain: pipeline-check
+coverage: proxy
+level: agent
+status: available
+verification: Harbor verifier script per task
+dataset: configs/datasets/smoke.yaml
+license: Apache-2.0
+notes: Checks the model endpoint, the harness and the sandbox. Solutions are public; not a capability measurement.
+profiles:
+  smoke: all

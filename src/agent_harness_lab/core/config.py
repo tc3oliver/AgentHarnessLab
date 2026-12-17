@@ -78,7 +78,16 @@ class AdapterConfig(Strict):
 class ModelConfig(Strict):
     id: str
     revision: str | None = None
+    revision_unpinned: bool = False
+    """Set for a served model whose checkpoint commit is unknown (a hosted endpoint). It is recorded in the
+    manifest's config; nothing checks that the endpoint served the same weights in two runs."""
     adapter: AdapterConfig | None = None
+
+    @model_validator(mode="after")
+    def _one_of(self) -> ModelConfig:
+        if self.revision_unpinned and self.revision is not None:
+            raise ValueError("revision_unpinned and revision are mutually exclusive")
+        return self
 
     @field_validator("revision")
     @classmethod
@@ -356,8 +365,14 @@ class EvalConfig(_Experiment):
                 raise ValueError("inference backend 'none' is for runs where every harness is oracle or nop")
             if controls and len(controls) != len(self.harnesses):
                 raise ValueError("do not mix oracle or nop with model-driven harnesses in one run")
-            if self.inference.backend != "none" and self.model.revision is None:
-                raise ValueError("model.revision is required for model-driven runs")
+            if (
+                self.inference.backend != "none"
+                and self.model.revision is None
+                and not self.model.revision_unpinned
+            ):
+                raise ValueError(
+                    "model.revision is required for model-driven runs (or model.revision_unpinned)"
+                )
             train = [d.name for d in self.datasets if d.split == "train"]
             if train:
                 raise ValueError(f"evaluation must not use train splits: {train}")
