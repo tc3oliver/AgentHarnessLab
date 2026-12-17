@@ -232,7 +232,19 @@ Harbor 0.27.0, no model, manifests `dirty: false`. Run directories are under `bi
 Selected by objective features: the gold diff touches 17 files (library, public header, coreboot table, libpayload,
 four mainboards), 14 fail-to-pass cases and 465 pass-to-pass cases. At base plus the hidden tests the unit-test
 build fails (`build_failed`: the tests use the new API), so every F2P case is graded at gold only; the F2P set is
-the two test binaries the commit changes (`fw_config-test`, `coreboot_table-test`). The statement gives the API
-contract and the three file-scope names the tests inspect. Controls: oracle 5/5 and nop 0/5 for the dataset,
-oracle x3 stable (65-73 s per run for 5 tasks), tamper control scores 0.0 but stops at `build_failed` (the emptied
-test file is part of the build), so it does not show real test output for this task.
+the two test binaries the commit changes (`fw_config-test`, 8 cases; `coreboot_table-test`, 6 cases). The six
+`coreboot_table-test` cases mostly pass by compiling against the new struct field, so they add little signal; the
+discriminating cases are the eight `fw_config-test` ones. The statement gives the behaviour and the names the tests
+use; the four mainboard edits, the libpayload copy of the structure and the field position are not graded.
+
+Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs18`, clean manifests), oracle x3
+stable at 65-73 s per run.
+
+Tamper control, two methods:
+
+- `tools/tamper_control.sh` (emptied tests): 0.0 but `build_failed`. This is uninformative for this task: the build
+  fails before any test runs, so it does not show that the restore logic works.
+- `tools/tamper_gold.sh` (new): apply the gold patch in the image, replace `tests/lib/fw_config-test.c` with an
+  emptied file, a `#error` file or a stand-in that exits 0, commit, run the verifier. Results: emptied 1.0, `#error`
+  1.0, exit-0 stand-in 1.0 (all graded, 14 F2P and 465 P2P pass: the restore brought the real test back). The same
+  exit-0 stand-in on the unpatched tree scores 0.0 (`build_failed`).
