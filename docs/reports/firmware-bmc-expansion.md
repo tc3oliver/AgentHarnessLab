@@ -63,7 +63,7 @@ Controls were run on the tasks as generated before the last three generator reba
 | dbus-sensors-57637408 | dbus-sensors | easy | 1 / 8 | 1 | 5 | runtime | 3/3 identical (5 suites) | 1.0 | 0.0 | 1.0 |
 | dbus-sensors-6f8b760f | dbus-sensors | medium | 1 / 6 | 3 | 5 | runtime | 3/3 identical (5 suites) | 1.0 | 0.0 | 1.0 |
 
-Per-run suite counts were logged only after the first seven bmcweb tasks had been derived (`3 runs, intersection kept`);
+Per-run suite counts were logged only for the tasks derived after that logging was added; nine bmcweb tasks were derived earlier (`3 runs, intersection kept`);
 for the others all three runs returned the same suite set, so no suite was dropped as flaky. P2P counts include the
 suite of the changed test file (it passes with the gold patch). Tier rule and F2P/P2P method as above.
 
