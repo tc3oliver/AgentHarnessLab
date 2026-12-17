@@ -7,7 +7,7 @@ from types import ModuleType
 import pytest
 import yaml
 
-from agent_harness_lab.benchmark.build import select
+from agent_harness_lab.benchmark.build import Selection
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import EvalConfig
 from agent_harness_lab.core.manifest import BenchmarkInfo, new_manifest
@@ -193,8 +193,9 @@ def test_a_synthetic_benchmark_is_labelled_in_the_run_report(config: EvalConfig)
     catalog = Catalog(ROOT / "benchmarks")
     assert [b.name for b in catalog.expand("synthetic-firmware")] == [NAME]
     assert NAME not in [b.name for b in catalog.expand("firmware")]
-    selection = select(catalog, "synthetic-firmware", "smoke")
-    assert selection.info().synthetic == [NAME] or [s.benchmark for s in selection.skipped] == [NAME]
+    # built by hand: `select` needs the generated tasks, which CI does not have
+    selection = Selection("synthetic-firmware", 1, "smoke", catalog.expand("synthetic-firmware"))
+    assert selection.info().synthetic == [NAME]
     info = BenchmarkInfo(
         suite="s", suite_version=1, profile="quick", benchmarks=[NAME, "x"], synthetic=[NAME]
     )
