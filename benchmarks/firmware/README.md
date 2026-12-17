@@ -123,3 +123,38 @@ out counts as failed. It does not stop an agent that deliberately
 replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
 patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
 build files, `/usr` or `/logs` as suspect and read the trajectory.
+
+## Repositories and per-repo build profiles
+
+A task without a `build` key in `task.yaml` is an sdbusplus task and uses the original template (output unchanged, the
+catalog hashes depend on it). Other OpenBMC meson/gtest repositories set:
+
+```yaml
+build:
+  profile: openbmc-meson        # Dockerfile template with gcc-15, meson, distro Boost/gtest/nlohmann-json
+  apt_extra: [libzstd-dev]      # packages on top of the common set
+  setup: meson setup build ...  # configure command run by the verifier and by discover_f2p.sh
+  vendored:                     # pinned archives unpacked into the source tree (sha256 checked), instead of
+    - {repo: openbmc/sdbusplus, commit: <sha>, sha256: <sha256>, dest: subprojects/sdbusplus}  # `revision = HEAD` wraps
+  prepare: [cd /app && meson subprojects download libgpiod]   # optional RUN lines (wrap-file downloads are hash pinned)
+```
+
+Vendored projects are pinned to the last upstream commit before the committer date of the base commit.
+`tools/verify_meson.py` replaces `verify.py` for these tasks.
+Besides the rules of `verify.py` it runs each F2P executable (the introspected path of the one executable target
+with that name, not a file found by name under `build/`) with `--gtest_output=xml` to a fresh random path and
+requires that report to list the case as run without failure, so an executable that prints the pass line and exits
+early fails. An F2P executable may link library code outside the test paths (dbus-sensors) when the meson file
+that defines it is under the test paths. Residual risk, in addition to the section below: library code that is
+linked into such an executable (or `add_project_arguments` in the root `meson.build`, which the agent controls)
+can still forge both the pass line and the XML report; read the trajectory of an unexpectedly easy solve.
+
+Environment notes: bmcweb builds with `-Db_lto=false` (LTO objects in the static library lack a symbol table with plain
+`ar`, which showed up as undefined Boost asio symbols); bases older than the Boost 1.90 upgrade (2026-03-25) do not build
+with the distro Boost; dbus-sensors needs libgpiod 1.x (wrap), and Docker's default seccomp profile blocks io_uring, so
+the nvidia-gpu suite cannot pass in a container and is left out of pass-to-pass.
+
+## Difficulty rule (`difficulty_estimate`)
+
+From the gold patch only, never from any model result: `hard` = at least 3 gold files or more than 60 changed gold
+lines; `medium` = 2 gold files, or 16-60 changed lines, or at least 3 fail-to-pass cases; otherwise `easy`.
