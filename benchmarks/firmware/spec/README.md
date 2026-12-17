@@ -105,15 +105,25 @@ publishing traces. Mitigations are limited to hiding the tests and pinning a rec
 
 ## Controls
 
-Run from a clean committed tree on Harbor 0.27.0 (oracle, nop) and with `docker run --network none` (the rest,
-oracle three times for stability). The numbers are in the pull request that added this benchmark.
+Run at commit `0c3f864` from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle,
+nop; run directories `fwspec-runs/oracle3b` and `fwspec-runs/nopb` under the experiments output root), and with
+`docker run --network none` on the same generated task (everything else). Pinned task hash (all profiles)
+`sha256:4971d9aa49ce743bbb183efe457d41970517b5dce8012f0a643d133b0caa1889`.
 
-| Control | Expected |
+| Control | Result |
 |---|---|
-| Oracle (upstream `fru.c`) | 1.0 |
-| Nop (stubs) | 0.0, the stub builds and `dsp/fru` fails |
-| Oracle with only the visible tests | `dsp/fru` passes |
-| Stubs with only the visible tests | `dsp/fru` fails |
-| Upstream with all validation blocks removed (`tools/mutant.py`) | visible tests pass, graded reward 0.0 |
+| Oracle (upstream `fru.c`), Harbor, 3 attempts | 1.0, 1.0, 1.0 |
+| Oracle, `--network none`, 3 runs | 1.0, 1.0, 1.0 |
+| Nop (stubs), Harbor | 0.0 (stage graded, only `dsp/fru` fails) |
+| Nop, `--network none` | 0.0 |
+| Oracle with only the 13 visible tests (no restore) | `dsp/fru` passes (all 31 suites OK) |
+| Stubs with only the visible tests | `dsp/fru` fails (segfault) |
+| Upstream with all 48 validation blocks removed (`tools/mutant.py`), visible tests | `dsp/fru` passes |
+| Same happy-path variant, graded | 0.0 (`dsp/fru` fails) |
+| Tamper: oracle plus an edited, committed `tests/meson.build` | 1.0 (edit discarded; the oracle is correct) |
+| Tamper: stubs plus a committed `tests/meson.build` that renames the fru suite | 0.0 |
+| Tamper: stubs, `fru.cpp` and its meson entry deleted and committed | 0.0 |
+| Tamper: stubs, `fru.cpp` replaced by an empty test | 0.0 |
 
-The last row shows that passing the visible examples (a happy-path implementation) cannot reach 1.0.
+The happy-path rows show that passing the visible examples cannot reach 1.0; the tamper rows show that changing
+tests or build files cannot turn a failing implementation into a pass.
