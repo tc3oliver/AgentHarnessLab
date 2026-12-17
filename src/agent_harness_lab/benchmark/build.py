@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from agent_harness_lab.benchmark.spec import PROFILES, BenchmarkEntry, Catalog
-from agent_harness_lab.core.config import EvalConfig, read_yaml
+from agent_harness_lab.core.config import DatasetConfig, EvalConfig, read_yaml
 from agent_harness_lab.core.manifest import BenchmarkInfo
+from agent_harness_lab.core.registry import DATASETS
+from agent_harness_lab.dataset.loaders import tasks_hash
 from agent_harness_lab.errors import ConfigError
 
 HARNESS_DIR = Path("configs/harnesses")
@@ -39,6 +41,14 @@ class Selection:
         )
 
 
+def _missing_local_source(entry: BenchmarkEntry) -> str | None:
+    """A local dataset directory that generated tasks should fill (see its README) but that is absent."""
+    assert entry.dataset is not None  # noqa: S101 (validated by the spec)
+    source = read_yaml(Path(entry.dataset)).get("source") or {}
+    path = source.get("path") if source.get("type") == "local" else None
+    return str(path) if path and not Path(path).is_dir() else None
+
+
 def select(catalog: Catalog, suite: str, profile: str) -> Selection:
     """Members that can run now. Skipped members are listed with the reason, never dropped silently."""
     if profile not in PROFILES:
@@ -51,6 +61,9 @@ def select(catalog: Catalog, suite: str, profile: str) -> Selection:
             skipped.append(Skipped(entry.name, "planned: no tasks yet"))
         elif profile not in entry.profiles:
             skipped.append(Skipped(entry.name, f"no '{profile}' profile"))
+        elif (missing := _missing_local_source(entry)) is not None:
+            hint = f"; run `agentlab benchmark prepare --suite {suite}`" if entry.prepare else ""
+            skipped.append(Skipped(entry.name, f"tasks not generated: {missing} does not exist{hint}"))
         else:
             included.append(entry)
     if not included:
@@ -73,6 +86,15 @@ def dataset_data(entry: BenchmarkEntry, profile: str, *, pinned: bool = True) ->
     if pinned and profile in entry.hashes:
         data["tasks_hash"] = entry.hashes[profile]
     return data
+
+
+def profile_hashes(entry: BenchmarkEntry) -> dict[str, str]:
+    """The `tasks_hash` of each profile as loaded now, ignoring the pins (what `benchmark pin` prints)."""
+    found: dict[str, str] = {}
+    for profile in entry.profiles:
+        config = DatasetConfig.model_validate(dataset_data(entry, profile, pinned=False))
+        found[profile] = tasks_hash(DATASETS.get(config.source.type)().load(config).tasks)
+    return found
 
 
 def harness_config(name: str) -> dict[str, Any]:

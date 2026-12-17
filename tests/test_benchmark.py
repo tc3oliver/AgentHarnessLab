@@ -24,13 +24,13 @@ def test_suites_expand_without_duplicates(catalog: Catalog) -> None:
 def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog) -> None:
     selection = select(catalog, "all", "quick")
     assert "firmware-bios" not in [b.name for b in selection.included]
-    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc", "terminal-bench-2.1"}
+    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "terminal-bench-2.1"}
     assert selection.info().skipped
 
 
 def test_nothing_runnable_is_an_error(catalog: Catalog) -> None:
     with pytest.raises(ConfigError, match="nothing to run"):
-        select(catalog, "firmware", "quick")
+        select(catalog, "bios", "quick")
 
 
 def test_unknown_profile_and_suite(catalog: Catalog) -> None:
@@ -92,3 +92,25 @@ def test_local_profiles_are_pinned_by_hash(catalog: Catalog, monkeypatch: pytest
 def test_suite_goes_into_the_manifest_and_comparability(catalog: Catalog) -> None:
     info = select(catalog, "all", "quick").info()
     assert info.suite == "all" and "firmware-bios" in info.skipped and "devbench" in info.benchmarks
+
+
+def test_local_dataset_not_generated_is_skipped_with_a_reason(tmp_path, monkeypatch):
+    (tmp_path / "configs/datasets").mkdir(parents=True)
+    (tmp_path / "benchmarks/catalog").mkdir(parents=True)
+    (tmp_path / "benchmarks/suites").mkdir(parents=True)
+    (tmp_path / "benchmarks/domains.yaml").write_text((Path("benchmarks/domains.yaml")).read_text())
+    (tmp_path / "configs/datasets/gen.yaml").write_text(
+        "name: gen\nversion: '1'\nsource: {type: local, path: generated/tasks}\n"
+        "split: validation\nlicense: MIT\n"
+    )
+    (tmp_path / "benchmarks/catalog/gen.yaml").write_text(
+        "name: gen\ntitle: g\ndomain: bmc\ncoverage: direct\nlevel: agent\n"
+        "status: available\nverification: v\n"
+        "dataset: configs/datasets/gen.yaml\nlicense: MIT\nprofiles: {quick: all}\n"
+    )
+    suite = "name: s\nversion: 1\ndescription: d\nmembers: [gen]\n"
+    (tmp_path / "benchmarks/suites/s.yaml").write_text(suite)
+    monkeypatch.chdir(tmp_path)
+    catalog = Catalog(Path("benchmarks"))
+    with pytest.raises(ConfigError, match="tasks not generated"):
+        select(catalog, "s", "quick")
