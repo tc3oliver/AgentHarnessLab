@@ -277,7 +277,7 @@ binop tests exists. With only the defconfig change applied (command built, old s
 `binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
 error-message formats and the output layout, because the tests compare them.
 
-Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs28`, run on commit `01d9b40`, `dirty: false`, status completed; later commits change documentation only); oracle x3 stable (`runs24-s*`, 193-195 s per run for the 5 tasks, run before the last statement edits, which did not touch the verifier or the tests). Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
+Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on `d565e28` (`bios-edk2-runs27`, `dirty: false`, status completed; the current head differs from it only in README lines). Oracle x3 stable (`runs24-s*`, made on the tree that became `da20381`, before the statement edits that `d565e28` added, which did not touch the verifier or the tests): 193-195 s per run for 5 tasks, against 144-164 s per run for the earlier 4 tasks (`runs22-s*`); the difference is the added virtio task, whose `dm` suite takes about 40 s. Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
 `tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
 on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
 scores 0.0 with real test output.
