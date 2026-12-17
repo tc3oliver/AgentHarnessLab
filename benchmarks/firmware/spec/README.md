@@ -31,14 +31,13 @@ Fixed rules, set before any model was run on this task:
   `task.yaml`), 13 tests. All other tests are hidden. No test was picked individually.
 - Not graded: a test that needs a convention found neither in DSP0257 nor in the instruction's general rules
   (R1 to R3 below). A rule that exists only for one function (the `get_fru_record_by_option` note) does not count.
-  Dropped: `GetFruRecordByOption.badArgs` (expects `PLDM_ERROR` for NULL arguments, against the NULL rule), and
-  `mismatchFruFieldAndLengthOverrun` and `mismatchFruFieldLengthExcessive` (they need the walk-every-record rule of
-  a single function, which an earlier draft of the instruction stated and review removed). The decisions were made
-  from the test file and review comments, before any model was run and without looking at results.
+  Only `GetFruRecordByOption.badArgs` is dropped (it expects `PLDM_ERROR` for NULL arguments, against the NULL
+  rule). Two more tests were dropped in an earlier draft and are graded again after review, see the derivation
+  below. The decisions were made from the test file and review comments, before any model was run.
 - Visible to the agent: libpldm with `fru.c` stubbed (all 16 functions keep their declarations and return
   `PLDM_ERROR`), the 13 visible tests, `docs/dsp0257-excerpt.txt` and an instruction that states libpldm's
   return-value conventions in our own words (marked as written by this project, not DSP0257 text).
-- Hidden (in `tests/` only): the other 20 graded tests of `fru.cpp`.
+- Hidden (in `tests/` only): the other 22 graded tests of `fru.cpp`.
 - Grading: `tests/restore.tar` holds the pristine tree (build files, headers, every source file except
   `src/dsp/fru.c`, all tests with the full `fru.cpp`). The verifier deletes the agent's copy of each top-level
   entry in it, unpacks the tarball, keeps only the agent's `src/dsp/fru.c`, builds with meson and runs the suites.
@@ -73,8 +72,19 @@ of a spec-only solver.
 | GetFruRecordByOption.match | ft 0 wildcard: whole 8-byte record returned | R4, E 13.4 (wildcard), E 10, record layout |
 | GetFruRecordByOption.matchFirst | selects record by set id and type (first of two) | R4, E 10, record layout |
 | GetFruRecordByOption.rsiMatchSecond | selects the second record | R4, E 10, record layout |
-| GetFruRecordByOption.matchSmallOutputBufferStatic | capacity 1 for an 8-byte record: INVALID_LENGTH | R2 (output buffer too small), R4 (capacity on entry) |
-| GetFruRecordByOption.matchSmallOutputBufferDynamic | capacity 8 for a 9-byte record: INVALID_LENGTH | R2 (output buffer too small), R4 (capacity on entry) |
+| GetFruRecordByOption.mismatchFruFieldAndLengthOverrun | non-matching record announces 2 fields, 1 present: INVALID_LENGTH | R2, E 10 (record layout) |
+| GetFruRecordByOption.mismatchFruFieldLengthExcessive | non-matching record, field length 9 with 1 byte left: INVALID_LENGTH | R2, E 10 (record layout) |
+| GetFruRecordByOption.matchSmallOutputBufferStatic | capacity 1 for an 8-byte record: INVALID_LENGTH | R2 (output buffer too small), R4 and H (capacity on entry) |
+| GetFruRecordByOption.matchSmallOutputBufferDynamic | capacity 8 for a 9-byte record: INVALID_LENGTH | R2 (output buffer too small), R4 and H (capacity on entry) |
+
+Derivation of the two non-matching-record tests. A record has no total-length field (E 10): its end is found only
+by reading its field count and then each field's length byte, so a reader must walk the fields of a record to reach
+the next one, matching or not. In `mismatchFruFieldAndLengthOverrun` the record announces 2 fields but the table
+holds one field whose length byte (2) exceeds the 1 byte left; in `mismatchFruFieldLengthExcessive` the first field's
+length byte (9) exceeds the 1 byte left. In both the data is truncated, which R2 maps to `PLDM_ERROR_INVALID_LENGTH`;
+no other code or output is consistent with R2 and E 10, so the answer is unique. The earlier exclusion was made
+because an earlier draft of R4 spelled out the walk; with R4 reduced to the contract the tests follow from E 10 and
+R2 alone, like `matchBadTlvLength`. They are graded.
 
 Before this check the instruction did not state that NULL pointers are checked before the length, that an error
 completion code still returns SUCCESS, or the wildcard and in/out size contract of the helper `get_fru_record_by_option`; those were added to the
@@ -111,7 +121,7 @@ publishing traces. Mitigations are limited to hiding the tests and pinning a rec
 Run at commit `b27d1cc` from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle,
 nop; run directories `fwspec-runs/oracle3c` and `fwspec-runs/nopc` under the experiments output root), and with
 `docker run --network none` on the same generated task (everything else). Pinned task hash (all profiles)
-`sha256:d369ebd590b01827d6e22c452cdbde50bb036e78d981af2041588f735078fa96`.
+`sha256:b29cd68d6a5606459ce9c47e536f377e4d01a40ae4cb69687a1bd56d2d23dc8d`.
 
 | Control | Result |
 |---|---|

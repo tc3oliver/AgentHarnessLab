@@ -61,5 +61,3 @@ expected_suites:
 # general rules (single-function rules do not count)
 exclude_tests:
   - GetFruRecordByOption.badArgs
-  - GetFruRecordByOption.mismatchFruFieldAndLengthOverrun
-  - GetFruRecordByOption.mismatchFruFieldLengthExcessive
