@@ -1,0 +1,83 @@
+id: synth-libpldm-hard-0bf9fad8
+benchmark: firmware-synthetic-libpldm
+tier: hard
+knobs:
+  n_functions: 4
+  removed_exec_lines: 67
+  n_test_binaries: 1
+  n_fail_to_pass: 8
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/platform.c::decode_platform_event_message_req
+  name: decode_platform_event_message_req
+  file: src/dsp/platform.c
+  start: 1092
+  end: 1126
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - format_version
+  - tid
+  - event_class
+  - event_data_offset
+- id: src/dsp/platform.c::decode_platform_event_message_resp
+  name: decode_platform_event_message_resp
+  file: src/dsp/platform.c
+  start: 1373
+  end: 1416
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - completion_code
+  - platform_event_status
+- id: src/dsp/platform.c::encode_platform_event_message_req
+  name: encode_platform_event_message_req
+  file: src/dsp/platform.c
+  start: 1318
+  end: 1370
+  ret: int
+  params:
+  - instance_id
+  - format_version
+  - tid
+  - event_class
+  - event_data
+  - event_data_length
+  - msg
+  - payload_length
+- id: src/dsp/platform.c::encode_platform_event_message_resp
+  name: encode_platform_event_message_resp
+  file: src/dsp/platform.c
+  start: 1198
+  end: 1228
+  ret: int
+  params:
+  - instance_id
+  - completion_code
+  - platform_event_status
+  - msg
+tests:
+  binaries:
+  - dsp/platform
+  fail_to_pass:
+  - dsp/platform::PlatformEventMessage.testBadDecodeRequest
+  - dsp/platform::PlatformEventMessage.testBadDecodeResponse
+  - dsp/platform::PlatformEventMessage.testBadEncodeRequest
+  - dsp/platform::PlatformEventMessage.testBadEncodeResponse
+  - dsp/platform::PlatformEventMessage.testGoodDecodeResponse
+  - dsp/platform::PlatformEventMessage.testGoodEncodeRequest
+  - dsp/platform::PlatformEventMessage.testGoodEncodeResponse
+  - dsp/platform::PlatformEventMessage.testGoodStateSensorDecodeRequest
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

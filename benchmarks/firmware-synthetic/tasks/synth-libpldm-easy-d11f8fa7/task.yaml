@@ -1,0 +1,37 @@
+id: synth-libpldm-easy-d11f8fa7
+benchmark: firmware-synthetic-libpldm
+tier: easy
+knobs:
+  n_functions: 1
+  removed_exec_lines: 7
+  n_test_binaries: 1
+  n_fail_to_pass: 2
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/platform.c::decode_get_state_effecter_states_req
+  name: decode_get_state_effecter_states_req
+  file: src/dsp/platform.c
+  start: 3195
+  end: 3216
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - effecter_id
+tests:
+  binaries:
+  - dsp/platform
+  fail_to_pass:
+  - dsp/platform::GetStateEffecterStates.testBadDecodeRequest
+  - dsp/platform::GetStateEffecterStates.testEncodeAndDecodeRequest
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

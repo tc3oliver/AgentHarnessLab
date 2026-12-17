@@ -1,0 +1,59 @@
+name: firmware-synthetic-libpldm
+title: Synthetic libpldm tasks (function bodies removed)
+domain: bmc
+coverage: proxy
+level: agent
+status: available
+synthetic: true
+dataset: configs/datasets/firmware-synthetic-libpldm.yaml
+license: Apache-2.0 OR GPL-2.0-or-later
+verification: 'libpldm''s own meson/gtest unit tests, one verdict per gtest case, in a container; fail-to-pass cases
+  must pass and every other passing case must keep passing. Hidden: the tests are restored before grading.'
+notes: 'SYNTHETIC. 76 tasks (full) made from libpldm 0.18.0 (OpenBMC, commit be5a968e) by removing the bodies of
+  functions that its unit tests cover; the agent restores them. Not upstream history: labelled in reports, kept
+  apart from firmware-bios and firmware-bmc scores, never in the `firmware` suite. Method, rules and limits: benchmarks/firmware-synthetic/README.md.
+  Tiers by the number of removed functions only: easy 1 (30 tasks), medium 2 on one call (30), hard 4 of one command
+  family (16; the call graph is flat, so four on one chain do not exist). Quick: the first 7 admitted tasks of each
+  tier (21), smoke: the first of each tier (3). Selection by sha256(''agentlab-synth-v1:'' + key) order inside a
+  pool of 286 covered functions (6 to 80 executable lines, at least 80% run, dsp/fru.c and dsp/bios.c excluded for
+  the spec-driven benchmark, exact duplicate bodies dropped); a candidate whose stubbed tree does not compile or
+  whose removal fails no test is replaced by the next in the list (1 of 77 tried was dropped). F2P and P2P are gtest
+  cases (non-gtest tests are one case), 3 runs each; the statement lists test binaries, not case names. Controls
+  (Harbor 0.27.0): to be recorded after the Harbor run. The code is public and may be in the model''s training data; unit tests
+  only, not hardware.'
+profiles:
+  smoke:
+  - synth-libpldm-easy-abbb1a49
+  - synth-libpldm-medium-8c29c331
+  - synth-libpldm-hard-20f9cc8b
+  quick:
+  - synth-libpldm-easy-abbb1a49
+  - synth-libpldm-easy-fb169f2d
+  - synth-libpldm-easy-ded8a694
+  - synth-libpldm-easy-6c4d0208
+  - synth-libpldm-easy-21d54df6
+  - synth-libpldm-easy-78630e62
+  - synth-libpldm-easy-066db422
+  - synth-libpldm-medium-8c29c331
+  - synth-libpldm-medium-3756211a
+  - synth-libpldm-medium-6f6e8b75
+  - synth-libpldm-medium-ba4f8b44
+  - synth-libpldm-medium-bbc2ef89
+  - synth-libpldm-medium-13347785
+  - synth-libpldm-medium-8d2f8577
+  - synth-libpldm-hard-20f9cc8b
+  - synth-libpldm-hard-530e7ded
+  - synth-libpldm-hard-211d9333
+  - synth-libpldm-hard-e6b3dce4
+  - synth-libpldm-hard-4d488bb7
+  - synth-libpldm-hard-7a8fa2eb
+  - synth-libpldm-hard-103da5e3
+  full: all
+hashes:
+  smoke: sha256:d5ce7dc072566b400303ffcacea05006ec51e9088c791ba011d4ed25949855b4
+  quick: sha256:a6f6e0c5b938b4985ad86e01c2516f03392c146df8bfb021a9d0b0a1fe334ca1
+  full: sha256:2b990d882196eacbc2229a4755221e2d37ee50ace70918201431c3d774420a07
+prepare:
+- repo: https://github.com/openbmc/libpldm
+  generator: benchmarks/firmware-synthetic/tools/make_task.py
+  tasks: benchmarks/firmware-synthetic/tasks/synth-libpldm-*

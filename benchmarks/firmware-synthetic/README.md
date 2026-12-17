@@ -1,0 +1,98 @@
+# firmware-synthetic: libpldm tasks made by removing function bodies
+
+**Synthetic.** The tasks are not upstream history: a fixed rule removes the bodies of functions that libpldm's own
+unit tests cover, and the agent must write them again. Scores are reported apart from the real-task benchmarks
+(`firmware-bios`, `firmware-bmc`), reports are labelled "Synthetic benchmark", and the suite `synthetic-firmware`
+is not part of `firmware`. The code is public, so a model may have seen it; the benchmark measures locating,
+understanding and rewriting protocol code from its documentation and tests, not unseen code. Unit tests only,
+not hardware.
+
+| Part | Where |
+|---|---|
+| Pinned source (commit, archive sha256, licence) | `libpldm/source.yaml` (libpldm 0.18.0, `be5a968e`) |
+| Covered functions (588 with executable lines) | `libpldm/candidates.json`, from `tools/coverage.sh` |
+| Ranked candidates per tier | `libpldm/ranked.json`, from `tools/select.py` |
+| Admission log (what was tried, what was dropped and why) | `libpldm/admission-<tier>.json`, from `tools/discover.sh` |
+| Stable passing cases at the base commit | `libpldm/base_cases.txt` (969) |
+| Task specs (committed) | `tasks/<id>/task.yaml` |
+| Generated Harbor tasks (not committed) | `generated/tasks/<id>/`, from `agentlab benchmark prepare --suite synthetic-firmware` |
+| Profiles | `tools/profiles.py`, listed in `benchmarks/catalog/firmware-synthetic-libpldm.yaml` |
+
+Licence: libpldm is Apache-2.0 OR GPL-2.0-or-later. The generated tasks are modified copies of it, so only the
+generator, the pinned commit and the rules are committed; the image downloads the pinned archive and checks its
+sha256.
+
+## Method, in order (no model result is read anywhere)
+
+1. **Coverage.** `tools/coverage.sh` builds libpldm with gcov, runs each of the 31 meson tests alone and records
+   which lines it runs. Function boundaries come from ctags: gcov puts the start of functions declared with the
+   `LIBPLDM_ABI` macros on the header line. The call graph comes from `-fcallgraph-info`.
+2. **Pool** (`tools/select.py`): a `.c` function under `src/` of which at least 80% of the executable lines run,
+   by at least one test; 6 to 80 executable lines; a return type the stub can produce (`void`, `bool`, integers,
+   pointers); parameters it can cast; a body that occurs nowhere else in the repository (exact duplicates are
+   dropped: 16 of 588). `dsp/fru.c` and `dsp/bios.c` belong to the spec-driven benchmark, `transport/test.c` is test
+   support. 286 functions remain.
+3. **Tiers.** The only knob is the number of removed functions. Recorded per task in `task.yaml` and
+   `task.toml` (`tier`, `n_functions`, `removed_exec_lines`, `n_test_binaries`, `fail_to_pass`); the tier is also in
+   the task id, so results can be split by tier.
+   - `easy`: one pool function (286 candidates);
+   - `medium`: two pool functions on one call, A calls B (97 pairs);
+   - `hard`: four pool functions of one command family, same file and same name stem without the
+     `encode_`/`decode_`/`pldm_` prefix and `_req`/`_resp` suffix (16 families; with more than four members, the
+     four lowest ranks). The call graph of libpldm is flat, so four functions on one call chain do not exist
+     (1 chain).
+   Every list is ordered by `sha256("agentlab-synth-v1:" + key)`.
+4. **Stub** (`tools/stub.py`): the body between the braces is replaced by `(void)param;` for every parameter and the
+   neutral return (`return 0;`, `false`, `NULL`). The signature and every comment above the function stay. Static
+   functions keep their definition. Offsets and sha256 of every replaced body are pinned; the oracle restores
+   the original bytes and the tool checks that the file is byte-identical.
+5. **Admission** (`tools/discover.sh`): walk the ranked list of a tier in order and admit until the quota is met
+   (30 easy, 30 medium, all 16 hard; at most 10 easy tasks per source file). A candidate is dropped, and the
+   next one in the list takes its place, when the stubbed tree does not compile (`stub_build_failed`), when no
+   test case fails with the stub (`no_f2p`), or when restoring does not give back the original files
+   (`oracle_mismatch`). In this run: 31 easy tried (1 dropped: a parameter named by a macro, `stub_build_failed`),
+   30 medium and 16 hard tried, none dropped.
+6. **Fail-to-pass and pass-to-pass at case level.** Every test is run with `--gtest_output=json`; a test that is not
+   gtest is one case. Only the test binaries that run the stubbed lines are run with the stub (the others cannot
+   change). F2P: passes at the base, fails in all 3 runs with the stub (a crash fails every case of its binary;
+   a case missing from the report counts as failed). Cases that fail in some runs and pass in others are
+   `unstable` and counted in neither set. P2P: every other case that passes in 3 of 3 runs at the base.
+   A candidate without F2P cases is dropped.
+7. **Profiles** (`tools/profiles.py`): `full` = every admitted task (76); `quick` = the first 7 admitted tasks of
+   each tier (easy: at most 3 per source file), 21 in all; `smoke` = the first admitted task of each tier.
+
+## The statement
+
+Generated from a template, no model-written text: the function names, the declaration up to the opening brace, the
+Doxygen comment of the prototype in `include/libpldm/*.h` (when there is one), and the **test binary names**
+(for example `dsp/platform`), never the case names (a case name such as `NullMsg` or `BadTransferOpflag` tells too
+much about the behaviour). No fragment of the removed body appears in it.
+
+## The grader and what it does not defend against
+
+The verifier deletes everything except the `.c` and `.h` files under `src/` and `include/`, extracts the pristine tree
+(`tests/base_tree.tar.gz`, uploaded after the agent finished), configures, builds, runs every test and requires
+every F2P and P2P case to pass. Edited tests, build files and scripts are therefore discarded.
+
+Anti-shortcut measures: the image has no `.git` history of the upstream (a fresh repository whose only commit is the
+stubbed tree), no build directory and no coverage data; the original bodies exist only in `solution/`; no
+function whose body occurs elsewhere in the repository is used; `tools/check_task.sh` runs the controls (oracle 1.0,
+nop 0.0, `restore`: oracle plus wrecked tests and build files still 1.0, `tamper`: tests replaced by empty
+`main`s, `tests/meson.build` emptied and a constructor that exits 0 in the library, still 0.0).
+
+Limits (the same container and root as the agent): code in `src/` still runs during grading, so a deliberately
+hostile library could fake the report; the controls above show that the obvious attempts fail, not that none
+exist. Treat a solved task with a tiny diff or a trajectory that touches the system tools as suspect. Sibling
+functions of one family have the same shape (51 of the 294 first pool functions had a same-shaped sibling): an agent
+may copy the pattern of a neighbour; that is part of the task and is not removed. The F2P of a medium task is large
+(median 53 cases): the removed functions are shared by many tests.
+
+## Regenerate
+
+```bash
+uv run agentlab benchmark prepare --suite synthetic-firmware   # clones libpldm, generates, checks the pinned hashes
+uv run agentlab benchmark pin --benchmark firmware-synthetic-libpldm   # after a change of the rules
+```
+
+Offline steps (need Docker; 4 CPUs): `tools/coverage.sh SRC libpldm/candidates.json`, `tools/select.py`,
+`tools/discover.sh SRC OUT TIER QUOTA`, `tools/profiles.py`.

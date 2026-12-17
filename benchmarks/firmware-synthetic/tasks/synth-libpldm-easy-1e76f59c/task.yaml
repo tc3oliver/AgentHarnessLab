@@ -1,0 +1,40 @@
+id: synth-libpldm-easy-1e76f59c
+benchmark: firmware-synthetic-libpldm
+tier: easy
+knobs:
+  n_functions: 1
+  removed_exec_lines: 12
+  n_test_binaries: 1
+  n_fail_to_pass: 5
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/platform.c::decode_pldm_platform_set_numeric_effecter_enable_req
+  name: decode_pldm_platform_set_numeric_effecter_enable_req
+  file: src/dsp/platform.c
+  start: 4324
+  end: 4362
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - req
+tests:
+  binaries:
+  - dsp/platform
+  fail_to_pass:
+  - dsp/platform::DecodeSetNumericEffecterEnableReq.testBadDecodeInvalidOperationalState
+  - dsp/platform::DecodeSetNumericEffecterEnableReq.testBadDecodeInvalidPayloadLength
+  - dsp/platform::DecodeSetNumericEffecterEnableReq.testBadDecodeNullMsg
+  - dsp/platform::DecodeSetNumericEffecterEnableReq.testBadDecodeNullReq
+  - dsp/platform::DecodeSetNumericEffecterEnableReq.testGoodDecode
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

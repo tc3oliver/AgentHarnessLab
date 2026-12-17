@@ -1,0 +1,80 @@
+id: synth-libpldm-hard-211d9333
+benchmark: firmware-synthetic-libpldm
+tier: hard
+knobs:
+  n_functions: 4
+  removed_exec_lines: 44
+  n_test_binaries: 1
+  n_fail_to_pass: 8
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/oem/ibm/file_io.c::decode_read_file_req
+  name: decode_read_file_req
+  file: src/oem/ibm/file_io.c
+  start: 239
+  end: 260
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - file_handle
+  - offset
+  - length
+- id: src/oem/ibm/file_io.c::decode_read_file_resp
+  name: decode_read_file_resp
+  file: src/oem/ibm/file_io.c
+  start: 295
+  end: 320
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - completion_code
+  - length
+  - file_data_offset
+- id: src/oem/ibm/file_io.c::encode_read_file_req
+  name: encode_read_file_req
+  file: src/oem/ibm/file_io.c
+  start: 263
+  end: 292
+  ret: int
+  params:
+  - instance_id
+  - file_handle
+  - offset
+  - length
+  - msg
+- id: src/oem/ibm/file_io.c::encode_read_file_resp
+  name: encode_read_file_resp
+  file: src/oem/ibm/file_io.c
+  start: 323
+  end: 349
+  ret: int
+  params:
+  - instance_id
+  - completion_code
+  - length
+  - msg
+tests:
+  binaries:
+  - oem/ibm/fileio
+  fail_to_pass:
+  - oem/ibm/fileio::ReadFile.testGoodDecodeRequest
+  - oem/ibm/fileio::ReadFile.testGoodDecodeResponse
+  - oem/ibm/fileio::ReadFile.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadFile.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFile.testBadDecodeRequest
+  - oem/ibm/fileio::ReadWriteFile.testBadDecodeResponse
+  - oem/ibm/fileio::ReadWriteFile.testBadEncodeRequest
+  - oem/ibm/fileio::ReadWriteFile.testBadEncodeResponse
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

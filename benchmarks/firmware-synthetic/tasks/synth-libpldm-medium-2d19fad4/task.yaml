@@ -1,0 +1,87 @@
+id: synth-libpldm-medium-2d19fad4
+benchmark: firmware-synthetic-libpldm
+tier: medium
+knobs:
+  n_functions: 2
+  removed_exec_lines: 35
+  n_test_binaries: 1
+  n_fail_to_pass: 37
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/pdr.c::pldm_pdr_fru_record_set_find_by_rsi
+  name: pldm_pdr_fru_record_set_find_by_rsi
+  file: src/dsp/pdr.c
+  start: 331
+  end: 369
+  ret: const pldm_pdr_record *
+  params:
+  - repo
+  - fru_rsi
+  - terminus_handle
+  - entity_type
+  - entity_instance_num
+  - container_id
+- id: src/dsp/pdr.c::pldm_pdr_find_record_by_type
+  name: pldm_pdr_find_record_by_type
+  file: src/dsp/pdr.c
+  start: 223
+  end: 251
+  ret: const pldm_pdr_record *
+  params:
+  - repo
+  - pdr_type
+  - curr_record
+  - data
+  - size
+tests:
+  binaries:
+  - dsp/pdr
+  fail_to_pass:
+  - dsp/pdr::EntityAssociationPDR.findAndAddRemotePDR
+  - dsp/pdr::EntityAssociationPDR.testAddContainedEntityNew
+  - dsp/pdr::EntityAssociationPDR.testAddContainedEntityRemotePDR
+  - dsp/pdr::EntityAssociationPDR.testBuild
+  - dsp/pdr::EntityAssociationPDR.testCopyTree
+  - dsp/pdr::EntityAssociationPDR.testDeleteNode
+  - dsp/pdr::EntityAssociationPDR.testEntityInstanceNumber
+  - dsp/pdr::EntityAssociationPDR.testExtract
+  - dsp/pdr::EntityAssociationPDR.testExtractRejectsOverlongChildren
+  - dsp/pdr::EntityAssociationPDR.testExtractValidChildren
+  - dsp/pdr::EntityAssociationPDR.testFind
+  - dsp/pdr::EntityAssociationPDR.testFindChildContainerID
+  - dsp/pdr::EntityAssociationPDR.testGetChildren
+  - dsp/pdr::EntityAssociationPDR.testInit
+  - dsp/pdr::EntityAssociationPDR.testNodeAddCheck
+  - dsp/pdr::EntityAssociationPDR.testPDR
+  - dsp/pdr::EntityAssociationPDR.testPDRWithRecordHandle
+  - dsp/pdr::EntityAssociationPDR.testRemoveContainedEntity
+  - dsp/pdr::EntityAssociationPDR.testSpecialTrees
+  - dsp/pdr::PDRAccess.testFindByType
+  - dsp/pdr::PDRAccess.testGet
+  - dsp/pdr::PDRAccess.testGetNext
+  - dsp/pdr::PDRAccess.testGetTerminusHandle
+  - dsp/pdr::PDRAccess.testInit
+  - dsp/pdr::PDRAccess.testRemoveByEffecterID
+  - dsp/pdr::PDRAccess.testRemoveByEffecterIDDecodeFailure
+  - dsp/pdr::PDRAccess.testRemoveByRecordHandle
+  - dsp/pdr::PDRAccess.testRemoveBySensorID
+  - dsp/pdr::PDRAccess.testRemoveBySensorIDDecodeFailure
+  - dsp/pdr::PDRRemoveByTerminus.testRemoveByTerminus
+  - dsp/pdr::PDRUpdate.tesFindtFruRecordSet
+  - dsp/pdr::PDRUpdate.testAdd
+  - dsp/pdr::PDRUpdate.testAddBufferTooSmall
+  - dsp/pdr::PDRUpdate.testAddFruRecordSet
+  - dsp/pdr::PDRUpdate.testFindLastInRange
+  - dsp/pdr::PDRUpdate.testRemove
+  - dsp/pdr::PDRUpdate.testRemoveFruRecord
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200
