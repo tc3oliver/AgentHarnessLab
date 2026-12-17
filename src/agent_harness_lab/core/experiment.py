@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
 import signal
 import threading
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +23,8 @@ from agent_harness_lab.errors import ConfigError, RunError
 from agent_harness_lab.evaluation.base import EvaluationRunner, TrialSpec
 from agent_harness_lab.harness.base import HarnessAdapter
 from agent_harness_lab.reporting.writers import RESULTS_FILE, ResultWriter, check_formats, write_reports
+
+logger = logging.getLogger(__name__)
 
 _OWNED = (MANIFEST_FILE, f"{MANIFEST_FILE}.tmp", RESULTS_FILE, "results.parquet", "report.md")
 
@@ -117,6 +121,7 @@ def run_evaluation(
 
     results: list[TrialResult] = []
     expected = {(s.dataset, s.task.task_id, s.harness.name, s.attempt) for s in plan}
+    held: list[int] = []
     with _terminate_as_failure():
         try:
             manifest.write(run_dir)
@@ -131,19 +136,23 @@ def run_evaluation(
                     writer.write(result)
             if expected:
                 raise RunError(f"runner returned {len(results)} of {len(plan)} planned trials")
-            _finish(manifest, results, "completed", None)
-            write_reports(run_dir, manifest, results, config.report.formats)
+            with signals_ignored(held):  # a late signal must not turn a completed run into a failed one
+                _finish(manifest, results, "completed", None)
+                write_reports(run_dir, manifest, results, config.report.formats)
+                manifest.write(run_dir)
         except BaseException as exc:  # record interrupts too; the exception is always re-raised
             reason = exc.reason if isinstance(exc, Terminated) else f"{type(exc).__name__}: {exc}"
             with signals_ignored():  # a second signal must not cut the record short
                 _finish(manifest, results, "failed", reason)
-                with suppress(OSError):  # keep the original exception, not one from a second failed write
+                try:
                     manifest.write(run_dir)
+                except OSError as write_error:  # keep the original exception, not this one
+                    logger.warning("cannot record the failure of run %s: %s", config.name, write_error)
             raise
-        # Outside the try: a signal held here is re-sent afterwards and must not turn a completed run into a
-        # failed one. The process still exits with 128 + signal.
-        with signals_ignored():
-            manifest.write(run_dir)
+        if (
+            held
+        ):  # delivered only now: the run is complete and recorded, the process still exits with 128 + signal
+            os.kill(os.getpid(), held[0])
     return run_dir
 
 

@@ -175,7 +175,19 @@ def slow(self, *args):
     time.sleep(60)
 
 MockRunner.run = slow
-if len(sys.argv) > 3 and sys.argv[3] == "late":  # a signal while the manifest of a completed run is written
+if len(sys.argv) > 3 and sys.argv[3] == "reports":  # a signal right after the reports are written
+    import os, signal
+    from agent_harness_lab.core import experiment
+
+    reports = experiment.write_reports
+
+    def reports_then_signal(*args):
+        reports(*args)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    experiment.write_reports = reports_then_signal
+    MockRunner.run = real
+elif len(sys.argv) > 3 and sys.argv[3] == "late":  # a signal while the manifest of a completed run is written
     import os, signal
     from agent_harness_lab.core.manifest import Manifest
 
@@ -286,12 +298,13 @@ def test_the_host_stays_in_the_manifest_and_out_of_the_report(config: EvalConfig
     assert host and host not in (run_dir / "report.md").read_text()
 
 
-def test_a_signal_during_the_final_write_keeps_a_completed_run_completed(
-    config: EvalConfig, tmp_path: Path
+@pytest.mark.parametrize("mode", ["late", "reports"])
+def test_a_signal_while_a_run_completes_keeps_it_completed(
+    config: EvalConfig, tmp_path: Path, mode: str
 ) -> None:
     cfg, ready = tmp_path / "config.json", tmp_path / "ready"
     cfg.write_text(config.model_dump_json())
-    proc = subprocess.Popen([sys.executable, "-c", _SLOW_RUN, str(cfg), str(ready), "late"])  # noqa: S603
+    proc = subprocess.Popen([sys.executable, "-c", _SLOW_RUN, str(cfg), str(ready), mode])  # noqa: S603
     try:
         assert proc.wait(timeout=60) == 128 + signal.SIGTERM
     finally:
@@ -301,7 +314,7 @@ def test_a_signal_during_the_final_write_keeps_a_completed_run_completed(
 
 
 def test_a_failed_first_manifest_write_keeps_its_own_error(
-    config: EvalConfig, monkeypatch: pytest.MonkeyPatch
+    config: EvalConfig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     calls: list[str] = []
 
@@ -313,3 +326,4 @@ def test_a_failed_first_manifest_write_keeps_its_own_error(
     with pytest.raises(OSError, match="disk full"):
         run_evaluation(config)
     assert calls == ["running", "failed"]  # the failure was recorded as far as it could be
+    assert "cannot record the failure" in caplog.text
