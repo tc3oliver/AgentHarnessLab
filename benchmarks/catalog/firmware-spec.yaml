@@ -14,7 +14,11 @@ notes: >-
   Contamination risk is HIGH: libpldm and its tests are public, so a model may recall the implementation
   rather than derive it; treat scores as an upper bound. Not the same as the history-derived firmware-bmc tasks.
   Excludes src/dsp/fru.c and src/dsp/bios.c from any synthetic benchmark on libpldm. Tasks are generated, not
-  committed: python benchmarks/firmware/spec/tools/make_task.py --out benchmarks/firmware/generated-spec.
+  committed: `agentlab benchmark prepare --suite bmc`.
+  Coverage is `direct` because the task is BMC firmware work itself: implementing a DMTF PLDM message codec
+  (the management protocol OpenBMC uses toward platform devices) from its specification, in OpenBMC's own
+  library. The catalog's `proxy` means a related ability only (generic C or Python repository tasks), which this
+  is not. It is narrow, though: one module of one protocol, so it says little about the rest of the domain.
 profiles:
   smoke: [ahl-fwspec-libpldm-fru]
   quick: [ahl-fwspec-libpldm-fru]
@@ -23,3 +27,7 @@ hashes:
   smoke: sha256:301e3e04da00aec1d1cf292a9ffabc1248c9e871b67377a4134bc51e900ed357
   quick: sha256:301e3e04da00aec1d1cf292a9ffabc1248c9e871b67377a4134bc51e900ed357
   full: sha256:301e3e04da00aec1d1cf292a9ffabc1248c9e871b67377a4134bc51e900ed357
+prepare:
+  - repo: https://github.com/openbmc/libpldm
+    generator: benchmarks/firmware/spec/tools/make_task.py
+    tasks: benchmarks/firmware/spec/tasks/libpldm-*

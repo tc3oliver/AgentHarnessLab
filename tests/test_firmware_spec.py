@@ -79,7 +79,7 @@ def test_stub_generation_refuses_an_unmatched_function():
 
 
 def test_catalog_entry_and_pins():
-    meta = yaml.safe_load((SPEC_DIR / "spec.yaml").read_text())
+    meta = yaml.safe_load((SPEC_DIR / "tasks/libpldm-fru/task.yaml").read_text())
     assert len(meta["source"]["commit"]) == 40 and len(meta["source"]["tree_sha256"]) == 64
     assert len(meta["spec"]["sha256"]) == 64 and meta["spec"]["version"] == "2.0.0"
     assert len(set(meta["visible_tests"])) == len(meta["visible_tests"])
@@ -91,6 +91,9 @@ def test_catalog_entry_and_pins():
     assert entry.profiles["quick"] == [f"ahl-fwspec-{meta['id']}"]
     assert "firmware-spec" in [b.name for b in catalog.expand("bmc")]
     assert Path(ROOT / entry.dataset).is_file()
+    step = entry.prepare[0]
+    assert (ROOT / step.generator).is_file()
+    assert [p.name for p in ROOT.glob(step.tasks)] == [meta["id"]]
 
 
 def test_tree_hash_matches_the_hash_the_image_computes_and_ignores_compression():

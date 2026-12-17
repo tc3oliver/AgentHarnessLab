@@ -5,19 +5,22 @@ relevant specification text, and a few of the module's own tests. It must implem
 module's upstream tests are hidden and decide the reward.
 
 Current task: `ahl-fwspec-libpldm-fru`, `src/dsp/fru.c` of [openbmc/libpldm](https://github.com/openbmc/libpldm)
-(pinned commit in `spec.yaml`), DMTF DSP0257 "PLDM for FRU Data" 2.0.0 (2025-05-19), the version the code cites.
+(pinned commit in `tasks/libpldm-fru/task.yaml`), DMTF DSP0257 "PLDM for FRU Data" 2.0.0 (2025-05-19), the version the code cites.
 
 | Part | Where |
 |---|---|
-| Pins (libpldm commit and archive sha256, spec URL and sha256, visible tests, excerpt boundaries) | `spec.yaml` |
-| Generator | `tools/make_task.py` (`--fill-hash` prints the archive sha256; needs `pdftotext`) |
+| Pins (libpldm commit and archive sha256, spec URL and sha256, visible tests, excerpt boundaries) | `tasks/libpldm-fru/task.yaml` |
+| Generator | `tools/make_task.py` (`--fill-hash` prints the tree and excerpt sha256) |
 | Verifier (copied into the task) | `tools/verify.py` |
 | Mutant for the control "validation stripped" | `tools/mutant.py` |
 | Generated task (not committed) | `../generated-spec/ahl-fwspec-libpldm-fru/` |
 
 ```bash
-python benchmarks/firmware/spec/tools/make_task.py --out benchmarks/firmware/generated-spec
+uv run agentlab benchmark prepare --suite bmc   # clones libpldm into the cache, generates the task, checks the pinned hash
 ```
+
+The generator needs `docker` (for the pinned pdftotext image) and network access to the DMTF site; it reads libpldm
+from the clone that `prepare` provides.
 
 ## What the agent sees and what is hidden
 
@@ -41,7 +44,7 @@ Reading used here: excerpts given as task text for an implementation exercise on
 a use consistent with that purpose. The excerpt (section 10, section 13 up to 13.4, Annex A examples 14.1 and
 14.2) carries the attribution, the version (2.0.0) and the release date (2025-05-19). It is generated into the
 task, not committed. If a stricter reading is wanted, stop generating the task; nothing else depends on the text
-being included. Source: the DMTF URL in `spec.yaml`, checked against a sha256.
+being included. Source: the DMTF URL in `tasks/libpldm-fru/task.yaml`, checked against a sha256.
 
 The text is extracted with `tools/pdftotext.Dockerfile` (pinned base image digest and poppler-utils version) and
 the result must match `excerpt_sha256`; a mismatch fails generation, there is no fallback to another tool.

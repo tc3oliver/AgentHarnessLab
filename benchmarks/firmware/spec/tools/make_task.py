@@ -1,11 +1,15 @@
 """Build the spec-driven libpldm FRU task as a Harbor task directory.
 
-    python make_task.py --fill-hash                 # print the tree and excerpt sha256 of the pinned inputs
-    python make_task.py --out OUT_DIR [--keep PATH_TO_PDF]
+    python make_task.py TASK_DIR --clone CLONE --out OUT_DIR
+    python make_task.py TASK_DIR --clone CLONE --fill-hash      # print the tree and excerpt sha256 of the pins
+
+TASK_DIR holds `task.yaml`. CLONE is a git clone of the repository named there (`agentlab benchmark prepare`
+provides it); the pinned commit is read from it with `git archive`, the same tree as the GitHub archive the image
+downloads.
 
 The agent gets libpldm with `src/dsp/fru.c` reduced to signature-only stubs, a few of the module's own unit tests
 and excerpts of DMTF DSP0257 as text. The remaining tests are hidden and live in `tests/` only. Upstream source and
-the DMTF PDF are downloaded and checked against sha256 values in spec.yaml; nothing third-party is committed.
+the DMTF PDF are downloaded and checked against sha256 values in task.yaml; nothing third-party is committed.
 Needs `pdftotext` (poppler-utils). Output is deterministic, so a hash pins the task.
 """
 
@@ -25,7 +29,6 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
 DOCKERFILE = """\
@@ -216,13 +219,20 @@ def excerpt(pdf: bytes, meta: dict) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("task_dir", type=Path)
+    ap.add_argument("--clone", type=Path, required=True)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--fill-hash", action="store_true")
     a = ap.parse_args()
-    meta = yaml.safe_load((ROOT / "spec.yaml").read_text())
+    meta = yaml.safe_load((a.task_dir / "task.yaml").read_text())
     src, spec = meta["source"], meta["spec"]
-    archive = download(f"https://codeload.github.com/{src['repo']}/tar.gz/{src['commit']}")
-    files = extract(archive)
+    files = extract(
+        subprocess.run(
+            ["git", "-C", str(a.clone), "archive", "--format=tar", "--prefix=top/", src["commit"]],
+            check=True,
+            capture_output=True,
+        ).stdout
+    )
     digest = tree_hash(files)
     pdf = download(spec["url"])
     if hashlib.sha256(pdf).hexdigest() != spec["sha256"]:
