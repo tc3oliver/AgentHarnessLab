@@ -82,9 +82,13 @@ def test_catalog_entry_and_pins():
     meta = yaml.safe_load((SPEC_DIR / "tasks/libpldm-fru/task.yaml").read_text())
     assert len(meta["source"]["commit"]) == 40 and len(meta["source"]["tree_sha256"]) == 64
     assert len(meta["spec"]["sha256"]) == 64 and meta["spec"]["version"] == "2.0.0"
-    assert len(set(meta["visible_tests"])) == len(meta["visible_tests"])
+    assert meta["visible_rule"] == "^testGood"
+    assert (
+        len(set(meta["expected_suites"])) == len(meta["expected_suites"])
+        and "dsp/fru" in meta["expected_suites"]
+    )
     assert len(meta["spec"]["excerpt_sha256"]) == 64
-    assert not set(meta["exclude_tests"]) & set(meta["visible_tests"])
+    assert not any(t.split(".", 1)[1].startswith("testGood") for t in meta["exclude_tests"])
     catalog = Catalog(ROOT / "benchmarks")
     entry = catalog.benchmarks["firmware-spec"]
     assert entry.domain == "bmc" and "contamination" in entry.notes.lower()
@@ -116,3 +120,16 @@ def test_tree_hash_matches_the_hash_the_image_computes_and_ignores_compression()
     # the image-side script hashes the same path-and-content lines
     assert "sorted(members" in fetch and "\\t" in fetch
     assert expected == make_task.tree_hash(dict(reversed(files.items())))
+
+
+def test_restore_tar_has_everything_but_the_module_and_is_reproducible():
+    import io
+    import tarfile
+
+    meta = {"module": "src/m.c", "test_file": "tests/t.cpp"}
+    files = {"src/m.c": b"module", "src/o.c": b"other", "tests/t.cpp": b"visible", "meson.build": b"mb"}
+    first = make_task.restore_tar(files, meta, "graded")
+    assert first == make_task.restore_tar(dict(reversed(files.items())), meta, "graded")
+    with tarfile.open(fileobj=io.BytesIO(first)) as tar:
+        got = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}  # type: ignore[union-attr]
+    assert got == {"meson.build": b"mb", "src/o.c": b"other", "tests/t.cpp": b"graded"}

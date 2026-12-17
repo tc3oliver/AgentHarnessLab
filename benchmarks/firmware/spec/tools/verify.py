@@ -1,17 +1,20 @@
-"""Grade /app: restore every test file the agent may have touched, put the hidden fru tests in place, build with
-meson and run all libpldm unit suites. Reward 1.0 only if every suite passes, including the full dsp/fru suite.
-Details go to /logs/verifier/details.json."""
+"""Grade /app: replace everything but `src/dsp/fru.c` by the pristine tree (with the full test file), build with
+meson and run all libpldm unit suites. Reward 1.0 only if exactly the expected suites ran and all passed,
+including the complete `dsp/fru` suite. Details go to /logs/verifier/details.json."""
 
 from __future__ import annotations
 
 import json
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 APP = Path("/app")
 LOG = Path("/logs/verifier")
-HIDDEN = Path("/tests/fru.cpp")
+RESTORE = Path("/tests/restore.tar")
+EXPECTED = Path("/tests/expected_suites.json")
+MODULE = "src/dsp/fru.c"
 details: dict[str, object] = {"stage": "start"}
 
 
@@ -29,12 +32,25 @@ def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
     )
 
 
+def restore() -> None:
+    """Keep only the agent's module; every other top-level entry of the pristine tree is put back."""
+    module = (APP / MODULE).read_bytes() if (APP / MODULE).is_file() else b""
+    with tarfile.open(RESTORE) as tar:
+        members = tar.getmembers()
+        for top in sorted({m.name.split("/", 1)[0] for m in members}):
+            target = APP / top
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            elif target.exists():
+                shutil.rmtree(target)
+        tar.extractall(APP, members=members, filter="data")
+    shutil.rmtree(APP / "build", ignore_errors=True)
+    (APP / MODULE).write_bytes(module)
+
+
 LOG.mkdir(parents=True, exist_ok=True)
 (LOG / "reward.txt").write_text("0\n")
-# agent edits under tests/ are discarded; the full fru tests replace the visible subset
-run("git checkout -- tests && git clean -fdq tests", 120)
-shutil.copy(HIDDEN, APP / "tests/unit/dsp/fru.cpp")
-run("rm -rf build", 120)
+restore()
 if (r := run("meson setup build -Dtests=true", 600)).returncode != 0:
     finish(0.0, "configure_failed", error=(r.stdout + r.stderr)[-1500:])
 if (r := run("ninja -C build", 1500)).returncode != 0:
@@ -47,9 +63,10 @@ if log.exists():
         if line.strip():
             entry = json.loads(line)
             results[entry["name"].split(":", 1)[-1]] = str(entry.get("result"))
+expected = set(json.loads(EXPECTED.read_text()))
 bad = sorted(n for n, r in results.items() if r != "OK")
-if "dsp/fru" not in results:
-    bad.append("dsp/fru (not run)")
+bad += [f"{n} (not run)" for n in sorted(expected - results.keys())]
+bad += [f"{n} (unexpected)" for n in sorted(results.keys() - expected)]
 fru_detail = ""
 if "dsp/fru" in bad or "dsp/fru (not run)" in bad:
     fru = next(iter((APP / "build").rglob("fru")), None)

@@ -9,7 +9,7 @@ Current task: `ahl-fwspec-libpldm-fru`, `src/dsp/fru.c` of [openbmc/libpldm](htt
 
 | Part | Where |
 |---|---|
-| Pins (libpldm commit and archive sha256, spec URL and sha256, visible tests, excerpt boundaries) | `tasks/libpldm-fru/task.yaml` |
+| Pins (libpldm commit and archive sha256, spec URL and sha256, visible rule, expected suites, excerpt boundaries) | `tasks/libpldm-fru/task.yaml` |
 | Generator | `tools/make_task.py` (`--fill-hash` prints the tree and excerpt sha256) |
 | Verifier (copied into the task) | `tools/verify.py` |
 | Mutant for the control "validation stripped" | `tools/mutant.py` |
@@ -25,13 +25,59 @@ from the clone that `prepare` provides.
 
 ## What the agent sees and what is hidden
 
-- Visible: libpldm with `fru.c` stubbed (all 16 functions keep their declarations and return `PLDM_ERROR`), 9 of the
-  35 graded tests of `tests/unit/dsp/fru.cpp` (the good-path examples), `docs/dsp0257-excerpt.txt` and an instruction.
-- Hidden (in `tests/` only, copied in by the verifier): the other 26 graded tests of `fru.cpp` (error handling, length
-  checks, truncated tables, small output buffers). Test files the agent changes are restored before grading.
-- The instruction states libpldm's return-value conventions (NULL arguments, length errors, bounds rules) in our own
-  words, because the hidden tests check specific error codes that DSP0257 does not define.
-- Reward 1.0 only if every libpldm unit suite builds and passes, including the complete `dsp/fru` suite.
+Fixed rules, set before any model was run on this task:
+
+- Visible tests: every test of `tests/unit/dsp/fru.cpp` whose name starts with `testGood` (`visible_rule` in
+  `task.yaml`), 13 tests. All other tests are hidden. No test was picked individually.
+- Not graded: a test that needs a convention found neither in DSP0257 nor in the instruction's general rules. Only
+  `GetFruRecordByOption.badArgs` is dropped (it expects `PLDM_ERROR` for NULL arguments, against the stated
+  NULL rule). It was decided while reading the test file, before any model run and without looking at results.
+- Visible to the agent: libpldm with `fru.c` stubbed (all 16 functions keep their declarations and return
+  `PLDM_ERROR`), the 13 visible tests, `docs/dsp0257-excerpt.txt` and an instruction that states libpldm's
+  return-value conventions in our own words (marked as written by this project, not DSP0257 text).
+- Hidden (in `tests/` only): the other 22 graded tests of `fru.cpp`.
+- Grading: `tests/restore.tar` holds the pristine tree (build files, headers, every source file except
+  `src/dsp/fru.c`, all tests with the full `fru.cpp`). The verifier deletes the agent's copy of each top-level
+  entry in it, unpacks the tarball, keeps only the agent's `src/dsp/fru.c`, builds with meson and runs the suites.
+  Reward 1.0 only if exactly the 31 suites listed in `task.yaml` (`expected_suites`) ran and all passed; a missing
+  or extra suite is a failure. Committing changed tests or build files, or deleting a suite, therefore has no effect.
+  Not covered: the toolchain in the image (meson, gcc) can still be altered by an agent with root.
+
+## Derivability of the hidden tests
+
+Each hidden test was checked by reading, against the excerpt (`E`, section numbers of DSP0257), the instruction's
+general rules (`R1` NULL then length order and codes, `R2` bounds and capacity, `R3` error-completion-code encoding,
+`R4` the `get_fru_record_by_option` note) and the doc comments of `fru.h` (`H`). This is a reading check, not a run
+of a spec-only solver.
+
+| Test | Expected behaviour | Basis |
+|---|---|---|
+| GetFruRecordTableMetadata.testBadEncodeRequest | NULL msg: INVALID_DATA; payload length 1 for a request without payload: INVALID_LENGTH | R1, E 13.1 (no request data) |
+| GetFruRecordTableMetadata.testBadDecodeResponse | length +2: INVALID_LENGTH; each NULL output: INVALID_DATA | R1, E 13.1 (fixed response size) |
+| GetFruRecordTableMetadata.testBadEncodeResponse | NULL msg: INVALID_DATA, nothing written | R1 |
+| GetFruRecordTable.testBadDecodeRequest | NULL msg (length also wrong): INVALID_DATA; length 0: INVALID_LENGTH | R1 order, E 13.2 |
+| GetFruRecordTable.testBadEncodeResponse | PLDM_ERROR completion code: header and code only, SUCCESS; NULL msg: INVALID_DATA | E para 145, R3, R1 |
+| GetFruRecordTable.testBadEncodeRequest | NULL msg: INVALID_DATA | R1 |
+| GetFruRecordTable.testBadDecodeResponse | NULL msg (length 0): INVALID_DATA; length 0: INVALID_LENGTH | R1 order, E 13.2 (minimum size) |
+| GetFRURecordByOption.testBadEncodeRequest | NULL msg: INVALID_DATA; length one short: INVALID_LENGTH | R1, E 13.4 (fixed request size) |
+| GetFRURecordByOption.testBadDecodeRequest | length one short: INVALID_LENGTH; NULL output with short length: INVALID_DATA | R1 order, E 13.4 |
+| GetFruRecordByOption.testBadEncodeResponse | NULL data: INVALID_DATA; payload one byte short for the data: INVALID_LENGTH | R1 |
+| GetFruRecordByOption.testBadDecodeResponse | NULL completion code: INVALID_DATA; length below minimum: INVALID_LENGTH | R1, E 13.4 |
+| SetFRURecordTable.testBadEncodeResponse | NULL msg: INVALID_DATA; length one short: INVALID_LENGTH | R1, E 13.3 |
+| SetFRURecordTable.testBadDecodeRequest | NULL table output: INVALID_DATA; length below minimum: INVALID_LENGTH | R1, E 13.3 |
+| GetFruRecordByOption.matchBadTlvLength | field length 200 with 1 byte left: INVALID_LENGTH | R2, E 10.3, 10.5 (record and field layout) |
+| GetFruRecordByOption.mismatch | no matching record: SUCCESS, 0 bytes | R4, H |
+| GetFruRecordByOption.match | ft 0 wildcard: whole 8-byte record returned | R4, E 13.4 (wildcard), E 10, record layout |
+| GetFruRecordByOption.matchFirst | selects record by set id and type (first of two) | R4, E 10, record layout |
+| GetFruRecordByOption.rsiMatchSecond | selects the second record | R4, E 10, record layout |
+| GetFruRecordByOption.mismatchFruFieldAndLengthOverrun | non-matching record announces 2 fields, 1 present: INVALID_LENGTH | R4 (every record walked), R2 |
+| GetFruRecordByOption.mismatchFruFieldLengthExcessive | field length 9 with 1 byte left: INVALID_LENGTH | R4, R2 |
+| GetFruRecordByOption.matchSmallOutputBufferStatic | capacity 1 for an 8-byte record: INVALID_LENGTH | R2, R4 (capacity), H |
+| GetFruRecordByOption.matchSmallOutputBufferDynamic | capacity 8 for a 9-byte record: INVALID_LENGTH | R2, R4 (capacity), H |
+
+Before this check the instruction did not state that NULL pointers are checked before the length, that an error
+completion code still returns SUCCESS, or what the helper `get_fru_record_by_option` returns; about a dozen hidden tests
+depended on those, so the rules were added to the instruction (`R1`, `R3`, `R4`) rather than the tests dropped.
 
 ## Specification text and licence
 
@@ -54,7 +100,8 @@ the result must match `excerpt_sha256`; a mismatch fails generation, there is no
 
 libpldm and its tests are public and old; a model may reproduce `fru.c` from memory. The task still checks the
 result against hidden tests, but a score is an upper bound on the ability to implement from a specification.
-Reports must state this. Mitigations are limited to hiding the tests and pinning a recent commit.
+Reports must state this. Agent traces contain the DSP0257 excerpt: keep the DMTF attribution in mind when
+publishing traces. Mitigations are limited to hiding the tests and pinning a recent commit.
 
 ## Controls
 

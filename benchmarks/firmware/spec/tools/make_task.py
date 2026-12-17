@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -92,8 +93,9 @@ specification. Do not change the public headers.
 
 - `docs/dsp0257-excerpt.txt`: the parts of the specification you need, as text (record table format, the four
   commands, examples).
-- `tests/unit/dsp/fru.cpp`: {n_visible} of the module's unit tests, as examples of the expected behaviour. The
-  grading suite contains many more tests of the same module; they are not available to you.
+- `tests/unit/dsp/fru.cpp`: {n_visible} of the module's unit tests, as examples of the expected behaviour: every test whose name starts
+  with `testGood`. The grading suite also contains the module's other tests (error handling and edge cases); they
+  are not available to you.
 - Build and run: `meson setup build -Dtests=true && ninja -C build && meson test -C build`. No network is available;
   gtest, meson and ninja are installed.
 
@@ -108,17 +110,26 @@ decoders for GetFRURecordTableMetadata, GetFRURecordTable, SetFRURecordTable and
 General rules for the return values; the doc comments in `include/libpldm/fru.h` state the rest.
 
 - `PLDM_SUCCESS` on success; `PLDM_ERROR` for other failures.
-- A NULL pointer among the required arguments: `PLDM_ERROR_INVALID_DATA`.
-- A payload length that does not fit the message layout (below the minimum, or different from a fixed size):
-  `PLDM_ERROR_INVALID_LENGTH`, checked before any field is read or written.
+- Checks run in this order: a NULL pointer among the required arguments gives `PLDM_ERROR_INVALID_DATA`, then a
+  payload length that does not fit the message layout (below the minimum, below what the given data needs, or
+  different from a fixed size) gives `PLDM_ERROR_INVALID_LENGTH`; both come before any field is read or written.
 - Never read or write outside the given buffers. Input that exceeds its stated bounds (truncated or malformed data,
   sizes that overflow the address space) and an output buffer that is too small: `PLDM_ERROR_INVALID_LENGTH`.
 - Multi-byte fields on the wire are little-endian. Message headers are packed with `pack_pldm_header` from `base.h`.
+- Encoding a response with a non-success completion code writes the header and only the completion code (spec
+  paragraph 145) and returns `PLDM_SUCCESS`.
+- `get_fru_record_by_option` is a library helper, not a PLDM message; its NULL arguments are not graded. It walks
+  the record table record by record and treats 0 for `rsi`, `rt` or `ft` as a wildcard (as in the TransferContext of
+  13.4). Each record whose set identifier and type match is copied to `record_table`: its header and the fields
+  whose type matches `ft`, with the field count rewritten. `*record_size` is the capacity on entry and the number
+  of bytes written on return; no match is `PLDM_SUCCESS` with 0 bytes. Every record walked, matching or not, must
+  lie inside `table_size`, otherwise `PLDM_ERROR_INVALID_LENGTH`; so must a record that does not fit the capacity.
 
 ## Grading
 
-All libpldm unit suites must build and pass, including the complete `dsp/fru` suite with the hidden tests. Test
-files you change under `tests/` are restored before grading.
+All libpldm unit suites must build and pass, including the complete `dsp/fru` suite with the hidden tests. Before
+grading, the build files, headers, tests and every source file except `src/dsp/fru.c` are replaced by the
+originals; only your `src/dsp/fru.c` counts. All libpldm suites must run.
 
 ## Attribution
 
@@ -164,6 +175,24 @@ def split_tests(source: str) -> tuple[str, list[tuple[str, str]]]:
         assert m
         blocks.append((f"{m.group(1)}.{m.group(2)}", source[s:end]))
     return source[: starts[0]], blocks
+
+
+def restore_tar(files: dict[str, bytes], meta: dict, graded: str) -> bytes:
+    """Uncompressed, reproducible tar of the pristine tree: everything except the module, with the full tests.
+
+    The verifier deletes the agent's copy of every top-level entry in it and unpacks this instead.
+    """
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for path in sorted(files):
+            if path == meta["module"]:
+                continue
+            body = graded.encode() if path == meta["test_file"] else files[path]
+            info = tarfile.TarInfo(path)
+            info.size, info.mode, info.mtime = len(body), 0o644, 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
 
 
 def make_stub(source: str) -> tuple[str, int]:
@@ -250,14 +279,17 @@ def main() -> None:
 
     preamble, blocks = split_tests(test_src)
     names = [n for n, _ in blocks]
-    missing = [n for n in meta["visible_tests"] if n not in names]
-    if missing:
-        sys.exit(f"visible tests not in {meta['test_file']}: {missing}")
+    # fixed rule: every test whose name matches `visible_rule` is visible, all others are hidden
+    visible_names = [n for n in names if re.search(meta["visible_rule"], n.split(".", 1)[1])]
+    if not visible_names:
+        sys.exit("visible_rule matches no test")
     unknown = [n for n in meta["exclude_tests"] if n not in names]
     if unknown:
         sys.exit(f"excluded tests not in {meta['test_file']}: {unknown}")
-    visible = preamble + "".join(t for n, t in blocks if n in meta["visible_tests"])
+    visible = preamble + "".join(t for n, t in blocks if n in visible_names)
     graded = preamble + "".join(t for n, t in blocks if n not in meta["exclude_tests"])
+    if set(meta["exclude_tests"]) & set(visible_names):
+        sys.exit("an excluded test is visible")
     n_graded = len(names) - len(meta["exclude_tests"])
     stub, n_funcs = make_stub(module_src)
 
@@ -287,7 +319,10 @@ def main() -> None:
     (out / "solution" / "solve.sh").write_text(
         '#!/bin/bash\nset -e\ncp "$(dirname "$0")/fru.c" /app/src/dsp/fru.c\n'
     )
-    (out / "tests" / "fru.cpp").write_text(graded)
+    (out / "tests" / "restore.tar").write_bytes(restore_tar(files, meta, graded))
+    (out / "tests" / "expected_suites.json").write_text(
+        json.dumps(sorted(meta["expected_suites"]), indent=0) + "\n"
+    )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
@@ -298,7 +333,7 @@ def main() -> None:
             spec_version=spec["version"],
             spec_date=spec["date"],
             spec_url=spec["url"],
-            n_visible=len(meta["visible_tests"]),
+            n_visible=len(visible_names),
         )
     )
     (out / "task.toml").write_text(
@@ -310,14 +345,14 @@ def main() -> None:
             spec_id=spec["id"],
             spec_version=spec["version"],
             spec_date=spec["date"],
-            n_visible=len(meta["visible_tests"]),
-            n_hidden=n_graded - len(meta["visible_tests"]),
+            n_visible=len(visible_names),
+            n_hidden=n_graded - len(visible_names),
         )
     )
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     print(
-        f"wrote {out} ({n_funcs} stubbed functions, {len(meta['visible_tests'])} visible of {n_graded} graded tests)"
+        f"wrote {out} ({n_funcs} stubbed functions, {len(visible_names)} visible of {n_graded} graded tests)"
     )
 
 

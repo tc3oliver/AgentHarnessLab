@@ -17,10 +17,14 @@ notes: >-
   rather than derive it; treat scores as an upper bound. Not the same as the history-derived firmware-bmc tasks.
   Excludes src/dsp/fru.c and src/dsp/bios.c from any synthetic benchmark on libpldm. Tasks are generated, not
   committed: `agentlab benchmark prepare --suite bmc` (needs docker for the pinned pdftotext image).
-  Coverage is `direct` because the task is BMC firmware work itself: implementing a DMTF PLDM message codec
-  (the management protocol OpenBMC uses toward platform devices) from its specification, in OpenBMC's own
-  library. The catalog's `proxy` means a related ability only (generic C or Python repository tasks), which this
-  is not. It is narrow, though: one module of one protocol, so it says little about the rest of the domain.
+  Why coverage is `direct` while history-derived or synthetic tasks on the same repositories (firmware-bmc, a
+  synthetic libpldm set) are `proxy`: those measure repository-maintenance skill (reading code, fixing an injected or
+  historical bug) in a BMC library. This task measures what BMC firmware has to do on the wire: implementing a DMTF
+  PLDM message codec, the management protocol OpenBMC uses toward platform devices, from the specification text, and
+  being checked against conformance-style tests. It is narrow, though: one module of one protocol.
+  Visible tests are a fixed rule (every `testGood*` test), not a per-test choice; hidden tests were each checked to be
+  derivable from the excerpt plus the instruction (table in the README). Agent traces contain the specification
+  excerpt: mind the DMTF attribution when publishing them.
 profiles:
   smoke: [ahl-fwspec-libpldm-fru]
   quick: [ahl-fwspec-libpldm-fru]

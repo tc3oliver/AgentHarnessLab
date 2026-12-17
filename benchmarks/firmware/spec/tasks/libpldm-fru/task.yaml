@@ -21,17 +21,42 @@ spec:
     - {title: "Annex A 14.1-14.2 examples", start: '^\d+\s+14\.1 FRU Record Table Transfer', end: '^\d+\s+14\.3 Accessing Nested'}
 module: src/dsp/fru.c
 test_file: tests/unit/dsp/fru.cpp
-# tests of tests/unit/dsp/fru.cpp left in the image; every other test of the file is hidden
-visible_tests:
-  - GetFruRecordTableMetadata.testGoodEncodeRequest
-  - GetFruRecordTableMetadata.testGoodDecodeResponse
-  - GetFruRecordTableMetadata.testGoodEncodeResponse
-  - GetFruRecordTable.testGoodDecodeRequest
-  - GetFruRecordTable.testGoodEncodeResponse
-  - GetFruRecordTable.testGoodEncodeRequest
-  - GetFruRecordTable.testGoodDecodeResponse
-  - SetFRURecordTable.testGoodDecodeRequest
-  - GetFruRecordByOption.match
+# Fixed rule, set before any model run: every test of the file whose name (after the suite name) matches this
+# regex is visible, all other tests are hidden.
+visible_rule: '^testGood'
+# meson suites that must run and pass (the verifier requires exactly this set)
+expected_suites:
+  - dsp/bios_table_iter
+  - firmware-update-test
+  - firmware-update-test-v1-1-0
+  - firmware-update-test-v1-3-0
+  - firmware-update-test-descriptors
+  - firmware-update-test-package-header-information
+  - bcd
+  - edac
+  - instance-id
+  - msgbuf
+  - responder
+  - utils
+  - dsp/base
+  - dsp/bios_table
+  - dsp/bios
+  - dsp/file
+  - dsp/firmware_update
+  - dsp/fru
+  - dsp/pdr
+  - dsp/platform
+  - transport/af-mctp
+  - transport/transport
+  - transport/send_recv_one
+  - transport/send_recv_timeout
+  - transport/send_recv_unwanted
+  - transport/send_recv_wrong_command_code
+  - transport/send_recv_wrong_pldm_type
+  - oem/ibm/fileio
+  - oem/ibm/host
+  - oem/meta/fileio
+  - msgbuf_generic
 # tests of the file that are not graded: they check a per-function convention that is neither in DSP0257 nor
 # derivable from the generic conventions of the instruction
 exclude_tests:
