@@ -31,7 +31,11 @@ sha256.
    by at least one test; 6 to 80 executable lines; a return type the stub can produce (`void`, `bool`, integers,
    pointers); parameters it can cast; a body that occurs nowhere else in the repository (exact duplicates are
    dropped: 16 of 588). `dsp/fru.c` and `dsp/bios.c` belong to the spec-driven benchmark, `transport/test.c` is test
-   support. 286 functions remain.
+   support. 286 functions remain. The size, coverage and test filters alone leave 295 (the Phase 1 estimate was 294
+from an earlier coverage run with slightly different flags); the other filters remove 9: `transport/test.c` 3, an
+exact duplicate body 2, a return type the stub cannot produce 4 (`pldm_requester_rc_t` 1, a struct returned by
+value 2, one that ctags reports as `(1,2)int` 1). Candidates that pass the pool but do not compile with the stub
+are dropped later, at admission (see step 5).
 3. **Tiers.** The only knob is the number of removed functions. Recorded per task in `task.yaml` and
    `task.toml` (`tier`, `n_functions`, `removed_exec_lines`, `n_test_binaries`, `fail_to_pass`); the tier is also in
    the task id, so results can be split by tier.
