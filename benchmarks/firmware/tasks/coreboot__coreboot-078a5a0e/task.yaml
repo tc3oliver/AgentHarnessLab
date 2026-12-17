@@ -1,0 +1,29 @@
+id: coreboot__coreboot-078a5a0e
+stack: coreboot-host
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: coreboot/coreboot
+  base_commit: 0b2f9c9582af96fa3de82e2e7ab7c4f99119e1a4
+  gold_commit: 078a5a0e7ca006f6536d3a72e94f49f4d52f8953
+  archive_sha256: c5b84e340b8f05b4c80539ade71938fb8da68e1292947a6b64e21d0a0a83d7fd
+  author_date: '2024-08-15'
+  license: GPL-2.0-only
+submodules:
+- 3rdparty/vboot
+- 3rdparty/cmocka
+test_paths:
+- ^tests/
+tests:
+  runner: cmocka-host
+  dsc: []
+  fail_to_pass:
+    - "commonlib/bsd/string-test::test_strnlen"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800
