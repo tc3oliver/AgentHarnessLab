@@ -1,11 +1,16 @@
+import json
 from pathlib import Path
 
 import pytest
 from conftest import ROOT
+from pydantic import ValidationError
+from typer.testing import CliRunner
 
-from agent_harness_lab.benchmark.build import build_config, dataset_data, select
+from agent_harness_lab.benchmark.build import build_config, dataset_data, harness_config, select
 from agent_harness_lab.benchmark.spec import Catalog
-from agent_harness_lab.core.config import DatasetConfig
+from agent_harness_lab.cli import app
+from agent_harness_lab.core.config import DatasetConfig, EvalConfig
+from agent_harness_lab.core.manifest import BenchmarkInfo, Manifest, new_manifest
 from agent_harness_lab.core.registry import DATASETS
 from agent_harness_lab.errors import ConfigError
 
@@ -92,3 +97,54 @@ def test_local_profiles_are_pinned_by_hash(catalog: Catalog, monkeypatch: pytest
 def test_suite_goes_into_the_manifest_and_comparability(catalog: Catalog) -> None:
     info = select(catalog, "all", "quick").info()
     assert info.suite == "all" and "firmware-bios" in info.skipped and "devbench" in info.benchmarks
+
+
+def _manifest_for(config: EvalConfig, **over: object) -> Manifest:
+    base = {"suite": "s", "suite_version": 1, "profile": "quick", "benchmarks": ["a"]}
+    return new_manifest(
+        config, [], 1, simulated=False, runtime={}, benchmark=BenchmarkInfo.model_validate({**base, **over})
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("profile", "full"), ("suite_version", 2), ("benchmarks", ["a", "b"]), ("suite", "t")],
+)
+def test_comparability_differs_with_the_selection(config: EvalConfig, field: str, value: object) -> None:
+    assert _manifest_for(config).comparability() != _manifest_for(config, **{field: value}).comparability()
+
+
+def test_skipped_members_do_not_affect_comparability(config: EvalConfig) -> None:
+    a, b = _manifest_for(config), _manifest_for(config, skipped={"x": "planned: no tasks yet"})
+    assert a.comparability() == b.comparability()
+
+
+def test_catalog_paths_resolve_against_the_catalog_not_the_cwd(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    entry = catalog.benchmarks["smoke-tasks"]
+    with pytest.raises(ConfigError, match="not found"):
+        dataset_data(entry, "smoke")
+    assert dataset_data(entry, "smoke", root=ROOT)["name"] == "smoke"
+    assert harness_config("pi", ROOT)["name"] == "pi"
+    with pytest.raises(ConfigError, match="unknown harness"):
+        harness_config("pi")
+
+
+def test_old_manifests_load_and_unknown_fields_are_refused(config: EvalConfig) -> None:
+    data = json.loads(new_manifest(config, [], 1, simulated=False, runtime={}).model_dump_json())
+    data.pop("benchmark")
+    assert Manifest.model_validate(data).benchmark is None
+    with pytest.raises(ValidationError):
+        Manifest.model_validate({**data, "from_the_future": 1})
+
+
+def test_dry_run_prints_the_plan_and_a_model_path_gives_a_valid_name() -> None:
+    result = CliRunner().invoke(
+        app,
+        ["benchmark", "run", "--suite", "pipeline-check", "--profile", "smoke", "--model", "/models/x",
+         "--base-url", "http://h:1/v1", "--harness", "pi", "--dry-run"],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert "pipeline-check v1, profile smoke: smoke-tasks" in result.output

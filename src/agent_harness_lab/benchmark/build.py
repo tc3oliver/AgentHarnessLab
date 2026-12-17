@@ -28,6 +28,8 @@ class Selection:
     profile: str
     included: list[BenchmarkEntry]
     skipped: list[Skipped] = field(default_factory=list)
+    root: Path = Path()
+    """Repository root (parent of the catalog directory); dataset and harness configs are found here."""
 
     def info(self) -> BenchmarkInfo:
         return BenchmarkInfo(
@@ -56,12 +58,19 @@ def select(catalog: Catalog, suite: str, profile: str) -> Selection:
     if not included:
         why = "; ".join(f"{s.benchmark} ({s.reason})" for s in skipped)
         raise ConfigError(f"suite '{suite}' has nothing to run for profile '{profile}': {why}")
-    return Selection(suite, catalog.suites[suite].version, profile, included, skipped)
+    return Selection(suite, catalog.suites[suite].version, profile, included, skipped, catalog.root.parent)
 
 
-def dataset_data(entry: BenchmarkEntry, profile: str, *, pinned: bool = True) -> dict[str, Any]:
+def dataset_data(
+    entry: BenchmarkEntry, profile: str, *, pinned: bool = True, root: Path = Path()
+) -> dict[str, Any]:
     assert entry.dataset is not None  # noqa: S101 (validated by the spec)
-    data: dict[str, Any] = dict(read_yaml(Path(entry.dataset)))
+    path = root / entry.dataset
+    if not path.is_file():
+        raise ConfigError(
+            f"{entry.name}: dataset config {path} not found (relative to the catalog's repository)"
+        )
+    data: dict[str, Any] = dict(read_yaml(path))
     tasks = entry.profiles[profile]  # type: ignore[index]
     if tasks != "all":
         unknown = sorted(set(tasks) - set(data.get("task_names") or tasks))
@@ -75,8 +84,8 @@ def dataset_data(entry: BenchmarkEntry, profile: str, *, pinned: bool = True) ->
     return data
 
 
-def harness_config(name: str) -> dict[str, Any]:
-    path = Path(name) if name.endswith((".yaml", ".yml")) else HARNESS_DIR / f"{name}.yaml"
+def harness_config(name: str, root: Path = Path()) -> dict[str, Any]:
+    path = Path(name) if name.endswith((".yaml", ".yml")) else root / HARNESS_DIR / f"{name}.yaml"
     if not path.is_file():
         raise ConfigError(f"unknown harness '{name}': no {path}")
     return dict(read_yaml(path))
@@ -109,7 +118,7 @@ def build_config(
         raise ConfigError(f"run name '{name}' may use letters, digits, '.', '_' and '-' only")
     harness_list = []
     for h in harnesses:
-        data = harness_config(h)
+        data = harness_config(h, selection.root)
         if timeout_s is not None:
             data["timeout_s"] = timeout_s
         harness_list.append(data)
@@ -143,7 +152,7 @@ def build_config(
         "model": model_data,
         "inference": inference,
         "harnesses": harness_list,
-        "datasets": [dataset_data(e, selection.profile) for e in selection.included],
+        "datasets": [dataset_data(e, selection.profile, root=selection.root) for e in selection.included],
         "runner": runner,
         "n_attempts": attempts,
     }

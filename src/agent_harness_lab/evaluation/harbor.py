@@ -10,7 +10,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from agent_harness_lab.core.config import EvalConfig, HarborRunnerConfig, canonical_hash
 from agent_harness_lab.core.results import Outcome, TrialResult
+from agent_harness_lab.core.signals import signals_ignored
 from agent_harness_lab.dataset.loaders import hash_task
 from agent_harness_lab.errors import ConfigError, RunError
 from agent_harness_lab.evaluation import images, networks
@@ -670,29 +671,6 @@ def _group_alive(process: subprocess.Popen[Any]) -> bool:
     return True
 
 
-@contextmanager
-def _signals_ignored() -> Iterator[None]:
-    """Cleanup must not be cut short by Ctrl-C or SIGTERM; one that arrives is delivered afterwards."""
-    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    received: list[int] = []
-
-    def hold(number: int, _frame: Any) -> None:
-        received.append(number)
-
-    try:
-        before = {n: signal.signal(n, hold) for n in numbers}
-    except ValueError:  # not the main thread
-        yield
-        return
-    try:
-        yield
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
-        if received:
-            os.kill(os.getpid(), received[0])
-
-
 def _stop_all(jobs: Sequence[_Job]) -> None:
     """Harbor removes its containers on SIGTERM. SIGINT may be ignored when inherited from a script.
 
@@ -700,7 +678,7 @@ def _stop_all(jobs: Sequence[_Job]) -> None:
     goes to Harbor alone: its group also holds the `docker compose down` that does the removing. A job gives
     its subnet back only when its whole group is gone.
     """
-    with _signals_ignored():
+    with signals_ignored():
         live = [j for j in jobs if _group_alive(j.process)]
         for job in live:
             if job.process.poll() is None:

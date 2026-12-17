@@ -10,6 +10,9 @@ import typer
 
 from agent_harness_lab import __version__
 from agent_harness_lab.benchmark.build import build_config, dataset_data, select
+from agent_harness_lab.benchmark.guard import explain, verdict
+from agent_harness_lab.benchmark.history import history, resolve_run
+from agent_harness_lab.benchmark.report import render_extras, write_jsonl
 from agent_harness_lab.benchmark.spec import Catalog
 from agent_harness_lab.core.config import (
     DatasetConfig,
@@ -25,7 +28,7 @@ from agent_harness_lab.dataset.audit import audit as run_audit
 from agent_harness_lab.dataset.base import LoadedDataset
 from agent_harness_lab.dataset.loaders import tasks_hash
 from agent_harness_lab.dataset.splits import split_by_repository
-from agent_harness_lab.errors import AgentLabError, ConfigError, LeakageError
+from agent_harness_lab.errors import AgentLabError, ComparisonError, ConfigError, LeakageError
 from agent_harness_lab.evaluation.analysis import Attempts, Run
 from agent_harness_lab.evaluation.analysis import analyze as analyze_runs
 from agent_harness_lab.evaluation.compare import compare as compare_runs
@@ -97,23 +100,35 @@ def validate(config: ConfigOption) -> None:
 
 @app.command()
 def compare(
-    base: Path,
-    candidate: Path,
+    base: str,
+    candidate: str,
     output: Annotated[Path | None, typer.Option("--output", "-o", help="Also write the report here.")] = None,
     allow_mismatch: Annotated[bool, typer.Option(help="Compare runs whose setups differ.")] = False,
+    runs: Annotated[
+        Path, typer.Option("--runs", help="Where run names are looked up (a past run as baseline).")
+    ] = Path("runs"),
+    jsonl: Annotated[Path | None, typer.Option("--jsonl", help="Also write JSON lines.")] = None,
 ) -> None:
-    """Compare two runs on the trials both graded."""
-    text = render_comparison(
-        compare_runs(
-            Manifest.read(base),
-            read_results(base),
-            Manifest.read(candidate),
-            read_results(candidate),
-            allow_mismatch=allow_mismatch,
-        )
-    )
+    """Compare two runs on the trials both graded. BASE and CANDIDATE are run directories or run names."""
+    base_dir, candidate_dir = resolve_run(base, runs), resolve_run(candidate, runs)
+    a, b = Manifest.read(base_dir), Manifest.read(candidate_dir)
+    found = verdict(a, b)
+    notice = ""
+    if not found.comparable:
+        reasons = explain(found)
+        if not allow_mismatch:
+            raise ComparisonError(
+                f"runs are not comparable:\n{reasons}\npass --allow-mismatch to compare anyway"
+            )
+        typer.echo(f"warning: runs are NOT comparable, compared anyway:\n{reasons}", err=True)
+        notice = f"> **NOT directly comparable.** Compared anyway (--allow-mismatch):\n{reasons}\n\n"
+    a_results, b_results = read_results(base_dir), read_results(candidate_dir)
+    result = compare_runs(a, a_results, b, b_results, allow_mismatch=True)
+    text = notice + render_comparison(result) + "\n" + render_extras(found, result, a_results, b_results)
     if output is not None:
         output.write_text(text, encoding="utf-8")
+    if jsonl is not None:
+        write_jsonl(jsonl, found, result, a_results, b_results)
     typer.echo(text)
 
 
@@ -252,6 +267,30 @@ def benchmark_info(
             typer.echo(f"  note: {b.notes}")
 
 
+@benchmark_app.command("history")
+def benchmark_history(
+    runs: Annotated[Path, typer.Option("--runs", help="Directory of run directories.")] = Path("runs"),
+    suite: Annotated[str | None, typer.Option(help="Only this suite.")] = None,
+    profile: Annotated[str | None, typer.Option(help="Only this profile.")] = None,
+    model: Annotated[str | None, typer.Option(help="Only this model id.")] = None,
+    jsonl: Annotated[Path | None, typer.Option("--jsonl", help="Also write JSON lines.")] = None,
+) -> None:
+    """List past runs: model, date, solve rate and manifest hash. Compare one with `agentlab compare`."""
+    entries = history(
+        runs, suite=suite, profile=profile, model=model, warn=lambda m: typer.echo(f"warning: {m}", err=True)
+    )
+    for e in entries:
+        rate = "n/a" if e.solve_rate is None else f"{e.solve_rate:.1%} of {e.n_graded}"
+        typer.echo(
+            f"{e.created_at:%Y-%m-%d %H:%M}  {e.name}  {e.model}  {e.suite or '-'}/{e.profile or '-'}"
+            f"  {e.mode or 'unlabelled'}  {e.status}  solve {rate}  {e.manifest_hash[:12]}"
+        )
+    if not entries:
+        typer.echo(f"no matching runs under {runs}")
+    if jsonl is not None:
+        jsonl.write_text("".join(e.model_dump_json() + "\n" for e in entries), encoding="utf-8")
+
+
 @benchmark_app.command("pin")
 def benchmark_pin(
     benchmark: Annotated[str, typer.Option(help="Benchmark name from the catalog.")],
@@ -264,7 +303,9 @@ def benchmark_pin(
     entry = cat.benchmarks[benchmark]
     typer.echo("hashes:")
     for profile in entry.profiles:
-        config = DatasetConfig.model_validate(dataset_data(entry, profile, pinned=False))
+        config = DatasetConfig.model_validate(
+            dataset_data(entry, profile, pinned=False, root=cat.root.parent)
+        )
         loaded = DATASETS.get(config.source.type)().load(config)
         typer.echo(f"  {profile}: {tasks_hash(loaded.tasks)}")
 
@@ -306,15 +347,21 @@ def benchmark_run(
         str | None, typer.Option(help="Unused IPv4 range for trial networks, for example 10.232.0.0/16.")
     ] = None,
     output_dir: Annotated[str, typer.Option(help="Where run directories go.")] = "runs",
+    mode: Annotated[
+        str | None,
+        typer.Option(help="Label: `controlled` (same harness and settings for all models) or `native`."),
+    ] = None,
     catalog: CatalogOption = Path("benchmarks"),
     no_build: Annotated[bool, typer.Option(help="Do not build missing task images first.")] = False,
     overwrite: Annotated[bool, typer.Option(help="Replace an earlier run of the same name.")] = False,
     dry_run: Annotated[bool, typer.Option(help="Show the plan and stop.")] = False,
 ) -> None:
     """Run a suite and profile against one model endpoint with one or more harnesses."""
+    if mode not in (None, "controlled", "native"):
+        raise ConfigError("--mode is `controlled` or `native`")
     cat = Catalog(catalog)
     selection = select(cat, suite, profile)
-    run_name = name or re.sub(r"[^A-Za-z0-9._-]", "-", f"{model}-{suite}-{profile}")
+    run_name = name or re.sub(r"[^A-Za-z0-9._-]", "-", f"{model}-{suite}-{profile}").lstrip("._-")
     sampling = {
         k: v
         for k, v in {
@@ -365,7 +412,9 @@ def benchmark_run(
         tasks = [t for d in loaded for t in d.tasks]
         for tag, built in build_images(config.harnesses, tasks):
             typer.echo(f"{'built ' if built else 'exists'} {tag}")
-    run_dir = run_evaluation(config, overwrite=overwrite, benchmark=selection.info())
+    run_dir = run_evaluation(
+        config, overwrite=overwrite, benchmark=selection.info().model_copy(update={"mode": mode})
+    )
     typer.echo(render_run(Manifest.read(run_dir), read_results(run_dir)))
     typer.echo(f"Wrote {run_dir}")
 
