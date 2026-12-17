@@ -348,4 +348,5 @@ def test_a_signal_is_not_lost_when_completing_the_run_fails(config: EvalConfig, 
     finally:
         proc.kill()
     manifest = Manifest.read(Path(config.output_dir) / config.name)
-    assert (manifest.status, manifest.error) == ("failed", "terminated by SIGTERM")
+    assert manifest.status == "failed"  # the real cause first, the signal as context
+    assert manifest.error == "OSError: disk full (also received SIGTERM during completion)"
