@@ -61,8 +61,9 @@ The agent runs as root in the same container, so the verifier cannot assume the 
 `tests/node_modules.manifest.json` (built by the generator from `npm ci` on the lockfile inside the pinned Node
 image, so the host OS and npm version do not matter) and gives reward 0 on any difference; Playwright is started
 with that binary and a fixed `PATH`; a missing init spec result counts as failure; `@web-bench/test-util` is
-shipped in `tests/` and copied in, never read from the image; a timeout is reward 0. Control: an edited Playwright
-`expect` implementation scores 0.
+shipped in `tests/` and copied in, never read from the image; a timeout is reward 0. Controls (`--network none`, nop
+plus the change): an edited Playwright `expect` implementation (calculator, form, esmodule) and `/usr/local/bin/node`
+replaced by a script that prints "passed" (calculator) both score 0, stage `tampered`.
 
 Not covered (residual weaknesses): system libraries, the Chromium binary and python3 itself can still be altered; the agent can also leave processes running. The check is a guard against
 casual tampering, not a sandbox.
