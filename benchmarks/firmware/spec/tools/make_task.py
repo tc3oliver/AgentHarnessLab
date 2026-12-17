@@ -1,6 +1,6 @@
 """Build the spec-driven libpldm FRU task as a Harbor task directory.
 
-    python make_task.py --fill-hash                 # print the sha256 of the pinned libpldm archive
+    python make_task.py --fill-hash                 # print the tree and excerpt sha256 of the pinned inputs
     python make_task.py --out OUT_DIR [--keep PATH_TO_PDF]
 
 The agent gets libpldm with `src/dsp/fru.c` reduced to signature-only stubs, a few of the module's own unit tests
@@ -100,25 +100,17 @@ All functions of `src/dsp/fru.c`, as declared in `include/libpldm/fru.h`: reques
 decoders for GetFRURecordTableMetadata, GetFRURecordTable, SetFRURecordTable and GetFRURecordByOption,
 `encode_fru_record` and `get_fru_record_by_option`.
 
-## libpldm conventions (not part of the DMTF text)
+## libpldm conventions (written by this project, not DSP0257 text)
 
-These decide the return values the grading tests check:
+General rules for the return values; the doc comments in `include/libpldm/fru.h` state the rest.
 
-- Return `PLDM_SUCCESS` on success. A decoder of a response whose completion code is not `PLDM_SUCCESS` stores the
-  completion code, returns `PLDM_SUCCESS` and ignores the rest of the payload, but still needs at least the one
-  completion code byte (`PLDM_ERROR_INVALID_LENGTH` otherwise).
-- A NULL pointer argument (message, output parameter) returns `PLDM_ERROR_INVALID_DATA`. Exception:
-  `get_fru_record_by_option` returns `PLDM_ERROR` for NULL `table`, `record_table` or `record_size`.
-- A payload length that does not match what the command needs (too short, too long where the size is fixed)
-  returns `PLDM_ERROR_INVALID_LENGTH`. Decoders and encoders check the length before reading or writing fields.
-- Multi-byte fields on the wire are little-endian.
-- `get_fru_record_by_option` and `encode_fru_record` never read or write outside the given buffers. A truncated or
-  malformed table (record or field overrunning the table, a field length that cannot fit), an input or output size
-  that would overflow the address space, an output buffer too small for the result, and an input table shorter than
-  one record header return `PLDM_ERROR_INVALID_LENGTH`. A request that matches nothing succeeds with a record size
-  of 0. `*record_size` is the capacity of the output buffer on entry and the number of bytes written on return.
-  Record set identifier 0, record type 0 and field type 0 in the request mean "any" (see the specification).
-- Packing message headers uses `pack_pldm_header` from `base.h`.
+- `PLDM_SUCCESS` on success; `PLDM_ERROR` for other failures.
+- A NULL pointer among the required arguments: `PLDM_ERROR_INVALID_DATA`.
+- A payload length that does not fit the message layout (below the minimum, or different from a fixed size):
+  `PLDM_ERROR_INVALID_LENGTH`, checked before any field is read or written.
+- Never read or write outside the given buffers. Input that exceeds its stated bounds (truncated or malformed data,
+  sizes that overflow the address space) and an output buffer that is too small: `PLDM_ERROR_INVALID_LENGTH`.
+- Multi-byte fields on the wire are little-endian. Message headers are packed with `pack_pldm_header` from `base.h`.
 
 ## Grading
 
@@ -139,6 +131,24 @@ def download(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "task-generator"})  # noqa: S310
     with urllib.request.urlopen(request, timeout=120) as r:  # noqa: S310
         return r.read()
+
+
+def extract(data: bytes) -> dict[str, bytes]:
+    """Regular files of a source archive, keyed by path without the top directory."""
+    files: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                handle = tar.extractfile(member)
+                assert handle is not None
+                files[member.name.split("/", 1)[1]] = handle.read()
+    return files
+
+
+def tree_hash(files: dict[str, bytes]) -> str:
+    """sha256 over sorted `path<TAB>sha256(content)` lines (same as tools/fetch_source.py)."""
+    lines = "".join(f"{p}\t{hashlib.sha256(files[p]).hexdigest()}\n" for p in sorted(files))
+    return hashlib.sha256(lines.encode()).hexdigest()
 
 
 def split_tests(source: str) -> tuple[str, list[tuple[str, str]]]:
@@ -174,15 +184,20 @@ def make_stub(source: str) -> tuple[str, int]:
     return "\n".join(out), len(funcs)
 
 
+def pdf_text(pdf: bytes) -> str:
+    """Layout text of the PDF from the pinned pdftotext image (tools/pdftotext.Dockerfile)."""
+    tag = "fwspec-pdftotext:" + hashlib.sha256((HERE / "pdftotext.Dockerfile").read_bytes()).hexdigest()[:12]
+    subprocess.run(
+        ["docker", "build", "-q", "-t", tag, "-f", str(HERE / "pdftotext.Dockerfile"), str(HERE)],
+        check=True,
+        capture_output=True,
+    )
+    run = subprocess.run(["docker", "run", "-i", "--rm", tag], input=pdf, check=True, capture_output=True)
+    return run.stdout.decode()
+
+
 def excerpt(pdf: bytes, meta: dict) -> str:
-    work = HERE / ".work"
-    work.mkdir(exist_ok=True)
-    pdf_path = work / "spec.pdf"
-    pdf_path.write_bytes(pdf)
-    text = subprocess.run(
-        ["pdftotext", "-layout", str(pdf_path), "-"], check=True, capture_output=True, text=True
-    ).stdout
-    shutil.rmtree(work)
+    text = pdf_text(pdf)
     lines = text.splitlines()
     toc_end = next(
         i for i, line in enumerate(lines) if re.match(r"^\s*1 Foreword", line) and "..." not in line
@@ -207,35 +222,38 @@ def main() -> None:
     meta = yaml.safe_load((ROOT / "spec.yaml").read_text())
     src, spec = meta["source"], meta["spec"]
     archive = download(f"https://codeload.github.com/{src['repo']}/tar.gz/{src['commit']}")
-    digest = hashlib.sha256(archive).hexdigest()
-    if a.fill_hash:
-        print("archive_sha256:", digest)
-        return
-    if digest != src["archive_sha256"]:
-        sys.exit(f"libpldm archive sha256 mismatch: expected {src['archive_sha256']!r}, got {digest}")
+    files = extract(archive)
+    digest = tree_hash(files)
     pdf = download(spec["url"])
     if hashlib.sha256(pdf).hexdigest() != spec["sha256"]:
         sys.exit("DSP0257 PDF sha256 mismatch")
+    if a.fill_hash:
+        print("tree_sha256:", digest)
+        print("excerpt_sha256:", hashlib.sha256(excerpt(pdf, spec).encode()).hexdigest())
+        return
+    if digest != src["tree_sha256"]:
+        sys.exit(f"libpldm source tree sha256 mismatch: expected {src['tree_sha256']!r}, got {digest}")
     if a.out is None:
         sys.exit("--out is required")
 
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        prefix = tar.getnames()[0].split("/")[0] + "/"
-
-        def read(path: str) -> str:
-            f = tar.extractfile(prefix + path)
-            assert f is not None
-            return f.read().decode()
-
-        module_src, test_src = read(meta["module"]), read(meta["test_file"])
+    module_src, test_src = files[meta["module"]].decode(), files[meta["test_file"]].decode()
 
     preamble, blocks = split_tests(test_src)
     names = [n for n, _ in blocks]
     missing = [n for n in meta["visible_tests"] if n not in names]
     if missing:
         sys.exit(f"visible tests not in {meta['test_file']}: {missing}")
+    unknown = [n for n in meta["exclude_tests"] if n not in names]
+    if unknown:
+        sys.exit(f"excluded tests not in {meta['test_file']}: {unknown}")
     visible = preamble + "".join(t for n, t in blocks if n in meta["visible_tests"])
+    graded = preamble + "".join(t for n, t in blocks if n not in meta["exclude_tests"])
+    n_graded = len(names) - len(meta["exclude_tests"])
     stub, n_funcs = make_stub(module_src)
+
+    excerpt_text = excerpt(pdf, spec)
+    if hashlib.sha256(excerpt_text.encode()).hexdigest() != spec["excerpt_sha256"]:
+        sys.exit("excerpt sha256 mismatch: the pinned pdftotext image produced different text; no fallback")
 
     name = f"ahl-fwspec-{meta['id']}"
     out = a.out / name
@@ -246,20 +264,20 @@ def main() -> None:
     for rel, text in (
         (meta["module"], stub),
         (meta["test_file"], visible),
-        ("docs/dsp0257-excerpt.txt", excerpt(pdf, spec)),
+        ("docs/dsp0257-excerpt.txt", excerpt_text),
     ):
         target = out / "environment" / "overlay" / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
     (out / "environment" / "Dockerfile").write_text(
-        DOCKERFILE.format(ubuntu=UBUNTU, repo=src["repo"], commit=src["commit"], sha256=src["archive_sha256"])
+        DOCKERFILE.format(ubuntu=UBUNTU, repo=src["repo"], commit=src["commit"], sha256=src["tree_sha256"])
     )
-    shutil.copy(ROOT.parent / "tools" / "fetch_source.py", out / "environment" / "fetch_source.py")
+    shutil.copy(HERE / "fetch_source.py", out / "environment" / "fetch_source.py")
     (out / "solution" / "fru.c").write_text(module_src)
     (out / "solution" / "solve.sh").write_text(
         '#!/bin/bash\nset -e\ncp "$(dirname "$0")/fru.c" /app/src/dsp/fru.c\n'
     )
-    (out / "tests" / "fru.cpp").write_text(test_src)
+    (out / "tests" / "fru.cpp").write_text(graded)
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
@@ -283,13 +301,13 @@ def main() -> None:
             spec_version=spec["version"],
             spec_date=spec["date"],
             n_visible=len(meta["visible_tests"]),
-            n_hidden=len(names) - len(meta["visible_tests"]),
+            n_hidden=n_graded - len(meta["visible_tests"]),
         )
     )
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     print(
-        f"wrote {out} ({n_funcs} stubbed functions, {len(meta['visible_tests'])} visible of {len(names)} tests)"
+        f"wrote {out} ({n_funcs} stubbed functions, {len(meta['visible_tests'])} visible of {n_graded} graded tests)"
     )
 
 

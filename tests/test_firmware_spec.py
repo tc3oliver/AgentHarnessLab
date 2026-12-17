@@ -80,12 +80,36 @@ def test_stub_generation_refuses_an_unmatched_function():
 
 def test_catalog_entry_and_pins():
     meta = yaml.safe_load((SPEC_DIR / "spec.yaml").read_text())
-    assert len(meta["source"]["commit"]) == 40 and len(meta["source"]["archive_sha256"]) == 64
+    assert len(meta["source"]["commit"]) == 40 and len(meta["source"]["tree_sha256"]) == 64
     assert len(meta["spec"]["sha256"]) == 64 and meta["spec"]["version"] == "2.0.0"
     assert len(set(meta["visible_tests"])) == len(meta["visible_tests"])
+    assert len(meta["spec"]["excerpt_sha256"]) == 64
+    assert not set(meta["exclude_tests"]) & set(meta["visible_tests"])
     catalog = Catalog(ROOT / "benchmarks")
     entry = catalog.benchmarks["firmware-spec"]
     assert entry.domain == "bmc" and "contamination" in entry.notes.lower()
     assert entry.profiles["quick"] == [f"ahl-fwspec-{meta['id']}"]
     assert "firmware-spec" in [b.name for b in catalog.expand("bmc")]
     assert Path(ROOT / entry.dataset).is_file()
+
+
+def test_tree_hash_matches_the_hash_the_image_computes_and_ignores_compression():
+    import gzip
+    import io
+    import tarfile
+
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, body in (("top/b.txt", b"2"), ("top/a/x.txt", b"1")):
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    fast, best = gzip.compress(raw.getvalue(), 1), gzip.compress(raw.getvalue(), 9, mtime=3)
+    assert fast != best
+    files = make_task.extract(fast)
+    assert files == make_task.extract(best) == {"b.txt": b"2", "a/x.txt": b"1"}
+    expected = make_task.tree_hash(files)
+    fetch = (SPEC_DIR / "tools/fetch_source.py").read_text()
+    # the image-side script hashes the same path-and-content lines
+    assert "sorted(members" in fetch and "\\t" in fetch
+    assert expected == make_task.tree_hash(dict(reversed(files.items())))

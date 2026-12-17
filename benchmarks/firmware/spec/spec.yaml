@@ -4,7 +4,7 @@ source:
   repo: openbmc/libpldm
   commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
   commit_date: "2026-12-17"
-  archive_sha256: 018275856085c6720c9e7d7efb13db9cdc636bcddd62e17f3d17c2affed87d0b
+  tree_sha256: 5dd08e4bca336b20c1041d5734f78fbd51a897835ab871867e20f9179b8d407e
   license: Apache-2.0 OR GPL-2.0-or-later
 spec:
   id: DSP0257
@@ -13,6 +13,7 @@ spec:
   date: "2025-05-19"
   url: https://www.dmtf.org/sites/default/files/standards/documents/DSP0257_2.0.0.pdf
   sha256: ffe1b3b4e3229546fcb8e1595ac8939cc853ce622c6146f82f603be614d0f1a1
+  excerpt_sha256: d5683b9d47ae6a88c0df53b6595ee98dc0a11e01bb238c53552e001494607fec  # text from tools/pdftotext.Dockerfile
   # excerpt boundaries: regexes on pdftotext -layout lines, searched after the table of contents
   sections:
     - {title: "10 FRU Record Table", start: '^\s+10 FRU Record Table', end: '^\s+11 FRU Data Item'}
@@ -31,3 +32,7 @@ visible_tests:
   - GetFruRecordTable.testGoodDecodeResponse
   - SetFRURecordTable.testGoodDecodeRequest
   - GetFruRecordByOption.match
+# tests of the file that are not graded: they check a per-function convention that is neither in DSP0257 nor
+# derivable from the generic conventions of the instruction
+exclude_tests:
+  - GetFruRecordByOption.badArgs
