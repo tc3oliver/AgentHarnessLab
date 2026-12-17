@@ -84,9 +84,17 @@ Reproducibility of the general-coding benchmarks:
   a trial prints no result and is a `verifier_error`, which `pass@1` leaves out and `strict` counts as a failure
   (both are shown). The dependencies of the layer's own packages are resolved when the image is built, not
   pinned beforehand; the `task_images` hash in the manifest shows when an image changed.
-- Terminal-Bench 2.1 quick is chosen by a fixed rule (category strata, hash order). Four tasks the rule picked
-  (`build-cython-ext`, `qemu-alpine-ssh`, `qemu-startup`, `torch-pipeline-parallelism`) failed the oracle
-  control on Harbor 0.27.0 in our sandbox, so each was replaced by the next task of its category.
+- Quick profiles are chosen by a fixed rule (strata by category or language, hash order), never by looking at
+  a model's results. A task the rule picked is replaced by the next task of its stratum when it fails a control or
+  a validity check. Terminal-Bench 2.1: `build-cython-ext`, `qemu-alpine-ssh`, `qemu-startup` and
+  `torch-pipeline-parallelism` failed the oracle control on Harbor 0.27.0 in our sandbox. SWE-bench Multilingual:
+  `apache__druid-15402`, `apache__lucene-12626`, `briannesbitt__carbon-2813` and `caddyserver__caddy-4943` need
+  the network at test time (environmental criterion: tasks that fetch dependencies when the verifier runs are
+  dropped, which favours vendored dependencies, so the quick list is not repository-balanced and Java is lombok
+  only); `jekyll__jekyll-8761` fails the validity rule. Validity rule (applied to all 300 tasks, see
+  `agent_harness_lab/benchmark/validity.py`): a task is excluded when a FAIL_TO_PASS test name appears in the gold
+  patch but not in the test patch, because an agent could only pass it by guessing the name; it flags
+  `jekyll__jekyll-8761` and `jekyll__jekyll-8771`, excluded from every profile via `exclude_task_names`.
 
 ## Research questions
 

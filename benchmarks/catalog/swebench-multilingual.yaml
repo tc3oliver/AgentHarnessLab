@@ -10,7 +10,7 @@ image_lock: benchmarks/locks/swebench-multilingual.yaml
 verifier_prep: uv-offline
 license: MIT
 notes: >-
-  300 tasks, 42 repositories, Ruby, Java, Rust, JavaScript, PHP, Go, C and C++, from the Harbor adapter
+  298 tasks (300 minus two excluded by the validity rule below), 42 repositories, Ruby, Java, Rust, JavaScript, PHP, Go, C and C++, from the Harbor adapter
   `swebench_multilingual` (harbor-datasets commit 37db108). Licence MIT is the SWE-bench Multilingual dataset
   card; each repository keeps its own licence and harbor-datasets declares none. Each task builds on the
   upstream image `swebench/sweb.eval.x86_64.<repo>_<n>:latest`, a mutable tag, so the environment is pinned by
@@ -18,14 +18,20 @@ notes: >-
   image pull and sandbox_network open. Quick (20 tasks): stratified by language (last tag of task.toml),
   proportional with largest remainder, inside a language ordered by sha256("agentlab-quick-v1:" + task id); chosen
   without looking at any model result. Smoke: the 3 tasks with the lowest hash rank among the first of each
-  language. apache__druid-15402, apache__lucene-12626, briannesbitt__carbon-2813 and caddyserver__caddy-4943 (picked
+  language. Two replacement rules, both independent of any model result. (1) Environment: apache__druid-15402, apache__lucene-12626, briannesbitt__carbon-2813 and caddyserver__caddy-4943 (picked
   by that rule) cannot pass the verifier without network (they fetch dependencies at test time, which the offline
-  layer does not cover) and were replaced by the next task of the same language (gohugoio__hugo-12171,
-  phpoffice__phpspreadsheet-4114, projectlombok__lombok-3479, projectlombok__lombok-3697). Control on the 20 quick
+  layer does not cover; this favours vendored dependencies, so the quick list is not repository-balanced, and Java
+  is lombok only) and were replaced by the next task of the same language (gohugoio__hugo-12171,
+  phpoffice__phpspreadsheet-4114, projectlombok__lombok-3479, projectlombok__lombok-3697). (2) Validity: a task is dropped when a FAIL_TO_PASS test name appears in the
+  gold patch but not in the test patch (src/agent_harness_lab/benchmark/validity.py; PASS_TO_PASS tests already
+  exist before the fix, so they are not checked), because an agent can then only pass by guessing that name. It
+  flags 2 of the 300 tasks, jekyll__jekyll-8761 and jekyll__jekyll-8771 (cucumber scenarios added by the gold
+  patch); both are excluded from every profile through `exclude_task_names` in the dataset config. jekyll-8761 was
+  in the quick list and is replaced by fluent__fluentd-3917 (next Ruby task by hash rank). Control on the 20 quick
   tasks, run on the prepared images against the locked digests with `docker run --network none` (the solution
   script, then the task's tests/test.sh; not the Harbor path, which has no oracle for prebuilt images): oracle 20 of
   20 solved, nop 0 of 20, the verifier marker printed in all 40 runs. An earlier control with open network,
-  before the locks, also gave 20 of 20 / 0 of 20 on the first selection. Full (all 300) is pinned by hash; its oracle control was not run.
+  before the locks, also gave 20 of 20 / 0 of 20 on the first selection. Full (the 298 valid tasks) is pinned by hash; its oracle control was not run.
   Verifier: its test.sh runs `uv run parser.py`, which downloads Python and swebench packages, so under
   sandbox_network inference_only every trial scored 0 (oracle 0 of 20). `verifier_prep: uv-offline` adds a layer to
   each task image at build time (network allowed then) that runs `uv run` once on the script header taken from the
@@ -40,9 +46,9 @@ profiles:
   quick:
     - axios__axios-5892
     - facebook__docusaurus-8927
+    - fluent__fluentd-3917
     - fmtlib__fmt-3863
     - gohugoio__hugo-12171
-    - jekyll__jekyll-8761
     - jqlang__jq-2658
     - laravel__framework-48573
     - micropython__micropython-13039
@@ -61,5 +67,5 @@ profiles:
   full: all
 hashes:
   smoke: sha256:9b09102d3815224294a863a1f3898bbc301bab197ee595b7cf26bb255b5c4543
-  quick: sha256:e897a831dda2abf3e84c3fb0d5b117244f898b4a0a24fd0688e6cbc2f02ddb85
-  full: sha256:c139a661bcff376fde27b578286db9098e41e2abc665013f74943bdcb7d1d128
+  quick: sha256:ac1e38af2fc76445f26f74979af808340944564c1b6b151038a8b75001616fa4
+  full: sha256:79fac8c41aa46ec98a9cd4ce8d49d65563220741abb7b2a7381f19c8f58057d1

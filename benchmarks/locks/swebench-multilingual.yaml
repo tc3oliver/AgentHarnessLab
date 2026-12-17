@@ -4,9 +4,9 @@
 images:
   axios__axios-5892: swebench/sweb.eval.x86_64.axios_1776_axios-5892@sha256:3f29bdf1ccb7f878e1ad7e403880ab16797e75a36c2157e46f24b725c7ea587e
   facebook__docusaurus-8927: swebench/sweb.eval.x86_64.facebook_1776_docusaurus-8927@sha256:5fefcb9c3afdf3fe4a97063cde502ab2fcc210f66c75deb5c48b82d218ad0119
+  fluent__fluentd-3917: swebench/sweb.eval.x86_64.fluent_1776_fluentd-3917@sha256:8639fab74eb344f0829fba0a0431495819bdd12b745a46650f3e3fda1aa309d2
   fmtlib__fmt-3863: swebench/sweb.eval.x86_64.fmtlib_1776_fmt-3863@sha256:29812a608e5d1001ed26db6fd39e6196e2465f96e7bdd5c5616f937ea49e63db
   gohugoio__hugo-12171: swebench/sweb.eval.x86_64.gohugoio_1776_hugo-12171@sha256:091a9fc03e4b10c2d6f8e4c5b8cd9105420708b130087769ccd4559d0d6773d2
-  jekyll__jekyll-8761: swebench/sweb.eval.x86_64.jekyll_1776_jekyll-8761@sha256:6f02efd43b53855c84b2cf2512792e1dca0a9a45f2a25eeecf2a94c645527f1a
   jqlang__jq-2658: swebench/sweb.eval.x86_64.jqlang_1776_jq-2658@sha256:a9d188d8a8559c22b60b6402c618317d7029858123a765590161d3f36281bce9
   laravel__framework-48573: swebench/sweb.eval.x86_64.laravel_1776_framework-48573@sha256:d4897e4e3918265d91d09c0c6293c7245d5ed5539240d42cae33aeaaf04645cc
   micropython__micropython-13039: swebench/sweb.eval.x86_64.micropython_1776_micropython-13039@sha256:dfbbb1d233d85a54d962c8032ef27c137e7df015084117e9df3e28ae58b81e41

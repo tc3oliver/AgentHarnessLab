@@ -68,6 +68,8 @@ def _strata(root: Path, key: str) -> dict[str, list[str]]:
                 "apache__lucene-12626",
                 "briannesbitt__carbon-2813",
                 "caddyserver__caddy-4943",
+                "jekyll__jekyll-8761",
+                "jekyll__jekyll-8771",
             },
         ),
     ],
@@ -114,3 +116,53 @@ def test_the_image_lock_covers_exactly_the_quick_tasks(catalog: Catalog, name: s
     entry = catalog.benchmarks[name]
     assert entry.image_lock is not None
     assert set(load_lock(ROOT / entry.image_lock)) == set(entry.profiles["quick"])
+
+
+def _config(f2p: list[str], patch: str, test_patch: str) -> dict[str, object]:
+    return {"FAIL_TO_PASS": f2p, "PASS_TO_PASS": [], "patch": patch, "test_patch": test_patch}
+
+
+@pytest.mark.parametrize(
+    ("identifier", "gold", "tests", "flagged"),
+    [
+        (
+            "features/a.feature:30  Scenario: Use page.name variable",
+            "+  Scenario: Use page.name variable",
+            "",
+            True,
+        ),
+        (
+            "features/a.feature:30  Scenario: Use page.name variable",
+            "",
+            "+  Scenario: Use page.name variable",
+            False,
+        ),
+        ("org.x.FooTest#testPowerOfTwo", "+  void testPowerOfTwo() {", "+  void testPowerOfTwo() {", False),
+        ("Round > Floor year", "+    it('floor year')", "", True),
+        ("Round > Floor year", "", "", False),
+        ("ab", "+ab", "", False),
+    ],
+)
+def test_a_fail_to_pass_test_only_the_gold_patch_defines_is_flagged(
+    identifier: str, gold: str, tests: str, flagged: bool
+) -> None:
+    from agent_harness_lab.benchmark.validity import gold_only_tests
+
+    assert bool(gold_only_tests(_config([identifier], gold, tests))) is flagged
+
+
+def test_the_pinned_swe_tasks_define_their_fail_to_pass_tests_in_the_test_patch(catalog: Catalog) -> None:
+    import json
+
+    from agent_harness_lab.benchmark.validity import gold_only_tests
+
+    root = _tasks_dir("37db108843a49bb31a592e37a75e2c40dc3f9749", "datasets/swebench_multilingual")
+    if root is None:
+        pytest.skip("dataset not in the local cache")
+    flagged = {
+        p.parent.parent.name
+        for p in root.glob("*/tests/config.json")
+        if gold_only_tests(json.loads(p.read_text()))
+    }
+    assert flagged == {"jekyll__jekyll-8761", "jekyll__jekyll-8771"}
+    assert not flagged & set(catalog.benchmarks["swebench-multilingual"].profiles["quick"])

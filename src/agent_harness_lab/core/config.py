@@ -194,6 +194,9 @@ class DatasetConfig(Strict):
     redistributable: bool = False
     notes: str = ""
     task_names: list[str] | None = None
+    exclude_task_names: list[str] = Field(default_factory=list)
+    """Tasks (names or globs) dropped from the dataset before `task_names` is applied, for example tasks that
+    fail a validity check. Naming an excluded task in `task_names` is an error."""
     n_tasks: int | None = Field(None, gt=0)
     tasks_hash: str | None = Field(None, pattern=r"^sha256:[0-9a-f]{64}$")
     """Expected hash of the loaded task list; a different list is an error."""
