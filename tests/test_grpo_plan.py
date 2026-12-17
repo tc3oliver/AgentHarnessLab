@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -269,6 +270,41 @@ def test_a_rollout_that_finished_but_never_reached_verify_counts_as_none(tmp_pat
     ledger = grpo.RewardLedger(str(tmp_path / "S"))
     rollout(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), verify=False)  # capture rejected
     assert list(ledger.recent) == [True]
+
+
+def test_sessions_closed_after_the_last_step_do_not_trigger_the_no_verdict_rule(tmp_path: Path) -> None:
+    """S0 of the Qwen4 run: 24 graded rollouts, then the 8 sessions dispatched for a step that never ran
+    were closed while the trainer stopped. Counted as no verdict they would read as 8 of 32 (25%, above
+    the 20% rule)."""
+    stop, log = tmp_path / "STOP", tmp_path / "rollouts.jsonl"
+    ledger = grpo.RewardLedger(str(stop), window=32, limit=0.2, log_file=str(log))
+    calls: list[bool] = []
+    real_record = ledger.record
+
+    def spy(verdict: bool, *args: object, **kwargs: object) -> None:
+        calls.append(verdict)
+        real_record(verdict, *args, **kwargs)  # type: ignore[arg-type]
+
+    ledger.record = spy  # type: ignore[method-assign]
+    graded = grpo.ledgered(lambda: FakeFactory(["ok"] * 24), ledger)
+    for _ in range(24):
+        rollout(graded)
+    closing = grpo.ledgered(lambda: FakeFactory(["ok"] * 8), ledger)
+    for session in [closing.create("p") for _ in range(8)]:
+        session.close()  # never waited: the trainer is stopping
+    assert calls == [True] * 24  # the closed sessions never reached ledger.record
+    assert list(ledger.recent) == [False] * 24 and not stop.exists()
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [r["status"] for r in rows].count("closed") == 8  # still logged, as closed with no verdict
+    assert all("reward" not in r for r in rows if r["status"] == "closed")
+
+    # the control: the same 8 counted as no verdict do fill the window past 20% and stop the run
+    counted = grpo.RewardLedger(str(tmp_path / "STOP2"), window=32, limit=0.2)
+    for _ in range(24):
+        counted.record(True)
+    for _ in range(8):
+        counted.record(False)
+    assert (tmp_path / "STOP2").exists()
 
 
 def test_a_session_closed_during_a_blocked_wait_is_not_blamed(tmp_path: Path) -> None:
@@ -974,6 +1010,30 @@ def test_the_openenv_server_admits_at_least_the_rollouts_in_flight(tmp_path: Pat
     assert serve(MAX_CONCURRENT_ENVS="many").returncode == 2
 
 
+def test_the_openenv_server_writes_its_own_pid_only_when_asked(tmp_path: Path) -> None:
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    fake = venv / "bin/python"
+    fake.write_text('#!/bin/bash\necho "pid=$$"\n')  # the exec keeps the process id
+    fake.chmod(0o755)
+    env = {"PATH": "/usr/bin:/bin", "VENV": str(venv), "AGENTLAB_API_KEY": "k"}
+
+    def serve(**extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603
+            ["bash", str(ROOT / "scripts/rl/serve_openenv.sh"), str(tmp_path)],  # noqa: S607
+            env={**env, **extra},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    pid_file = tmp_path / "openenv.pid"
+    done = serve(OPENENV_PID_FILE=str(pid_file))
+    assert done.returncode == 0 and pid_file.read_text().strip() == done.stdout.strip().removeprefix("pid=")
+    pid_file.unlink()
+    assert serve().returncode == 0 and not pid_file.exists()
+
+
 GRADED_EXIT = "[WARN] agent exited non-zero after a graded run: "
 
 
@@ -1422,3 +1482,593 @@ def test_s3c_may_set_a_six_hour_limit_only_with_its_s0c_binding(tmp_path: Path) 
     # the default limit and the S0 smoke are unchanged
     assert grpo.run1_from_env({"LIMIT": "21600"})[0].wall_limit_s == 21600
     assert grpo.Run1().wall_limit_s == 7200
+
+
+def fake_docker(tmp_path: Path, *, stop_rc: int = 0, inspect_rc: int = 0) -> dict[str, str]:
+    """A `docker` that records its arguments; `stop` kills the PID in `trainer.pid`, if there is one."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "docker"
+    fake.write_text(
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/docker.log\n'
+        f'[ "$1" = stop ] && [ -s {tmp_path}/trainer.pid ]'
+        f' && kill "$(cat {tmp_path}/trainer.pid)" 2>/dev/null\n'
+        f'[ "$1" = stop ] && exit {stop_rc}\n[ "$1" = inspect ] && exit {inspect_rc}\nexit 0\n'
+    )
+    fake.chmod(0o755)
+    return {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "NAME": "trainer-c",
+        "ENGINE": "engine-c",
+        "RUN_END_LOG": str(tmp_path / "run-end.log"),
+    }
+
+
+def shell(env: dict[str, str], script: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        ["bash", "-c", f'. "{ROOT}/scripts/rl/run_end.sh"; {script}'],  # noqa: S607
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def named_sleeper(name: str) -> subprocess.Popen[bytes]:
+    """A process whose argv[0] is `name` (what /proc/PID/cmdline starts with)."""
+    proc = subprocess.Popen(["bash", "-c", f"exec -a {name} sleep 60"])  # noqa: S603, S607
+    time.sleep(0.3)
+    return proc
+
+
+def openenv_like(tmp_path: Path, script: str = "serve_openenv.py") -> subprocess.Popen[bytes]:
+    """`python3 -I .../serve_openenv.py`, the shape serve_openenv.sh's exec gives the real server."""
+    path = tmp_path / script
+    path.write_text("import time\ntime.sleep(60)\n")
+    proc = subprocess.Popen([sys.executable, "-I", str(path)])  # noqa: S603
+    time.sleep(0.5)
+    return proc
+
+
+def test_run_end_with_stop_services_stops_the_engine_by_name_and_a_verified_openenv_pid(
+    tmp_path: Path,
+) -> None:
+    openenv = openenv_like(tmp_path)
+    pid_file = tmp_path / "openenv.pid"
+    pid_file.write_text(f"{openenv.pid}\n")
+    try:
+        env = {**fake_docker(tmp_path), "STOP_SERVICES": "1", "OPENENV_PID_FILE": str(pid_file)}
+        done = shell(env, "run_end 3")
+        assert openenv.wait(timeout=15) != 0  # gone, by the signal
+        assert (tmp_path / "docker.log").read_text().strip() == "stop -t 60 engine-c"
+        line = done.stdout.strip()
+        assert line.startswith("run-end 20")
+        assert line.endswith("run=trainer-c exit=3 engine=engine-c:stopped openenv=stopped")
+        assert (tmp_path / "run-end.log").read_text().strip() == line
+    finally:
+        openenv.kill()
+        openenv.wait()
+
+
+def test_run_end_also_signals_a_server_still_inside_its_bash_script(tmp_path: Path) -> None:
+    script = tmp_path / "serve_openenv.sh"
+    script.write_text("#!/bin/bash\nsleep 60\nexit 0\n")  # before the exec: `bash .../serve_openenv.sh`
+    proc = subprocess.Popen(["bash", str(script)])  # noqa: S603, S607
+    time.sleep(0.5)
+    pid_file = tmp_path / "openenv.pid"
+    pid_file.write_text(str(proc.pid))
+    try:
+        done = shell(
+            {**fake_docker(tmp_path), "STOP_SERVICES": "1", "OPENENV_PID_FILE": str(pid_file)}, "run_end 0"
+        )
+        assert done.stdout.strip().endswith("openenv=stopped")
+        assert proc.wait(timeout=15) != 0
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_run_end_stops_nothing_unless_stop_services_is_set(tmp_path: Path) -> None:
+    openenv = openenv_like(tmp_path)
+    pid_file = tmp_path / "openenv.pid"
+    pid_file.write_text(str(openenv.pid))
+    try:
+        done = shell({**fake_docker(tmp_path), "OPENENV_PID_FILE": str(pid_file)}, "run_end 0")
+        assert done.stdout.strip().endswith("engine=engine-c:kept openenv=kept")
+        assert not (tmp_path / "docker.log").exists() and openenv.poll() is None
+        assert shell(fake_docker(tmp_path), "run_end 0").stdout.strip().endswith("engine-c:kept openenv=none")
+    finally:
+        openenv.kill()
+        openenv.wait()
+
+
+def test_run_end_signals_only_a_pid_that_is_an_openenv_server_of_this_user(tmp_path: Path) -> None:
+    other = named_sleeper("not-the-server")
+    (tmp_path / "serve_openenv.log").write_text("")
+    tail = subprocess.Popen(["tail", "-f", str(tmp_path / "serve_openenv.log")])  # noqa: S603, S607
+    looks_like = named_sleeper("serve_openenv.py")
+    time.sleep(0.3)
+    env = {**fake_docker(tmp_path), "STOP_SERVICES": "1"}
+    try:
+        for content, label in [
+            ("0", "pid-mismatch"),  # `kill 0` would signal the whole process group
+            ("1", "pid-mismatch"),
+            ("-5", "pid-mismatch"),
+            ("12 3; echo hi", "pid-mismatch"),
+            (str(other.pid), "pid-mismatch"),  # a live process, but not serve_openenv
+            (
+                str(tail.pid),
+                "pid-mismatch",
+            ),  # `tail -f serve_openenv.log`: the name is in the command line, not the script
+            (str(looks_like.pid), "pid-mismatch"),  # argv[0] is not an interpreter
+            ("", "not-running"),
+            ("4194300", "not-running"),  # no such process
+        ]:
+            pid_file = tmp_path / "p.pid"
+            pid_file.write_text(content)
+            done = shell({**env, "OPENENV_PID_FILE": str(pid_file)}, "run_end 0")
+            assert done.stdout.strip().endswith(f"openenv={label}"), (content, done.stdout)
+        assert other.poll() is None and tail.poll() is None and looks_like.poll() is None  # never signalled
+        assert (
+            shell({**env, "OPENENV_PID_FILE": str(tmp_path / "missing.pid")}, "run_end 0")
+            .stdout.strip()
+            .endswith("openenv=not-running")
+        )
+    finally:
+        for proc in (other, tail, looks_like):
+            proc.kill()
+            proc.wait()
+    failed = shell({**fake_docker(tmp_path, stop_rc=1), "STOP_SERVICES": "1"}, "run_end 0")
+    assert "engine=engine-c:stop-failed" in failed.stdout
+
+
+def test_a_docker_run_that_fails_at_once_is_not_a_started_run(tmp_path: Path) -> None:
+    env = fake_docker(tmp_path, inspect_rc=0)  # inspect finds a container of that name: it is another run's
+    for rc in (125, 126, 127):
+        done = shell(env, f"bash -c 'exit {rc}' & wait_for_trainer $!; echo started=$STARTED rc=$TRAINER_RC")
+        assert done.stdout.strip() == f"started=0 rc={rc}"
+    ended = shell(
+        fake_docker(tmp_path, inspect_rc=1),
+        "bash -c 'exit 3' & wait_for_trainer $!; echo started=$STARTED rc=$TRAINER_RC",
+    )
+    assert ended.stdout.strip() == "started=1 rc=3"  # the run began and ended before inspect saw it
+    running = shell(
+        fake_docker(tmp_path), "(sleep 2; exit 0) & wait_for_trainer $!; echo started=$STARTED rc=$TRAINER_RC"
+    )
+    assert running.stdout.strip() == "started=1 rc=0"
+
+
+def test_a_term_to_the_script_stops_the_trainer_by_name_and_the_end_cleanup_runs(tmp_path: Path) -> None:
+    import signal
+
+    env = {**fake_docker(tmp_path), "STOP_SERVICES": "1"}
+    script = (
+        f'trap stop_trainer TERM INT HUP; sleep 60 & echo $! > "{tmp_path}/trainer.pid"; '
+        'wait_for_trainer $!; [ "$STARTED" = 1 ] && run_end $TRAINER_RC; echo started=$STARTED'
+    )
+    proc = subprocess.Popen(  # noqa: S603
+        ["bash", "-c", f'. "{ROOT}/scripts/rl/run_end.sh"; {script}'],  # noqa: S607
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    time.sleep(2)
+    proc.send_signal(signal.SIGTERM)
+    out, _ = proc.communicate(timeout=30)
+    log = (tmp_path / "docker.log").read_text().splitlines()
+    assert "stop -t 60 trainer-c" in log and "stop -t 60 engine-c" in log
+    assert "exit=143 engine=engine-c:stopped" in out and out.strip().endswith("started=1")
+
+
+def test_the_run_script_wires_the_end_cleanup_after_the_container_exists(tmp_path: Path) -> None:
+    source = (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()
+    assert "trap finish EXIT" in source and 'run_end "$rc"' in source and "wait_for_trainer $CPID" in source
+    assert "STARTED=1" not in source  # set by wait_for_trainer, never before the container exists
+    assert source.index("trap stop_trainer TERM INT HUP") < source.index(
+        'docker run --rm --init --name "$NAME"'
+    )
+    refused = run_script(
+        tmp_path, {"MAX_STEPS": "3"}
+    )  # refused before launch: no run-end line, engine untouched
+    assert refused.returncode == 2 and "run-end" not in refused.stdout + refused.stderr
+    screen = run_script(tmp_path, {"MODE": "screen"})  # the fake docker run exits 99; the script passes it on
+    assert screen.returncode == 99 and "run-end" not in screen.stdout
+
+
+def test_a_signal_that_landed_between_a_failed_stop_and_the_inspect_is_stopped_again(tmp_path: Path) -> None:
+    env = fake_docker(tmp_path)
+    stop_works_from_the_second_call = (  # the first `stop` found no container
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/docker.log\n'
+        f'[ "$1" = stop ] && [ "$(grep -c "^stop" {tmp_path}/docker.log)" -ge 2 ]'
+        f' && kill "$(cat {tmp_path}/trainer.pid)"\n'
+        "exit 0\n"
+    )
+    (tmp_path / "bin/docker").write_text(stop_works_from_the_second_call)
+    script = (
+        f'sleep 60 & echo $! > "{tmp_path}/trainer.pid"; SIGNALED=1; '
+        "wait_for_trainer $!; echo rc=$TRAINER_RC started=$STARTED"
+    )
+    done = shell(env, script)
+    assert done.stdout.strip() == "rc=143 started=1"
+    assert (tmp_path / "docker.log").read_text().count("stop -t 60 trainer-c") == 2
+
+
+class _FakeCuda:
+    def __init__(self):
+        self.reset_calls = 0
+
+    def max_memory_allocated(self):
+        return 146_250_000_000
+
+    def max_memory_reserved(self):
+        return 160_000_000_000
+
+    def reset_peak_memory_stats(self):
+        self.reset_calls += 1
+
+
+def test_the_memory_peak_goes_into_the_log_and_the_newest_history_entry_and_is_reset():
+    cuda, history = _FakeCuda(), [{"step": 1, "loss": 0.1}, {"step": 2, "loss": 0.2}]
+    logs = {"loss": 0.2}
+    grpo.add_memory_peak(history, logs, cuda)
+    for entry in (logs, history[-1]):
+        assert entry["perf/max_memory_allocated_gb"] == 146.25
+        assert entry["perf/max_memory_reserved_gb"] == 160.0
+    assert "perf/max_memory_allocated_gb" not in history[0]
+    assert cuda.reset_calls == 1
+
+
+def test_a_failing_memory_read_is_swallowed_and_empty_inputs_are_fine(caplog):
+    class Broken(_FakeCuda):
+        def max_memory_allocated(self):
+            raise RuntimeError("no device")
+
+    history = [{"step": 1}]
+    grpo.add_memory_peak(history, {}, Broken())
+    assert history == [{"step": 1}]
+    assert "could not read the GPU memory peak" in caplog.text
+    cuda = _FakeCuda()
+    grpo.add_memory_peak([], None, cuda)
+    assert cuda.reset_calls == 1
+
+
+def test_the_trainer_script_logs_the_memory_peak_on_every_log():
+    source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    assert "add_memory_peak(state.log_history, logs, torch.cuda)" in source
+
+
+QWEN4 = {"AGENTLAB_MODEL": "Qwen/Qwen4-35B-A3B"}
+
+
+def test_the_qwen4_plan_carries_amendment_15s_stop_rules_and_leaves_qwen3_8_alone() -> None:
+    q4, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    assert q4.save_steps == 10 and q4.importance_ratio_limit == 100.0 and q4.duration_window == 6
+    assert q4.logp_gap_limit == pytest.approx(0.181)
+    assert grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.075"})[0].logp_gap_limit == pytest.approx(0.14)
+    assert grpo.run1_from_env(QWEN4)[0].logp_gap_limit == pytest.approx(0.14)  # the smoke has no measurement
+    assert q4.trl_args()["save_steps"] == 10 and grpo.Run1().trl_args()["save_steps"] == 2
+    base, _ = grpo.run1_from_env({})
+    assert (base.save_steps, base.importance_ratio_limit, base.logp_gap_limit, base.duration_window) == (
+        2,
+        20.0,
+        None,
+        3,
+    )
+    for bad in ("0", "-1", "0.6", "x"):
+        with pytest.raises(ValueError):
+            grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": bad})
+
+
+def _steps(**series: list[float]) -> list[dict[str, float]]:
+    n = len(next(iter(series.values())))
+    return [
+        {"loss": 0.1, "step": i + 1, **{k.replace("__", "/"): v[i] for k, v in series.items()}}
+        for i in range(n)
+    ]
+
+
+def test_the_qwen4_stop_rules_need_two_steps_in_a_row_above_the_limits() -> None:
+    plan, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    ratio, gap = "sampling__importance_sampling_ratio__max", "sampling__sampling_logp_difference__mean"
+    assert grpo.stop_reason(_steps(**{ratio: [50.0, 99.0, 50.0]}), run=plan) is None  # 20 is no limit here
+    reason = grpo.stop_reason(_steps(**{ratio: [5.0, 101.0, 150.0]}), run=plan)
+    assert reason and "importance ratio above 100 for 2 steps in a row" in reason
+    assert grpo.stop_reason(_steps(**{ratio: [101.0, 5.0, 101.0]}), run=plan) is None  # not in a row
+    assert grpo.stop_reason(_steps(**{gap: [0.18, 0.18, 0.18]}), run=plan) is None  # at most 2F = 0.181
+    assert grpo.stop_reason(_steps(**{gap: [0.2, 0.05, 0.2]}), run=plan) is None
+    reason = grpo.stop_reason(_steps(**{gap: [0.05, 0.19, 0.2]}), run=plan)
+    assert reason and "0.181 (2F) for 2 steps in a row" in reason
+    base = grpo.Run1()  # Qwen3.8: ratio 20, no logp rule
+    assert "importance ratio above 20" in (grpo.stop_reason(_steps(**{ratio: [21.0, 30.0]}), run=base) or "")
+    assert grpo.stop_reason(_steps(**{gap: [5.0, 5.0, 5.0]}), run=base) is None
+
+
+def test_a_qwen4_run_may_set_steps_and_the_limit_up_to_amendment_15_without_the_smoke() -> None:
+    q4 = {**QWEN4, "SAMPLING_FLOOR": "0.0905"}
+    assert grpo.qwen4_limits_problem({**q4, "MAX_STEPS": "24", "LIMIT": "16200"}) is None
+    assert grpo.qwen4_limits_problem({**q4, "MAX_STEPS": "12", "LIMIT": "7200"}) is None
+    assert "MAX_STEPS 25" in (grpo.qwen4_limits_problem({**q4, "MAX_STEPS": "25"}) or "")
+    assert "LIMIT 16201" in (grpo.qwen4_limits_problem({**q4, "LIMIT": "16201"}) or "")
+    assert "SAMPLING_FLOOR must be set" in (grpo.qwen4_limits_problem({**QWEN4, "MAX_STEPS": "24"}) or "")
+    for bad in ("0", "-1", "0.6", "nan"):
+        assert "floor must be a positive number" in (
+            grpo.qwen4_limits_problem({**QWEN4, "SAMPLING_FLOOR": bad}) or ""
+        )
+    assert (
+        grpo.qwen4_limits_problem({**QWEN4, "SMOKE": "1", "MAX_STEPS": "99"}) is None
+    )  # the smoke has its own rules
+    assert grpo.qwen4_limits_problem({"MAX_STEPS": "99"}) is None  # Qwen3.8: the old refusal applies instead
+
+
+def test_the_run_script_lets_q4_r1s_steps_and_limit_through_and_nothing_else(tmp_path: Path) -> None:
+    ok = {**QWEN4, "SAMPLING_FLOOR": "0.0905", "MAX_STEPS": "24", "LIMIT": "16200", "GRAD_ACCUM": "4"}
+    ok["MAX_CONCURRENT_ROLLOUTS"] = "8"
+    no_floor = {k: v for k, v in ok.items() if k != "SAMPLING_FLOOR"}
+    assert "SAMPLING_FLOOR must be set" in run_script(tmp_path, no_floor).stderr
+    got = run_script(tmp_path, ok)  # past the overrides: it stops at the S0 binding, which q4-r1 must name
+    assert got.returncode == 2 and "S0_PLAN" in got.stderr and "differs from Run1" not in got.stderr
+    too_long = run_script(tmp_path, {**ok, "LIMIT": "20000"})
+    assert too_long.returncode == 2 and "LIMIT 20000 is above the 16200" in too_long.stderr
+    assert "MAX_STEPS 30 is above the 24" in run_script(tmp_path, {**ok, "MAX_STEPS": "30"}).stderr
+    qwen3 = run_script(tmp_path, {"MAX_STEPS": "24", "LIMIT": "16200"})  # Qwen3.8 keeps the old refusal
+    assert qwen3.returncode == 2 and "differs from Run1" in qwen3.stderr
+    other = run_script(
+        tmp_path,
+        {**QWEN4, "MAX_STEPS": "24", "MAX_CONCURRENT_ROLLOUTS": "8", "S0_PLAN": s0_plan(tmp_path, 8)},
+    )
+    assert "differs from Run1" not in other.stderr
+    assert "-e SAMPLING_FLOOR" in (ROOT / "scripts/rl/run_grpo_swe.sh").read_text()
+
+
+def test_the_floor_rule_is_one_function_for_the_trainer_and_the_gate() -> None:
+    gate = load_script("s0_gate")
+    assert gate.effective_floor is grpo.effective_floor and gate.QWEN4_FLOOR == grpo.QWEN4_FLOOR == 0.07
+    for measured, used in [
+        (None, 0.07),
+        (0.075, 0.07),
+        (0.057, 0.07),
+        (0.05, 0.05),
+        (0.0905, 0.0905),
+        (0.15, 0.15),
+    ]:
+        assert grpo.effective_floor(measured) == used
+        env = {**QWEN4, "SAMPLING_FLOOR": str(measured)} if measured else QWEN4
+        assert grpo.qwen4_floor(env) == used
+        assert grpo.run1_from_env(env)[0].logp_gap_limit == round(2 * used, 6)
+    note = grpo.qwen4_floor_note({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    assert "F = 0.0905 used" in note and "0.181" in note
+    assert "F = 0.07 kept" in grpo.qwen4_floor_note({**QWEN4, "SAMPLING_FLOOR": "0.075"})
+
+
+def test_the_stop_limits_are_inclusive_at_the_boundary() -> None:
+    plan, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    ratio, gap = "sampling__importance_sampling_ratio__max", "sampling__sampling_logp_difference__mean"
+    limit = plan.logp_gap_limit
+    assert limit == 0.181
+    assert grpo.stop_reason(_steps(**{ratio: [100.0, 100.0]}), run=plan) is None  # exactly 100: no stop
+    assert grpo.stop_reason(_steps(**{ratio: [100.01, 100.01]}), run=plan) is not None
+    assert grpo.stop_reason(_steps(**{gap: [0.181, 0.181]}), run=plan) is None  # exactly 2F: no stop
+    assert grpo.stop_reason(_steps(**{gap: [0.1811, 0.1811]}), run=plan) is not None
+
+
+def test_the_qwen4_duration_stop_looks_at_48_rollouts_and_qwen3_8_at_24() -> None:
+    q4, _ = grpo.run1_from_env({**QWEN4, "SAMPLING_FLOOR": "0.0905"})
+    rows = [{"harness": "pi", "wall_s": 100.0}] * 24 + [{"harness": "pi", "wall_s": 700.0}] * 24
+    timeouts = {"pi": 1200.0}
+    assert grpo.harness_duration_reason(rows, timeouts, grpo.Run1()) is not None  # the last 24 are slow
+    assert grpo.harness_duration_reason(rows, timeouts, q4) is None  # median of 48 is 400
+    assert grpo.harness_duration_reason(rows[1:], timeouts, q4) is None  # 47 rollouts: not enough yet
+    slower = [{"harness": "pi", "wall_s": 700.0}] * 30 + [{"harness": "pi", "wall_s": 100.0}] * 18
+    assert grpo.harness_duration_reason(slower[::-1], timeouts, q4) is not None  # 30 of the last 48 are slow
+
+
+def test_only_the_adapter_files_of_final_and_the_checkpoints_are_made_readable(tmp_path: Path) -> None:
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x")
+    outside.chmod(0o600)
+    for name in ("final", "checkpoint-10", "other"):
+        directory = tmp_path / "out" / name
+        directory.mkdir(parents=True)
+        for file in (*grpo.ADAPTER_FILES, "training_args.bin", "optimizer.pt"):
+            (directory / file).write_bytes(b"x")
+            (directory / file).chmod(0o600)
+        (directory / "sub").mkdir()
+    link = tmp_path / "out/checkpoint-10/adapter_config.json"
+    link.unlink()
+    link.symlink_to(outside)  # a link to a file outside the run directory
+    sub_mode = (tmp_path / "out/final/sub").stat().st_mode
+    grpo.make_adapter_readable(str(tmp_path / "out"))
+    mode = lambda p: (tmp_path / "out" / p).stat().st_mode & 0o777  # noqa: E731
+    assert mode("final/adapter_model.safetensors") == mode("final/adapter_config.json") == 0o644
+    assert mode("checkpoint-10/adapter_model.safetensors") == 0o644
+    assert outside.stat().st_mode & 0o777 == 0o600  # the link was not followed
+    for untouched in ("final/training_args.bin", "final/optimizer.pt", "checkpoint-10/optimizer.pt"):
+        assert mode(untouched) == 0o600
+    assert mode("other/adapter_model.safetensors") == 0o600  # not final/ or a checkpoint
+    assert (tmp_path / "out/final/sub").stat().st_mode == sub_mode
+    grpo.make_adapter_readable(str(tmp_path / "missing"))  # no directory, no files: nothing raised
+    (tmp_path / "out/final/adapter_model.safetensors").unlink()
+    grpo.make_adapter_readable(str(tmp_path / "out"))  # a missing file is fine
+    source = (ROOT / "scripts/rl/grpo_swe.py").read_text()
+    assert source.count("make_adapter_readable(") == 3 and "def on_save" in source  # end, SIGTERM, each save
+
+
+class FakeEngine:
+    """TRL's weight sync (`async_grpo_trainer`): load v{N}, unload v{N - max_staleness - 1}."""
+
+    def __init__(self, max_staleness: int = 1) -> None:
+        self.max_staleness, self.loaded, self.version = max_staleness, {"Qwen/Qwen4-35B-A3B"}, 0
+
+    def sync(self) -> None:
+        self.version += 1
+        self.loaded.add(f"trl-policy-v{self.version}")
+        self.loaded.discard(f"trl-policy-v{self.version - self.max_staleness - 1}")
+
+    def models(self) -> set[str]:
+        return set(self.loaded)
+
+
+def waited(factory: grpo.LedgeredFactory, findings: list[str] | None = None) -> grpo.LedgeredSession:
+    """A waited session; `findings`: what OpenEnv's result says (the 404, a FATAL). It has no model name:
+    the ledger takes the adapter from the findings."""
+    session = factory.create("p")
+    session._session.result.findings = list(findings or [])  # type: ignore[attr-defined]
+    session.wait_for_completion()
+    return session
+
+
+def refused(model: str) -> list[str]:
+    """The findings of a rollout whose adapter was unloaded: our 404 record, then the capture's verdict."""
+    return [grpo.not_served_finding(model), "[FATAL] turn_mismatch: per-call completion tokens disagree."]
+
+
+def test_a_rollout_whose_adapter_a_sync_unloaded_is_stale_not_a_failure(tmp_path: Path) -> None:
+    """q4-r1 attempt 3: 8 rollouts started on v4, two syncs followed within 30 s, v4 was unloaded, every
+    later call got a 404 and the capture was refused: 8 of 50 no-verdict rollouts, which the trainer would
+    have dropped as stale (staleness 2, max 1) anyway."""
+    log, stop = tmp_path / "rollouts.jsonl", tmp_path / "STOP"
+    engine = FakeEngine()
+    for _ in range(4):
+        engine.sync()  # v1..v4 loaded: v3 and v4 are served
+    ledger = grpo.RewardLedger(
+        str(stop), window=50, limit=0.2, log_file=str(log), loaded_models=engine.models
+    )
+    graded = grpo.ledgered(lambda: FakeFactory(["ok"] * 40), ledger)
+    for _ in range(40):
+        rollout(graded)
+    in_flight = grpo.ledgered(lambda: FakeFactory(["ok"] * 8), ledger)
+    sessions = [waited(in_flight, refused("trl-policy-v4")) for _ in range(8)]
+    engine.sync()
+    engine.sync()  # v5 then v6: v3 and v4 are gone
+    assert engine.models() == {"Qwen/Qwen4-35B-A3B", "trl-policy-v5", "trl-policy-v6"}
+    for session in sessions:
+        session.close()  # the capture was refused: waited, never verified
+    assert list(ledger.recent) == [False] * 40 and not stop.exists()  # 0 of 40: nothing to count, no stop
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    stale = [r for r in rows if r["status"] == "stale_adapter"]
+    assert len(stale) == 8 and all(r["model"] == "trl-policy-v4" for r in stale)
+
+
+def test_without_the_check_the_same_rollouts_stop_the_run(tmp_path: Path) -> None:
+    stop = tmp_path / "STOP"
+    ledger = grpo.RewardLedger(str(stop), window=50, limit=0.2)  # no loaded_models: as before this change
+    graded = grpo.ledgered(lambda: FakeFactory(["ok"] * 40), ledger)
+    for _ in range(40):
+        rollout(graded)
+    lost = grpo.ledgered(lambda: FakeFactory(["ok"] * 11), ledger)
+    for session in [waited(lost, refused("trl-policy-v4")) for _ in range(11)]:
+        session.close()
+    assert stop.exists() and "11 of the last 50" in stop.read_text()
+
+
+NO_TURNS = ["[FATAL] no_turns: the intercept saw no model calls: the agent never reached it"]
+
+
+@pytest.mark.parametrize(
+    ("loaded", "findings", "counted"),
+    [
+        ({"trl-policy-v4", "trl-policy-v5"}, refused("trl-policy-v4"), True),  # still served
+        (None, refused("trl-policy-v4"), True),  # the engine cannot be asked
+        (
+            {"trl-policy-v5"},
+            refused("Qwen/Qwen4-35B-A3B"),
+            True,
+        ),  # a 404 for a name that is no policy adapter
+        ({"trl-policy-v5"}, NO_TURNS, True),  # the adapter is gone, but the failure is a reset: no 404
+        ({"trl-policy-v5"}, [], True),  # gone, nothing recorded
+        (
+            {"trl-policy-v3", "trl-policy-v5"},
+            refused("trl-policy-v3"),
+            True,
+        ),  # the 404 names a served adapter
+        ({"trl-policy-v5"}, refused("trl-policy-v4"), False),
+        ({"trl-policy-v5"}, refused("intercept/trl-policy-v4"), False),  # a provider prefix does not hide it
+    ],
+)
+def test_only_a_missing_policy_adapter_with_its_own_404_is_uncounted(
+    tmp_path: Path, loaded: set[str] | None, findings: list[str], counted: bool
+) -> None:
+    ledger = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda: loaded)
+    session = waited(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), findings)
+    session.close()
+    assert list(ledger.recent) == ([True] if counted else [])
+
+
+def test_the_reason_a_rollout_is_counted_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger=grpo.logger.name)
+    for loaded, findings in (
+        ({"trl-policy-v5"}, NO_TURNS),
+        (None, refused("trl-policy-v4")),
+        ({"trl-policy-v4"}, refused("trl-policy-v4")),
+    ):
+        ledger = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda loaded=loaded: loaded)  # type: ignore[misc]
+        waited(grpo.ledgered(lambda: FakeFactory(["ok"]), ledger), findings).close()
+    reasons = [r for r in caplog.records if "_model" not in r.message]  # not the warning about the session
+    assert [r.levelname for r in reasons] == ["INFO", "WARNING", "INFO"]
+    assert "no 404" in reasons[0].message and "could not be read" in reasons[1].message
+    assert "still serves" in reasons[2].message
+
+
+def test_the_engine_models_are_read_from_v1_models_and_none_on_failure(tmp_path: Path) -> None:
+    import http.server
+    import pickle
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path.startswith("/truncated"):  # promises 500 bytes, sends 10, closes: IncompleteRead
+                self.send_response(200)
+                self.send_header("Content-Length", "500")
+                self.end_headers()
+                self.wfile.write(b'{"data": [')
+                self.close_connection = True
+                return
+            ok = self.path == "/v1/models" and self.headers["Authorization"] == "Bearer k"
+            self.send_response(200 if ok else 401)
+            self.end_headers()
+            self.wfile.write(b'{"data": [{"id": "a"}, {"id": "trl-policy-v2"}]}' if ok else b"{}")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        assert grpo.EngineModels(base, "k")() == {"a", "trl-policy-v2"}
+        assert grpo.EngineModels(base, "wrong")() is None  # 401
+        assert grpo.EngineModels(base + "/truncated", "k")() is None  # IncompleteRead, which is no OSError
+        copy = pickle.loads(pickle.dumps(grpo.EngineModels(base, "k")))  # noqa: S301
+        assert copy() == {"a", "trl-policy-v2"}
+    finally:
+        server.shutdown()
+    assert grpo.EngineModels(base, "k", timeout=0.5)() is None  # nothing listens any more
+
+
+def test_a_session_without_a_model_name_is_warned_about_once_on_a_checking_run(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("WARNING", logger=grpo.logger.name)
+    checking = grpo.RewardLedger(str(tmp_path / "S"), loaded_models=lambda: set())
+    factory = grpo.ledgered(lambda: FakeFactory(["ok"] * 3), checking)
+    factory.create("p")  # FakeSession has no `_model`
+    factory.create("p")
+    assert [r.levelname for r in caplog.records] == ["WARNING"] and "_model" in caplog.records[0].message
+    caplog.clear()
+    named = grpo.ledgered(lambda: FakeFactory(["ok"]), checking)
+    session = named.create("p")
+    assert not caplog.records  # warned once per ledger already
+    fresh = grpo.RewardLedger(str(tmp_path / "S2"), loaded_models=lambda: set())
+    factory = grpo.ledgered(lambda: FakeFactory(["ok"]), fresh)
+    factory._factory.create = lambda *a, **k: _with_model(FakeSession("ok"))  # type: ignore[method-assign]
+    factory.create("p")
+    assert not caplog.records  # a session that has its model name: nothing to say
+    plain = grpo.ledgered(lambda: FakeFactory(["ok"]), grpo.RewardLedger(str(tmp_path / "S3")))
+    plain.create("p")
+    assert not caplog.records and session  # a run that does not check adapters (Qwen3.8): silent
+
+
+def _with_model(session: FakeSession) -> FakeSession:
+    session._model = "trl-policy-v1"  # type: ignore[attr-defined]
+    return session
