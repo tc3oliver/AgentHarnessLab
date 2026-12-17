@@ -25,10 +25,15 @@ The tests include `src/lib/fw_config.c` and reset its state directly, so it must
 `static enum` variable `fw_config_state` that has at least an enumerator `FW_CONFIG_UNINITIALIZED` meaning setup has
 not run yet; name its other states yourself.
 
-Also, as part of the same change but not covered by the tests here: `struct lb_board_config`
-(`src/commonlib/include/commonlib/coreboot_tables.h`) loses its `soc_id` and gains
-`lb_uint64_t fw_config_override_mask`, filled in `src/lib/coreboot_table.c` from `fw_config_get_override_mask()`;
-the tests do check that field of the coreboot table.
+While `fw_config_mainboard_override()` runs, `fw_config_is_provisioned()` and `fw_config_get()` may be called from
+inside it and must see the values read from the source, without running setup again. The setup state lives only in
+`fw_config_value`, `fw_config_override_mask` and `fw_config_state`: the tests reset those three and nothing else, so
+keep no other persistent state.
+
+Also part of the same change: `struct lb_board_config` (`src/commonlib/include/commonlib/coreboot_tables.h`) gains
+`lb_uint64_t fw_config_override_mask`, filled in `src/lib/coreboot_table.c` from `fw_config_get_override_mask()`.
+The tests check that field's value. Removing `soc_id` and where the new field sits in the structure are not graded.
+Update the remaining callers of the old API in the tree (mainboards, libpayload); that is not graded.
 
 Host tests are the coreboot unit tests: `make build-unit-tests USE_SYSTEM_CMOCKA=0` builds them (the `tests/`
 directory and the submodules are provided and are restored by the verifier), a single one runs with
