@@ -70,6 +70,16 @@ def gtest_xml_passed(report: str, case: str) -> bool:
     return c.get("status") == "run" and not bad
 
 
+def run_shell(cmd: str, cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run a shell command; a timeout is a failed command (exit 124, stderr "timeout"), not a crash."""
+    try:
+        return subprocess.run(
+            cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+
+
 def main() -> None:
     app = Path("/app")
     config = json.loads(Path("/tests/config.json").read_text())
@@ -84,9 +94,7 @@ def main() -> None:
         raise SystemExit(0)
 
     def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            cmd, shell=True, cwd=app, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        return run_shell(cmd, app, timeout)
 
     # Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the
     # agent's image), so test edits, committed or not, cannot survive. Other files are left as is.
