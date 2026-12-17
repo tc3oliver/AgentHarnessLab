@@ -175,6 +175,17 @@ def slow(self, *args):
     time.sleep(60)
 
 MockRunner.run = slow
+if len(sys.argv) > 3:  # a second signal while the failure is being recorded
+    import os, signal
+    from agent_harness_lab.core import experiment
+
+    finish = experiment._finish
+
+    def finish_then_signal(*args):
+        os.kill(os.getpid(), signal.SIGTERM)
+        finish(*args)
+
+    experiment._finish = finish_then_signal
 run_evaluation(EvalConfig.model_validate(json.loads(Path(sys.argv[1]).read_text())))
 """
 
@@ -208,3 +219,55 @@ def test_signal_handlers_are_restored_after_a_run(config: EvalConfig) -> None:
     before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
     run_evaluation(config)
     assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)) == before
+
+
+def test_a_second_signal_does_not_cut_the_failure_record_short(config: EvalConfig, tmp_path: Path) -> None:
+    cfg, ready = tmp_path / "config.json", tmp_path / "ready"
+    cfg.write_text(config.model_dump_json())
+    proc = subprocess.Popen([sys.executable, "-c", _SLOW_RUN, str(cfg), str(ready), "twice"])  # noqa: S603
+    try:
+        deadline = time.monotonic() + 60
+        while not ready.exists():
+            assert proc.poll() is None and time.monotonic() < deadline, "the run did not start"
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=30) == 128 + signal.SIGTERM
+    finally:
+        proc.kill()
+    manifest = Manifest.read(Path(config.output_dir) / config.name)
+    assert (manifest.status, manifest.error) == ("failed", "terminated by SIGTERM")
+
+
+def test_an_ignored_signal_stays_ignored_during_a_run(
+    config: EvalConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[object] = []
+    real = MockRunner.run
+
+    def spy(self: MockRunner, *args: object) -> Iterator[TrialResult]:
+        seen.append((signal.getsignal(signal.SIGHUP), signal.getsignal(signal.SIGTERM)))
+        return real(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(MockRunner, "run", spy)
+    old = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what nohup does
+    try:
+        run_evaluation(config)
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, old)
+    assert seen[0][0] is signal.SIG_IGN and seen[0][1] is not signal.SIG_DFL
+
+
+def test_terminated_survives_pickling() -> None:
+    import pickle
+
+    from agent_harness_lab.core.experiment import Terminated
+
+    again = pickle.loads(pickle.dumps(Terminated(signal.SIGTERM)))  # noqa: S301
+    assert (again.code, again.signum, again.reason) == (143, signal.SIGTERM, "terminated by SIGTERM")
+
+
+def test_the_host_stays_in_the_manifest_and_out_of_the_report(config: EvalConfig) -> None:
+    run_dir = run_evaluation(config)
+    host = Manifest.read(run_dir).host
+    assert host and host not in (run_dir / "report.md").read_text()

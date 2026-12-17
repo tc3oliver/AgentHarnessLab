@@ -108,7 +108,8 @@ class Manifest(BaseModel):
     pid: int | None = None
     host: str | None = None
     """Process and machine of the run, so a reader can tell a killed run (SIGKILL cannot be caught) from a
-    live one when the status is still `running`. Absent in older manifests."""
+    live one when the status is still `running`. Absent in older manifests. `host` is the machine's own name:
+    it stays in manifest.json and is not written to report.md or any other published output."""
 
     @model_validator(mode="before")
     @classmethod

@@ -18,6 +18,7 @@ from agent_harness_lab.core.results import TrialResult
 from agent_harness_lab.dataset.base import DatasetLoader, LoadedDataset
 from agent_harness_lab.errors import ConfigError, RunError
 from agent_harness_lab.evaluation.base import EvaluationRunner, TrialSpec
+from agent_harness_lab.evaluation.harbor import _signals_ignored
 from agent_harness_lab.harness.base import HarnessAdapter
 from agent_harness_lab.reporting.writers import RESULTS_FILE, ResultWriter, check_formats, write_reports
 
@@ -30,7 +31,11 @@ class Terminated(SystemExit):
 
     def __init__(self, signum: int) -> None:
         super().__init__(128 + signum)
+        self.signum = signum
         self.reason = f"terminated by {signal.Signals(signum).name}"
+
+    def __reduce__(self) -> tuple[type[Terminated], tuple[int]]:
+        return type(self), (self.signum,)  # args holds the exit code, not the signal number
 
 
 @contextmanager
@@ -43,12 +48,14 @@ def _terminate_as_failure() -> Iterator[None]:
     def handler(signum: int, _frame: object) -> None:
         raise Terminated(signum)
 
-    old = {sig: signal.signal(sig, handler) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    # A signal that is ignored stays ignored: `nohup agentlab ...` must survive the terminal closing.
+    numbers = [n for n in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(n) is not signal.SIG_IGN]
+    old = {n: signal.signal(n, handler) for n in numbers}
     try:
         yield
     finally:
-        for sig, previous in old.items():
-            signal.signal(sig, previous)
+        for number, previous in old.items():
+            signal.signal(number, signal.SIG_DFL if previous is None else previous)  # None: not from Python
 
 
 def trial_seed(seed: int, dataset: str, task_id: str, attempt: int) -> int:
@@ -107,12 +114,12 @@ def run_evaluation(
     _prepare_dir(run_dir, overwrite)
     endpoint = None if runner.simulated else probe_endpoint(config)
     manifest = new_manifest(config, loaded, len(plan), runner.simulated, runtime, benchmark, endpoint)
-    manifest.write(run_dir)
 
     results: list[TrialResult] = []
     expected = {(s.dataset, s.task.task_id, s.harness.name, s.attempt) for s in plan}
     with _terminate_as_failure():
         try:
+            manifest.write(run_dir)
             with ResultWriter(run_dir / RESULTS_FILE) as writer:
                 for result in runner.run(config, plan, adapters, run_dir):
                     if result.key not in expected:
@@ -126,12 +133,14 @@ def run_evaluation(
                 raise RunError(f"runner returned {len(results)} of {len(plan)} planned trials")
             _finish(manifest, results, "completed", None)
             write_reports(run_dir, manifest, results, config.report.formats)
+            with _signals_ignored():  # a completed run is not turned into a failed one by a late signal
+                manifest.write(run_dir)
         except BaseException as exc:  # record interrupts too; the exception is always re-raised
             reason = exc.reason if isinstance(exc, Terminated) else f"{type(exc).__name__}: {exc}"
-            _finish(manifest, results, "failed", reason)
-            manifest.write(run_dir)
+            with _signals_ignored():  # a second signal must not cut the record short
+                _finish(manifest, results, "failed", reason)
+                manifest.write(run_dir)
             raise
-        manifest.write(run_dir)
     return run_dir
 
 

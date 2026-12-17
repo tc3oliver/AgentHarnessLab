@@ -688,7 +688,7 @@ def _signals_ignored() -> Iterator[None]:
         yield
     finally:
         for number, handler in before.items():
-            signal.signal(number, handler)
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)  # None: not set from Python
         if received:
             os.kill(os.getpid(), received[0])
 
