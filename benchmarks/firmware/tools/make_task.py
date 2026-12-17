@@ -88,14 +88,18 @@ gpus = 0
 
 
 # Ignore the user's and the system's git config, so diff options such as diff.noprefix cannot change the bytes.
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+# Inherited GIT_* variables (GIT_DIR, GIT_CONFIG_PARAMETERS, GIT_DIFF_OPTS) are dropped too. Needs git 2.32+.
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+GIT_ENV |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}
+# Patch bytes are kept as they are, whatever the locale: decode and write with these.
+BYTES = {"encoding": "utf-8", "errors": "surrogateescape"}
 DIFF = ["diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"]
 DIFF += ["--src-prefix=a/", "--dst-prefix=b/"]
 
 
 def git(clone: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(clone), *args], check=True, capture_output=True, text=True, env=GIT_ENV
+        ["git", "-C", str(clone), *args], check=True, capture_output=True, env=GIT_ENV, **BYTES
     ).stdout
 
 
@@ -191,11 +195,11 @@ def main() -> None:
         )
     )
     shutil.copy(HERE / "fetch_source.py", out / "environment" / "fetch_source.py")
-    (out / "solution" / "gold.patch").write_text(gold)
+    (out / "solution" / "gold.patch").write_text(gold, **BYTES)
     (out / "solution" / "solve.sh").write_text(
         '#!/bin/bash\nset -e\ncd /app\ngit apply "$(dirname "$0")/gold.patch"\n'
     )
-    (out / "tests" / "test.patch").write_text(test)
+    (out / "tests" / "test.patch").write_text(test, **BYTES)
     write_base_tests(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz")
     (out / "tests" / "config.json").write_text(
         json.dumps(

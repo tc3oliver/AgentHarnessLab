@@ -45,6 +45,7 @@ def test_split_patches_ignores_user_git_config(tmp_path, monkeypatch):
     (home / ".gitconfig").write_text(
         "[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n\trenames = copies\n[color]\n\tui = always\n"
     )
+    # GIT_ENV is built at import, before this. The old code read this HOME; the new one ignores it.
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
