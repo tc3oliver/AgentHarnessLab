@@ -118,7 +118,7 @@ MIPI SyS-T) under their own licences, fetched at build time by pinned commit. No
 
 ## Hash history of `firmware-bios`
 
-The baseline run `baseline-qwen38-flash-next-bios-full` (code `5a76253`) was made on the first pinned set. The pins
+The baseline run `baseline-qwen38-flash-next-bios-full` (code `5a76253`) was made on the first pinned set, `firmware-bios` `fb0f23a7bded9507d3d9b0eedd731cbc2e3071b0c7780f3ba28eeac057e61050`. The pins
 changed afterwards for these reasons only: (1) the generator writes full blob ids in `gold.patch` and
 `test.patch`, so the bytes no longer depend on the size of the clone that produced them (a fresh full clone gave
 different abbreviated ids than a blobless one); (2) the generator ignores user and system git configuration;
@@ -198,11 +198,13 @@ a hidden test would have to be written by us; skipped.
 
 ### Hash history of `firmware-coreboot` and `firmware-uboot`
 
-First pins, coreboot `5035432d...1177` and U-Boot `5ebc6bba...fa7e`, were made before the generator was
-independent of the clone. They changed to coreboot `0aad5375...` and U-Boot `ea14ff51...` for the same reasons as
-`firmware-bios` (full blob ids in the patches; no user or system git configuration), plus: `config.json` now
-carries `ut_commands` only for U-Boot, so the coreboot config bytes no longer hold an empty key. Task sources,
-statements and test content did not change.
+The baseline used coreboot `5035432d00b78a0ff39dace3c579a554aa1bf84782da3fdf41fd1503626b1177` and U-Boot
+`5ebc6bbab7766650e1f710360c988af940ba0c45b4b254fcacfbada28d9afa7e`, made before the generator was independent of
+the clone. coreboot changed once, to `0aad5375...`, for the same reasons as `firmware-bios` (full blob ids in the
+patches; no user or system git configuration) plus `config.json` carrying `ut_commands` only for U-Boot. U-Boot
+changed twice: to `ea14ff51...` for those reasons, then to `466fb8fb...` (quick and full) because `verify_uboot.py`,
+which is copied into every U-Boot task, now reads `ut_commands` with a default. Task sources, statements and test
+content did not change.
 
 ### Control results on the final tip
 
@@ -212,5 +214,5 @@ Run on the commit that holds the pins (manifests `dirty: false`, Harbor 0.27.0, 
 | --- | --- | --- | --- |
 | oracle | 8/8 | 4/4 | 3/3 |
 | nop | 0/8 | 0/4 | 0/3 |
-| tamper control (`tools/tamper_control.sh`, emptied tests, `#error` in framework headers) | 0.0 on all, tests really ran; `c7b27944` stops at `build_failed` | 0.0 on all, tests ran | 0.0 on all, tests ran |
+| tamper control (`tools/tamper_control.sh`, emptied tests, `#error` in framework headers) | 0.0 on 7 of 8 with real test output; `c7b27944` stops at `build_failed` (its tests need a new API), so its 0 does not exercise the restore logic and is not counted as a passed tamper check | 0.0 on all, tests ran | 0.0 on all, tests ran |
 | mutation control (`tools/mutation_control.sh`) | not run | `ef8bad34`, `078a5a0e` | `c1958b5f` |
