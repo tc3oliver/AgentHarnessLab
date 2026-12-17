@@ -1,0 +1,25 @@
+name: firmware-zephyr
+title: Platform firmware repository tasks (Zephyr RTOS, twister on native_sim)
+domain: bios
+coverage: proxy
+level: agent
+status: available
+dataset: configs/datasets/firmware-zephyr.yaml
+license: Apache-2.0
+verification: Zephyr twister test cases built and run on the native_sim board (host gcc, no SDK, no west modules) in a container; fail-to-pass and pass-to-pass per twister test case
+notes: >-
+  10 tasks from public Zephyr history (2026-09 to 2026-12): small fixes in the networking stack (HTTP server, MLD,
+  TCP), RTIO, sys utilities, Bluetooth audio, the cellular modem driver, the EC host command subsystem and the
+  CMSIS-RTOS v2 wrapper. Candidates are every non-merge commit since 2025-07-01 that changes a test under tests/
+  and one to ten C sources, taken in sha256 order of the commit id; rejected candidates and the reasons are in the
+  README. Covered: behaviour that a twister test on native_sim observes. Not covered: real boards, drivers that
+  need hardware, tests that need west modules (mbedTLS, HALs), bsim and build-only tests. Source is Apache-2.0
+  and is fetched by sha256 at image build, never committed.
+prepare:
+  - repo: https://github.com/zephyrproject-rtos/zephyr
+    generator: benchmarks/firmware/tools/make_edk2_task.py
+    tasks: benchmarks/firmware/tasks/zephyrproject-rtos__zephyr-*
+profiles:
+  smoke: [zephyrproject-rtos__zephyr-670f6ff3, zephyrproject-rtos__zephyr-bbbc0a01]
+  quick: all
+  full: all

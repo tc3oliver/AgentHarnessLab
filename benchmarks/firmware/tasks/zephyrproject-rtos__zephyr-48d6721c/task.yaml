@@ -1,0 +1,29 @@
+id: zephyrproject-rtos__zephyr-48d6721c
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 1b12088b123044d8e816f88d92f97b7557f4f4a7
+  gold_commit: 48d6721c5b3a8f83ad8f71594e250ff30b15e1bb
+  archive_sha256: fb78088c0e97662079a6a26996cbb622aaba3d280520cb43ca10211fb4337c69
+  author_date: '2026-11-24'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/subsys/portability/cmsis_rtos_v2
+  fail_to_pass:
+  - portability.cmsis_rtos_v2.cmsis_thread_apis.thread_static_cb_reuse_preserves_thread_list
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600
