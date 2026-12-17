@@ -330,7 +330,7 @@ MODEL_DIR=/path/to/model RFT_DATA=/path/to/rft_data.jsonl TRAIN_RENDER=renderD12
 
 Output goes to `$OUT_ROOT/$NAME` (default `runs/rft/rft`, `-smoke` for the smoke). `DRY_RUN=1` prints the run record and the docker command and starts nothing.
 Defaults are the frozen configuration of the Qwen4 run: LR 1e-4 cosine with 3 warm-up steps, 2 epochs, 8 trajectories per step, at most 32,768 tokens,
-seed 0, wall limit 10,800 s (`LR`, `EPOCHS`, `BATCH`, `MAX_TOKENS`, `WARMUP`, `SEED`, `WALL_S`). `ALLOWED_RENDERS` restricts the render node,
+seed 0, wall limit 10,800 s (`LR`, `EPOCHS`, `BATCH`, `MAX_TOKENS`, `WARMUP`, `SEED`, `WALL_S`). `ALLOWED_RENDERS` restricts the render node (set it on a shared host: the idle check alone does not keep a run off a GPU someone is about to use, and the script warns when it is empty),
 `INIT_ADAPTER` (with `EXPECT_ADAPTER_SHA1`) starts from an existing LoRA instead of a fresh one.
 
 - **Qwen4-35B-A3B.** A fresh LoRA (rank 32, alpha 64, `QWEN4_LORA_TARGETS`) on the bf16-dequantised model, loaded as in the GRPO trainer. TRL's `SFTTrainer`

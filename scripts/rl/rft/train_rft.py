@@ -188,7 +188,13 @@ def run_record(
         "config": {
             "model_dir_name": Path(a.model).name,
             "init_adapter": bool(a.init_adapter),
-            "lora": {"rank": a.lora_rank, "alpha": a.lora_alpha, "fresh": not a.init_adapter},
+            "lora": {
+                "rank": None
+                if a.init_adapter
+                else a.lora_rank,  # an init adapter brings its own rank and alpha
+                "alpha": None if a.init_adapter else a.lora_alpha,
+                "fresh": not a.init_adapter,
+            },
             "lr": a.lr,
             "schedule": "cosine",
             "warmup_steps": effective_warmup(a.warmup_steps, a.max_steps, a.checks),
@@ -510,6 +516,7 @@ def main(
                         "mean_nll_step0": nll,
                         "trained_tokens": sum(m["n_tokens"] for m in micro),
                         "micro_batches": list(micro),
+                        "normalised_by_num_items_in_batch": nib is not None,
                     }
                     (out / "step0_nll.json").write_text(json.dumps(state["step0"], indent=1))
                     print(

@@ -5,7 +5,8 @@
 #   DRY_RUN=1 ...                                                                                                     print the record and the docker command, start nothing (no GPU needed)
 # Environment (no host paths are built in):
 #   MODEL_DIR, RFT_DATA, TRAIN_RENDER   required: model directory, data file, DRM render node of the one trainer GPU (example: renderD128)
-#   ALLOWED_RENDERS                     optional, space-separated: refuse any other render node
+#   ALLOWED_RENDERS                     optional, space-separated: refuse any other render node. SET IT on a shared host (a warning is printed
+#                                       when it is empty): the idle check alone does not stop a run from taking a GPU someone else is about to use
 #   NAME (rft), OUT_ROOT ($REPO/runs/rft), IMAGE (agentlab-trainer:trl1.19.0-openenv0.14.0-tf5.27.0), SRC ($REPO/src, mounted at /src)
 #   INIT_ADAPTER, EXPECT_ADAPTER_SHA1   optional: start from a LoRA (and check its adapter_model.safetensors sha1)
 #   LR (1e-4) EPOCHS (2) BATCH (8) MAX_TOKENS (32768) WARMUP (3) SEED (0) WALL_S (10800); LIMIT = container hard limit (WALL_S + 600)
@@ -15,9 +16,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 SRC=${SRC:-$REPO/src}
 IMAGE=${IMAGE:-agentlab-trainer:trl1.19.0-openenv0.14.0-tf5.27.0}
+# docker reads a relative `-v` source as a named volume: make every mounted path absolute (a path need not exist yet for OUT_ROOT)
+abs_path() { case "$1" in /*) printf '%s\n' "$1";; *) printf '%s\n' "$PWD/$1";; esac; }
 : "${MODEL_DIR:?model directory}"
 : "${RFT_DATA:?data file (rft_data.jsonl)}"
 : "${TRAIN_RENDER:?render node of the trainer GPU, e.g. renderD128}"
+MODEL_DIR=$(abs_path "$MODEL_DIR"); SRC=$(abs_path "$SRC"); OUT_ROOT=$(abs_path "${OUT_ROOT:-$REPO/runs/rft}")
+[ -z "${INIT_ADAPTER:-}" ] || INIT_ADAPTER=$(abs_path "$INIT_ADAPTER")
 WALL_S=${WALL_S:-10800}; LIMIT=${LIMIT:-$((WALL_S + 600))}
 HYPER=(--lr "${LR:-1e-4}" --epochs "${EPOCHS:-2}" --batch "${BATCH:-8}" --max-tokens "${MAX_TOKENS:-32768}" --warmup-steps "${WARMUP:-3}" --seed "${SEED:-0}" --wall-s "$WALL_S")
 if [ "${SMOKE:-}" = 1 ]; then
@@ -27,8 +32,10 @@ if [ "${SMOKE:-}" = 1 ]; then
 else
   NAME=${NAME:-rft}; EXTRA=()
 fi
-OUT=${OUT_ROOT:-$REPO/runs/rft}/$NAME; CONTAINER=agentlab-rft-$NAME; RUN_ID=$NAME-$(date -u +%Y%m%dT%H%MZ)
-if [ -n "${ALLOWED_RENDERS:-}" ]; then
+OUT=$OUT_ROOT/$NAME; CONTAINER=agentlab-rft-$NAME; RUN_ID=$NAME-$(date -u +%Y%m%dT%H%MZ)
+if [ -z "${ALLOWED_RENDERS:-}" ]; then
+  echo "WARNING: ALLOWED_RENDERS is not set: any render node is accepted if it is idle. Set it on a shared host." >&2
+else
   case " $ALLOWED_RENDERS " in *" $TRAIN_RENDER "*) ;; *) echo "TRAIN_RENDER $TRAIN_RENDER is not in ALLOWED_RENDERS ($ALLOWED_RENDERS)" >&2; exit 2;; esac
 fi
 [ -d "$MODEL_DIR" ] && [ -s "$RFT_DATA" ] && [ -f "$HERE/train_rft.py" ] && [ -d "$SRC/agent_harness_lab/training" ] || { echo "missing model dir, data file, train_rft.py or $SRC/agent_harness_lab/training" >&2; exit 2; }

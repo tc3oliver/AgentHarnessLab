@@ -182,6 +182,26 @@ def test_run_record_holds_config_and_the_sha1_of_every_input(tmp_path: Path) -> 
     json.dumps(record)
 
 
+def test_an_init_adapter_brings_its_own_rank_and_alpha(tmp_path: Path) -> None:
+    kwargs = {
+        "name": "n",
+        "run_id": "r",
+        "gpu": "g",
+        "image": "i",
+        "image_id": "",
+        "src_head": "",
+        "wall_limit_s": 1,
+        "smoke": False,
+        "files": {},
+        "started": "t",
+    }
+    fresh = rft.run_record(args(), **kwargs)  # type: ignore[arg-type]
+    assert fresh["config"]["lora"] == {"rank": 32, "alpha": 64, "fresh": True}
+    continued = rft.run_record(args(init_adapter="/adapter"), **kwargs)  # type: ignore[arg-type]
+    assert continued["config"]["lora"] == {"rank": None, "alpha": None, "fresh": False}
+    assert continued["config"]["init_adapter"] is True
+
+
 def test_the_frozen_defaults() -> None:
     a = rft.parser().parse_args([])
     assert (a.lr, a.epochs, a.batch, a.max_tokens, a.warmup_steps, a.seed) == (1e-4, 2.0, 8, 32768, 3, 0)
@@ -265,6 +285,9 @@ def test_dry_run_prints_the_record_and_a_sandboxed_command(launch: tuple[Path, d
         "--epochs 2",
         "--batch 8",
         "--wall-s 10800",
+        "--max-tokens 32768",
+        "--warmup-steps 3",
+        "--seed 0",
         "timeout",
     ):
         assert needed in command, needed
@@ -285,6 +308,46 @@ def test_smoke_takes_the_longest_trajectory_one_step_without_warm_up(
         and "agentlab-rft-rft-smoke" in command
     )
     assert '"smoke": true' in done.stdout and " 1800 " in command
+
+
+def test_a_relative_path_is_made_absolute_for_docker(launch: tuple[Path, dict[str, str]]) -> None:
+    tmp_path, env = launch
+    adapter = tmp_path / "adapter"
+    adapter.mkdir()
+    (adapter / "adapter_config.json").write_text("{}")
+    (adapter / "adapter_model.safetensors").write_bytes(b"w")
+    relative = {
+        **env,
+        "MODEL_DIR": "model",
+        "OUT_ROOT": "out2",
+        "INIT_ADAPTER": "adapter",
+        "SRC": str(ROOT / "src"),
+    }
+    done = subprocess.run(  # noqa: S603
+        ["bash", str(RFT / "run_rft.sh")],  # noqa: S607
+        env=relative,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    command = done.stdout.splitlines()[-1]
+    for mount in (
+        f"{tmp_path}/model:/model:ro",
+        f"{tmp_path}/adapter:/init-adapter:ro",
+        f"{tmp_path}/out2/rft:/out",
+    ):
+        assert f"-v {mount}" in command.replace("\\", ""), mount
+    for line in command.split(" -v ")[1:]:  # every mount source is an absolute path
+        assert line.startswith("/"), line
+
+
+def test_an_unrestricted_render_node_is_warned_about(launch: tuple[Path, dict[str, str]]) -> None:
+    _, env = launch
+    done = run_script(env)
+    assert done.returncode == 0 and "ALLOWED_RENDERS is not set" in done.stderr
+    quiet = run_script({**env, "ALLOWED_RENDERS": "renderD128"})
+    assert quiet.returncode == 0 and "WARNING" not in quiet.stderr
 
 
 def test_the_render_node_can_be_restricted(launch: tuple[Path, dict[str, str]]) -> None:
