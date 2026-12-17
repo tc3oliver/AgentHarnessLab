@@ -20,10 +20,10 @@ prepare:
     generator: benchmarks/firmware/tools/make_edk2_task.py
     tasks: benchmarks/firmware/tasks/zephyrproject-rtos__zephyr-*
 profiles:
-  smoke: [zephyrproject-rtos__zephyr-670f6ff3, zephyrproject-rtos__zephyr-bbbc0a01]
+  smoke: [zephyrproject-rtos__zephyr-670f6ff3, zephyrproject-rtos__zephyr-236a852f]
   quick: [zephyrproject-rtos__zephyr-670f6ff3, zephyrproject-rtos__zephyr-236a852f, zephyrproject-rtos__zephyr-c8d3b336, zephyrproject-rtos__zephyr-c92117d3, zephyrproject-rtos__zephyr-995cb90f, zephyrproject-rtos__zephyr-15da895c, zephyrproject-rtos__zephyr-bbbc0a01, zephyrproject-rtos__zephyr-41e5c949, zephyrproject-rtos__zephyr-cf574798, zephyrproject-rtos__zephyr-109b5e65, zephyrproject-rtos__zephyr-a08e6b95, zephyrproject-rtos__zephyr-61bc4451, zephyrproject-rtos__zephyr-461bdacc]
   full: all
 hashes:
-  smoke: sha256:29ea4c978ce0f7b3186ac122d0ec7ce6eda008c12bf36cb0bc07673d26f32629
+  smoke: sha256:3d719d362c2cded23850184ae68c3b1e35075b12477236c16c9620c43eb60507
   quick: sha256:3a617d3cdc5848110a40b9280507fc56692817b89d0b1edc0fb16f249cf9350a
   full: sha256:68aa87d04c3432f6f1b78bd22a9d763be57fd4d509c9e006a71797872206cfc9

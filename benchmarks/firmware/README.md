@@ -321,10 +321,14 @@ environment note); they were re-run after the fix, none of them was admitted.
 
 **Profiles.** `full` is every admitted candidate, in sha256 order (20). `quick` is taken in the same order with at
 most two tasks per area until 20 are reached or the candidates run out; the area is the first directory under
-`tests/` of the task's first test directory (`lib`, `drivers`, `bluetooth`, `net`, `subsys`, `kernel`, `boards`).
+`tests/` of the task's FIRST test directory, as listed in `task.yaml` (`lib`, `drivers`, `bluetooth`, `net`,
+`subsys`, `kernel`, `boards`; `461bdacc` lists `tests/boards/espressif/i2s` first, so its area is `boards`, not
+`drivers`).
 This gives 13 tasks, because `net` and `subsys` have more than two. Nothing is filtered by contamination: the
 candidate pool already starts at 2025-07-01, and the cutoff rule used for the other benchmarks (2026-07) is not
-applied here. `smoke` is two small tasks (`670f6ff3`, `bbbc0a01`). The rule is fixed; it is not adjusted by results.
+applied here. `smoke` is the first two tasks of `quick` in quick order (`670f6ff3`, `236a852f`). The rules are fixed; they are
+not adjusted by results. `tests/test_firmware_profiles.py` re-derives `smoke`, `quick` and `full` from the task
+metadata with these rules and compares them with the catalog.
 
 | Task | Date | Area | F2P / P2P |
 |---|---|---|---|
@@ -349,8 +353,8 @@ applied here. `smoke` is two small tasks (`670f6ff3`, `bbbc0a01`). The rule is f
 | `zephyrproject-rtos__zephyr-61bc4451` | 2025-10-01 | kernel: kernel: essential work queue should not stop | 1 / 2 |
 | `zephyrproject-rtos__zephyr-461bdacc` | 2026-12-04 | boards: drivers: i2s: align devicetree aliases | 45 / 0 |
 
-Eighteen of the twenty commits are dated 2026-08 to 2026-12, after the model cutoff (2026-06); `61bc4451` is from
-2025-10. `41e5c949`, `109b5e65` and `461bdacc` have no pass-to-pass case (new or fully renamed test directories),
+Nineteen of the twenty commits are dated 2026-08 to 2026-12, after the model cutoff (2026-06); only `61bc4451` is
+from 2025-10. `41e5c949`, `109b5e65` and `461bdacc` have no pass-to-pass case (new or fully renamed test directories),
 so the wrong-fix mutation control does not apply to them; `c8d3b336` and `61bc4451` have one and two. Difficulty is
 easy to medium: one to three source files for most; `461bdacc` is a mechanical rename of devicetree aliases in 177
 files (the statement lists the mapping), `236a852f` and `c45194bb` have long statements that list every graded
@@ -398,3 +402,11 @@ Residual risks: the candidates are all recent, so the set will not be a contamin
 of the fixes are small, and an agent that reads the touched subsystem finds them quickly (no real-model run was made
 for this benchmark); native_sim runs are timing-sensitive for a few tests (`rtio`, modem), which is why every
 case is kept only if it was stable in 3 runs; tests that need west modules and base-build failures are not covered.
+
+The grader limits of the top of this file apply here too. The agent is root in the same container, so it can modify
+`/opt/venv`, `/opt/zephyr-pysite/sitecustomize.py`, `/opt/zephyr-empty-module` and the host toolchain (`gcc`,
+`cmake`); the verifier restores only `tests/`, `scripts/`, `subsys/testsuite/` and the ztest headers, and twister
+and the test binaries run with the agent's files. A twister child process may also outlive the 3000 s limit of
+`verify_zephyr.py` (the timeout kills the shell, not necessarily its children). The verdict is read from
+`twister.json`, so this is a proxy, not a sandboxed grader; read the trajectory of a solved task with an unusually
+small diff or one that touches `/opt`, `/usr` or `/logs`.
