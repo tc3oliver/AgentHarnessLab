@@ -29,7 +29,12 @@ from make_task import TASK_TOML, UBUNTU, archive_sha256
 
 # Patch and archive bytes must not depend on the user's or the system's git configuration.
 GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-GIT_ENV |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}
+GIT_ENV |= {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_LITERAL_PATHSPECS": "1",
+    "LC_ALL": "C",
+}
 DIFF = ["diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"]
 DIFF += ["--src-prefix=a/", "--dst-prefix=b/"]
 
@@ -184,7 +189,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--fill-hash", action="store_true")
     a = ap.parse_args()
-    meta = yaml.safe_load((a.task_dir / "task.yaml").read_text())
+    meta = yaml.safe_load((a.task_dir / "task.yaml").read_text(encoding="utf-8"))
     src = meta["source"]
     stack = STACKS[meta.get("stack", "edk2-host")]
     if a.fill_hash or not src.get("archive_sha256"):
@@ -194,7 +199,7 @@ def main() -> None:
         sys.exit("task.yaml has no archive_sha256; run with --fill-hash and paste it")
     gold, test = split_patches(a.clone, src["base_commit"], src["gold_commit"], meta["test_paths"])
     p2p_file = a.task_dir / "p2p.txt"
-    p2p = p2p_file.read_text().splitlines() if p2p_file.exists() else []
+    p2p = p2p_file.read_text(encoding="utf-8").splitlines() if p2p_file.exists() else []
     out = a.out / meta["id"]
     if out.exists():
         shutil.rmtree(out)
@@ -208,7 +213,7 @@ def main() -> None:
             n_f2p=len(meta["tests"]["fail_to_pass"]), n_p2p=len(p2p), vt=r["verifier_timeout_s"],
             at=r["agent_timeout_s"], cpus=r["cpus"], mem=r["memory_mb"],
         )
-    )  # fmt: skip
+, encoding="utf-8")  # fmt: skip
     shutil.copy(a.task_dir / "problem.md", out / "instruction.md")
     urls = meta.get("submodule_urls", {})  # override when the URL in .gitmodules no longer serves the commit
     subs = " \\\n".join(
@@ -226,12 +231,13 @@ def main() -> None:
             base=src["base_commit"],
             sha256=src["archive_sha256"],
             subs=subs,
-        )
+        ),
+        encoding="utf-8",
     )
     shutil.copy(HERE / "fetch_source_edk2.py", out / "environment" / "fetch_source.py")
     (out / "solution" / "gold.patch").write_bytes(gold)
     (out / "solution" / "solve.sh").write_text(
-        '#!/bin/bash\nset -e\ncd /app\ngit apply "$(dirname "$0")/gold.patch"\n'
+        '#!/bin/bash\nset -e\ncd /app\ngit apply "$(dirname "$0")/gold.patch"\n', encoding="utf-8"
     )
     (out / "tests" / "test.patch").write_bytes(test)
     (out / "tests" / "config.json").write_text(
@@ -246,7 +252,8 @@ def main() -> None:
             },
             indent=2,
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     sub_paths = meta.get("submodules", stack["submodules"])
     pins = {p: (urls.get(p, u), h) for p in sub_paths for u, h in [submodule(a.clone, src["base_commit"], p)]}
@@ -255,7 +262,8 @@ def main() -> None:
     write_pristine(a.clone, src["base_commit"], trusted, out / "tests" / "base_trusted.tar.gz", pins)
     shutil.copy(HERE / stack["verify"], out / "tests" / "verify.py")
     (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
+        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n",
+        encoding="utf-8",
     )
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
