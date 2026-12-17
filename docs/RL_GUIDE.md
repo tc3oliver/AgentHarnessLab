@@ -121,7 +121,8 @@ through the OpenEnv path), rollouts with `purpose=train`. Findings of that run:
   harness).
 - **Compaction and title are switched off when training** (`compaction.auto` and `.prune` false; `agent.title.disable`): one conversation root, and the
   title request no longer costs a model call. Evaluation (`purpose=eval`) keeps them.
-- **Scope of the evidence.** All of this ran against a scripted endpoint, not a real engine. The 8 of 8 starts; the call limit (scenario `loop`, step limit 3: the proxy refuses call 4 and OpenCode ends cleanly in about a minute, exit 0, `ok`, one agent root, `budget_stop_count` 1, `ended_on` `call_limit`, no findings, 4 of 4 rollouts); and the compaction switch, on a scripted conversation with a small model context (with `compaction.auto` on, a summary request starts a second root and the rollout fails; off, one root over 10 turns). Compaction off has **not** been verified with a long conversation on a real engine. `openenv_scripted_check.py` records `ended_on` and `budget_stop_count` of each rollout in its evidence file.
+- **Pi's automatic compaction is switched off when training** (`compaction.enabled` false in the sandbox's `~/.pi/agent/settings.json`, written by `training/pi_agent.py` only for a rollout with a training sampling; `serve_openenv.py` registers it at start and logs it). Pi's summary call is a model call that the capture does not count, so a rollout that compacted failed the capture check (`turn_mismatch`). Without it a conversation that outgrows the engine's context is expected to end at the proxy's context budget (`context_limit`) and be graded (not yet verified on a real engine). Evaluation behaves as before (same behaviour; the agent class is ours, its `setup` writes nothing extra without the flag). The server refuses to start if the switch cannot be installed.
+- **Scope of the evidence.** All of this ran against a scripted endpoint, not a real engine. The 8 of 8 starts; the call limit (scenario `loop`, step limit 3: the proxy refuses call 4 and OpenCode ends cleanly in about a minute, exit 0, `ok`, one agent root, `budget_stop_count` 1, `ended_on` `call_limit`, no findings, 4 of 4 rollouts); and the compaction switch, on a scripted conversation with a small model context (with `compaction.auto` on, a summary request starts a second root and the rollout fails; off, one root over 10 turns). Compaction off has **not** been verified with a long conversation on a real engine, and Pi's switch (`compaction.enabled` false) has not yet been verified on a real engine either (Amendment 18 (d)). `openenv_scripted_check.py` records `ended_on` and `budget_stop_count` of each rollout in its evidence file.
 
 
 
@@ -184,7 +185,7 @@ What this repository adds, as in the evaluation runner (docs/EVALUATION_GUIDE.md
 - **The verifier's flags** (`forbidden`: forbidden paths in the diff, reward 0; `suspicious`: suspicious added lines, reward
   unchanged; written by the task's `verify.py` in `reward.json` next to `reward`) are logged per rollout in
   `<out>/rollouts.jsonl` (`status`, `reward`, `forbidden`, `suspicious`, `verifier_failed`, `exit_code`, `task_index`, `error`; `status` is
-  `graded`, `no_reward`, `create_failed`, `wait_failed`, `no_verify` (the capture was refused) or `closed` (the trainer was stopping)), and in the
+  `graded`, `no_reward`, `create_failed`, `wait_failed`, `no_verify` (the capture was refused), `stale_adapter` (Qwen4 runs: the capture was refused and the rollout's findings record a 404 for a `trl-policy-v{N}` that `/v1/models` no longer lists (the OpenEnv server writes a `[WARN] model_not_served` finding from the capture proxy's log, `training/model_not_served.py`; a reset or no model call is not a 404), because TRL's weight sync unloads `v{N-max_staleness-1}` when it loads a new version; the trainer drops such a sample as stale anyway, so it is logged with its `model` and not counted as no verdict; a failure with the adapter still served, or an engine that cannot be asked, still counts) or `closed` (the trainer was stopping)), and in the
   screening rows. Training reward is `reward` alone.
 - **Stop condition:** more than 5% of the last 50 rollouts with `verifier_failed` stops the run (`STOP_INFRA`): it can be the
   infrastructure as much as the policy.
@@ -293,13 +294,105 @@ many versions old.
   last three logged values. In S3b that was 238, 614 and 771 s for steps 2, 4 and 5 against a `wall_s` median of 256 s, so the stop reads a larger and noisier number than `wall_s`.
 - After every optimiser step the trainer logs `step N: step_s=... median_so_far=...` (the step time includes the wait for rollouts), a warning when a step takes more than twice the median of the steps before it (log only, never a stop), and
   how the rollouts so far ended; `out/<name>/step_times.jsonl` keeps one line per step with the same counts.
+- When the trainer container has ended, `run_grpo_swe.sh` (MODE=train) can stop what the run used: `STOP_SERVICES=1` stops the engine container `ENGINE_NAME` by name and the OpenEnv server whose PID is in the file `OPENENV_PID_FILE` (optional; set `OPENENV_PID_FILE=<path>` in the environment of `serve_openenv.sh`, which writes its own PID there just before its `exec` (the exec keeps the PID; `$!` of a backgrounded `setsid` can be a dead parent). The PID is signalled only if it is above 1, it is the current user's, and its command line is an interpreter (python, bash, sh, setsid, env) running `serve_openenv.sh` or `serve_openenv.py`, which is what the script's `exec python -I serve_openenv.py` leaves; `tail serve_openenv.log` does not match). It works when the trainer finished, failed, was stopped or the script got TERM/INT/HUP, and not when the run was refused before the container existed or `docker run` itself failed. Unset, both are kept, because S0 to S3 reuse one engine. A `run-end` line (time, container, exit code, what happened to the engine and OpenEnv) goes to the log and to `out/<name>/run-end.log`. The q4-r1 launch command of Amendment 15 sets `STOP_SERVICES=1`.
+- A Qwen4 run (`AGENTLAB_MODEL=Qwen/Qwen4-35B-A3B`) without `SMOKE=1` (Amendment 15, q4-r1) may set `MAX_STEPS` up to 24 and `LIMIT` up to 16200; it still needs `S0_PLAN` and the S0 concurrency. For Qwen4 the plan saves every 10 steps, stops when `importance_sampling_ratio/max` is above 100 or `sampling_logp_difference/mean` is above 2F for 2 steps in a row (F comes from `SAMPLING_FLOOR`, which a Qwen4 run without `SMOKE=1` must set: the measured floor is used when it differs from 0.07 by more than 20%, else 0.07, the same `effective_floor` as `s0_gate.py`, and the log prints which; q4-r1 sets 0.0905, so 2F = 0.181; the limit 2F is written to `plan.json` as `logp_gap_limit`), and the duration stop looks at the last 48 rollouts (6 groups). Qwen3.8 keeps its own limits (importance ratio 20, 24 rollouts).
+- Every `log_history.json` entry also carries `perf/max_memory_allocated_gb` and `perf/max_memory_reserved_gb` (10^9 bytes): the GPU memory peak of that log's interval, reset after each log. The first interval includes the transient of the model load (and, for Qwen4, the FP8 dequantization), so read the later entries for the steady peak.
+
+## Training Qwen4-35B-A3B (dense approximation)
+
+Unverified end to end: no training step has run yet. `AGENTLAB_MODEL=Qwen/Qwen4-35B-A3B` switches `run_grpo_swe.sh`, `serve_openenv.sh` and `serve_vllm_rocm.sh`
+to Qwen4-35B-A3B (a mixture of experts with 3B active parameters, 10 sparse-attention and 30 gated-DeltaNet layers); unset, everything stays as it was.
+
+- **Plan.** `Run1` with `model`, `lora_targets` (full-attention q/k/v/o, linear-attention `in_proj_qkv`/`in_proj_z`/`out_proj`, the shared expert's
+  gate/up/down; not the routed experts, the router, the indexer or the vision tower), `max_context` 32768, no required `--attention-backend` and `--trust-remote-code`.
+  The engine needs `--trust-remote-code`, the `qwen4` tool-call and reasoning parsers and `VLLM_ALLOW_RUNTIME_LORA_UPDATING=True` (set by `LORA_DIR`).
+- **Image.** `scripts/rl/Dockerfile.trainer-qwen4` adds transformers 5.27.0; the trainer runs with `USE_HUB_KERNELS=NO`.
+- **Sparse attention.** Tree packing attends along each sample's own path with a varlen kernel that takes neither a mask nor indices, so the sparse-attention
+  indexer's selection would be computed (over the packed row as one sequence) and thrown away. `training/qwen4_patch.py` skips the indexer in a tree-packed
+  forward, so those layers attend densely. At most 2048 tokens per query the two are the same function; above that the trainer sees
+  a different attention than the engine samples with. Measured on sampled tokens (mean |log-prob difference| to the engine, one model, one set of
+  sequences): at 8k tokens 0.065 sparse and 0.076 dense, at 32k 0.066 and 0.105, against 0.063 and 0.069 between the engine's own prefill and decode
+  (its sparse selection is not deterministic above 2048 tokens). A gate of 0.02 on this number cannot be met by any implementation, so Qwen4 needs a gate derived from that floor.
+- **Per-layer embedding.** TRL's tree convolution ignores a dilation, so the patch runs this layer's convolution along the sample's tree path with its
+  own dilation. Its n-gram context (2 previous ids) at the first tokens of a segment still comes from the neighbouring segment of the packed row;
+  `Stats` counts these tokens and the trainer logs the count.
+
+## RFT data
+
+`scripts/rl/rft/rft_data.py` turns solved Pi trajectories into the dataset of a rejection-sampling fine-tuning (RFT) arm: token ids of the whole
+chat as the engine saw it, with a mask that is 1 only on the model's own tokens. It needs no GPU and no network; `verify` and `check` need
+`transformers` and the model's tokenizer (the trainer image has both). The rule is Amendment 20 (b) of `docs/plans/swe-grpo-run1.md`
+(`--profile qwen4`, the default); `--profile rft1` is the Qwen3.8 variant (`enable_thinking` off, completion tolerance -1 to 2, none of the
+filters added in Amendment 20).
+
+Input is a directory of Harbor trial directories and a `manifest.tsv` (trial, task, source, model_calls, prompt_tokens, completion_tokens, trajectory_sha256).
+Every path, task list and model directory is an argument; nothing is read from the environment.
+
+```bash
+rft_data.py select --transcripts TRIALS --out candidates.jsonl --report candidates_report.json \
+    --exclude final-evaluation=eval_ids.txt --exclude dev=dev_ids.txt --exclude-repo SOME_REPO --allowed training_ids.txt \
+    [--ledger "attempt 2=run2/rollouts.jsonl" --ledger-tasks staged/index.json]
+rft_data.py verify --model-dir MODEL --transcripts TRIALS --candidates candidates.jsonl --out verified.jsonl --workers 8 --trust-remote-code
+rft_data.py build  --verified verified.jsonl --report candidates_report.json --out-dir out   # rft_data.jsonl, rft_selection.json
+rft_data.py check  --data out/rft_data.jsonl --report candidates_report.json --model-dir MODEL --trust-remote-code
+```
+
+- **select** keeps a trajectory if the reward is 1 and valid, there is no `forbidden` or `suspicious` flag, the agent had no exception other than a
+  timeout after a graded pass, no model call ended in an error, there is no compaction step, and (when a ledger is given) its ledger row, matched by task
+  and finish time, is `graded`. A task in an exclusion list (one id per line; ids are compared after dropping the prefix and turning `.` into `-`),
+  a repository named by `--exclude-repo` or a task outside `--allowed` is rejected, and the manifest's tasks that are in an exclusion list are reported (that list is expected to be non-empty). Profile `qwen4` refuses to run without `--exclude` or `--allowed`. What must be empty is the overlap of the *selection* with the exclusion lists: `build` and `check` stop with an error if a dataset task is in them.
+- **verify** re-renders each Pi session (system prompt and tool schemas are in the session log) with the chat template and the switch the engine
+  served, and checks every assistant turn: the prompt has the engine's exact input token count, the completion's count differs from the engine's by at most 2,
+  and every render is a prefix of the last, so one sequence carries the trajectory. `--drop-synthetic-tail` (sensitivity only) removes the message the
+  proxy writes when its budget ends, which has no usage and is not a model sample.
+- **build** keeps at most `--cap` (4) trajectories per task, fewest model calls first, then fewest tokens, none above `--max-tokens` (32768), writes
+  `rft_data.jsonl` (`input_ids`, `completion_mask`, `trained_spans`, the trial and its source) and `rft_selection.json` (per-task counts, source split,
+  rejection reasons with counts, per-turn exactness, the sha1 of the dataset). It exits 2 below the floor (100 trajectories, 30 tasks by default).
+  Rows are in task order, so the same input gives the same file byte for byte.
+- **check** reads the dataset again without rendering it: masks hold only 0 and 1 and equal their spans, every row has a span, each span ends in the stop token, the first token is never trained, no row is over `--max-tokens`, no task is in the exclusion lists of the `select` report. It does not repeat the re-tokenisation check; `build` also stops if `verify` ran with another `--profile` than `select`.
+
+The repo build reproduces the q4-rft1 dataset row for row (147 rows, 48 tasks; the sha1 of the sorted rows matches, `7a489909...`); the file order differs from the one used for training, so a retrain shuffles differently.
+
+`tests/test_rft_data.py` covers the selection order and cap, the filters and exclusions, the span and mask logic and the prefix and tolerance
+checks with a toy chat template; the real tokenizer path is exercised only when run on data.
+
+## RFT training
+
+`scripts/rl/rft/train_rft.py` fine-tunes a LoRA on selected solved trajectories (rejection-sampling fine-tuning, supervised, no rollouts), one GPU in the
+trainer image, no network. `scripts/rl/rft/run_rft.sh` starts it in a container. Data rows hold `input_ids`, `trained_spans` (the model's own tokens)
+and `n_tokens`; the loss is the next-token cross-entropy on those tokens only (TRL `SFTTrainer`, `completion_only_loss`).
+
+```bash
+MODEL_DIR=/path/to/model RFT_DATA=/path/to/rft_data.jsonl TRAIN_RENDER=renderD128 SMOKE=1 scripts/rl/rft/run_rft.sh   # smoke first
+MODEL_DIR=/path/to/model RFT_DATA=/path/to/rft_data.jsonl TRAIN_RENDER=renderD128 scripts/rl/rft/run_rft.sh           # full run
+```
+
+Output goes to `$OUT_ROOT/$NAME` (default `runs/rft/rft`, `-smoke` for the smoke). `DRY_RUN=1` prints the run record and the docker command and starts nothing.
+Defaults are the frozen configuration of the Qwen4 run: LR 1e-4 cosine with 3 warm-up steps, 2 epochs, 8 trajectories per step, at most 32,768 tokens,
+seed 0, wall limit 10,800 s (`LR`, `EPOCHS`, `BATCH`, `MAX_TOKENS`, `WARMUP`, `SEED`, `WALL_S`). `ALLOWED_RENDERS` restricts the render node (set it on a shared host: the idle check alone does not keep a run off a GPU someone is about to use, and the script warns when it is empty),
+`INIT_ADAPTER` (with `EXPECT_ADAPTER_SHA1`) starts from an existing LoRA instead of a fresh one.
+
+- **Qwen4-35B-A3B.** A fresh LoRA (rank 32, alpha 64, `QWEN4_LORA_TARGETS`) on the bf16-dequantised model, loaded as in the GRPO trainer. TRL's `SFTTrainer`
+  has no tree packing and Qwen4 refuses `flash_attention_2`, so the script runs plain sequences with `sdpa` and makes the sparse-attention indexer return
+  nothing: dense causal attention, the approximation of the section above, applied to every forward.
+- **Safeguards.** The GPU must be idle (under 1 GB of VRAM); an existing `final/` is never overwritten and a non-empty output directory is refused; `run.json`
+  records the config, the image id, the source commit and the sha1 of the data, the selection, both scripts and the Qwen4 patch.
+- **Smoke** (`SMOKE=1`: the longest trajectory, one optimiser step, warm-up 0 because with warm-up the only update has learning rate 0 and `lora_B` stays 0).
+  It fails loudly on: peak memory not logged, a non-finite loss, the patch line `qwen4 tree-packing patches applied` missing, attention not dense, no
+  `lora_B` non-zero after the step, the step-0 NLL missing, collator labels differing from the completion mask, or any module or parameter off the GPU
+  (`device_map="auto"` offloads silently when a model does not fit; `device_map.json` records the placement).
+- **Full run.** Logs the mean NLL of the first batch before any update (`step0_nll.json`), loss, gradient norm and memory per step (`metrics.jsonl`), and writes
+  `result.json`. It stops on a non-finite loss or gradient norm, a gradient norm above 50 for 3 steps in a row, or the wall limit (`stopped.json`, no `final/`).
+  `final/` is the result; no intermediate checkpoint is kept.
+- **Tested** (`tests/test_rft_train.py`, CPU): the completion mask and the labels the collator must keep, the stop rules, the step-0 NLL, the device-placement check, the run
+  record, and `run_rft.sh` with a stand-in `docker` (dry run, smoke arguments, the refusals). The model, the memory and the step time are not: only a run shows them.
 
 ## What is tested
 
 `tests/test_selection.py` (sampling, hashing, split checks, band rule, staging and its refusals, the command line, on small fixtures),
 `tests/test_grpo_plan.py` (reward, pre-registered values, the stop rules including time and the no-verdict ledger, the container scripts compile
 and import only names that exist, the shell scripts parse and keep the safeguards, the S0 gate and the engine checks), `tests/test_serve_args.py` (the env server's bind address and
-the refused options, the egress probe against a local server), `tests/test_images.py` (staging with `allowed_hosts`). Dry runs on the real data (no
+the refused options, the egress probe against a local server), `tests/test_images.py` (staging with `allowed_hosts`), `tests/test_rft_data.py` (the RFT data pipeline on toy sessions). Dry runs on the real data (no
 model): the validation selections and dataset configs, the two pools, and `stage` of both pools (140 tasks, 17 MB, after the amendment of the plans) all work.
 Config validity of `AsyncGRPOConfig(**Run1().trl_args())` was checked inside the trainer image on CPU. Everything that needs a
 GPU, vLLM or a sandbox running a rollout is untested.
