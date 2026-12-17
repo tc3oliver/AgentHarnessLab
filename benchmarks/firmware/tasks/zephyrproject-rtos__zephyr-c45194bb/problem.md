@@ -1,0 +1,12 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/mgmt/ec_host_cmd/backends/ec_host_cmd_backend_usb.c` is the USB backend of the EC host command subsystem; the device notifies the host of an event by enqueuing a notification on the interrupt IN endpoint (`ec_host_cmd_backend_usb_trigger_event()`).
+
+When the USB host suspends the bus before it has polled a pending or already enqueued event, the device never requests remote wakeup, and the notification stays undelivered until the host wakes for another reason. Required:
+
+- On bus suspend, if the interface is enabled, remote wakeup is armed on the USB device and an event is pending or enqueued, the backend requests remote wakeup (`usbd_wakeup_request()`). The request must not be made inside the suspend callback and not earlier than 3 ms after the suspend was detected (USB 2.0 needs the bus idle 5 ms; suspend is detected after 3 ms), so it is deferred. An event triggered less than 3 ms after the suspend is deferred the same way, with a single request in total; one triggered when 3 ms or more have passed wakes the host synchronously.
+- Nothing is requested when no event is pending or enqueued, when the interface is disabled, or when remote wakeup is not armed. The request is cancelled if the bus resumes or the interface is disabled before it fires, and it is skipped if by then the event has been completed or the bus is no longer suspended (conditions are checked again right before the request).
+- A request that fails with `-EACCES` (the bus resumed or remote wakeup was cleared concurrently) is not an error and logs nothing; any other failure logs an error with exactly `Failed to wake-up host: <err>` (for example `Failed to wake-up host: -5`).
+- If arming reception fails when the class is enabled, or if the reset handling aborts because dequeuing the endpoint fails, the backend goes to the disabled state: the class is marked disabled, pending wakeup requests are cancelled, and no event is enqueued and no wakeup is requested (also on later suspend, resume or event triggers) until the class is enabled again successfully.
+
+Everything else about the backend is unchanged.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

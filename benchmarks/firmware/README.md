@@ -296,43 +296,65 @@ passes and every pass-to-pass case still passes; ids are twister test case ident
 one file under `tests/` and one to ten C or C++ sources outside tests, taken in sha256 order of the full commit id
 (1454 candidates). No model result is used to order or select. `tools/admit_zephyr.py` runs each candidate
 (base + the commit's test changes, and the commit itself, 3 runs each, 4 CPUs, 12 GiB) and keeps a JSON record
-with the reason for every rejection; `zephyr-candidates.tsv` lists the 88 candidates examined for the first ten
-tasks with their verdicts. First version scope, set by the lead: tests that run on `native_sim` and need no west
-module (no `modules/`, so no mbedTLS or HAL).
+with the reason for every rejection; `zephyr-candidates.tsv` lists the 127 candidates examined for the first twenty
+tasks (ranks 0 to 126) with their verdicts. Scope set by the lead for this version: tests that run on `native_sim`
+and need no west module (no `modules/`, so no mbedTLS or HAL).
 
 - Fail-to-pass: the test case is executed and `failed` at base in all 3 runs and `passed` at the commit in all 3.
   A case that twister reports as `blocked` (not run because an earlier case failed) is not fail-to-pass.
 - Pass-to-pass: `passed` in all 6 runs. A case whose status differs between runs is excluded (none occurred).
 - A candidate whose base does not build with the new tests (new API used by the test) is rejected, because no
-  test case is executed and fails; 17 of the 88 fell here and are a possible later extension.
+  test case is executed and fails; it is a possible later extension.
 - Rejected before building: the commit touches the test framework or twister (restored by the verifier).
+- Every candidate that passes these checks is built, in sha256 order. Two were first set aside by judgement
+  (`236a852f40a1`, a statement of about ten rules, and `c45194bb349e`, a feature built on 3 ms timing); no objective,
+  measurable threshold separates them from the tasks already admitted (the source size and the timing sensitivity
+  of other tasks are in the same range), so they were not excluded and are built in their sha256 position.
 
-Outcome for the 88 candidates up to the tenth task: 10 built, 2 admitted by twister but not built (below),
-20 not runnable on `native_sim` (filtered by `platform_allow` or `depends_on`), 17 no case executed and failed at
-base, 13 need west modules (Kconfig or build refers to `modules/`, deferred), 11 build-only tests (nothing runs),
-8 tests that do not fail at base, 3 without a twister test directory (bsim, build_all), 2 build errors at the
-commit, 1 touching a trusted path, 1 with nothing executed at the commit. The two not built were judged by the
-statement rule used for the other benchmarks: `236a852f40a1` (cellular registration status: about ten rules to
-specify) and `c45194bb349e` (USB remote wakeup built on 3 ms timing and suspend internals). `d33aa34200a7`, `ff5ee5b90085` and
-`f50da8ed946f` were also admitted by twister but lie beyond the tenth task and are not built yet.
+Outcome for the 127 candidates (the twentieth task is rank 126): 20 built, 29 not runnable on `native_sim`
+(filtered by `platform_allow` or `depends_on`), 21 no case executed and failed at base (the base does not build
+with the new tests, or every case is blocked), 19 need west modules (Kconfig or build refers to `modules/`;
+deferred), 14 build-only tests (nothing runs), 13 tests that do not fail at base, 4 without a twister test
+directory (bsim, build_all), 4 build errors at the commit, 2 touching a trusted path, 1 with nothing executed at the
+commit. The first run of this admission lost 12 candidates to a Python 3.14 start-method problem in twister (see the
+environment note); they were re-run after the fix, none of them was admitted.
+
+**Profiles.** `full` is every admitted candidate, in sha256 order (20). `quick` is taken in the same order with at
+most two tasks per area until 20 are reached or the candidates run out; the area is the first directory under
+`tests/` of the task's first test directory (`lib`, `drivers`, `bluetooth`, `net`, `subsys`, `kernel`, `boards`).
+This gives 13 tasks, because `net` and `subsys` have more than two. Nothing is filtered by contamination: the
+candidate pool already starts at 2025-07-01, and the cutoff rule used for the other benchmarks (2026-07) is not
+applied here. `smoke` is two small tasks (`670f6ff3`, `bbbc0a01`). The rule is fixed; it is not adjusted by results.
 
 | Task | Date | Area | F2P / P2P |
 |---|---|---|---|
-| `zephyrproject-rtos__zephyr-670f6ff3` | 2026-11-16 | sys: `spsc_prev` for multi-byte elements | 1 / 8 |
-| `zephyrproject-rtos__zephyr-c8d3b336` | 2026-11-03 | Bluetooth AICS client busy flag after failed discovery | 10 / 1 |
-| `zephyrproject-rtos__zephyr-c92117d3` | 2026-09-30 | net HTTP/1 long header names and Content-Type | 4 / 74 |
-| `zephyrproject-rtos__zephyr-995cb90f` | 2026-12-04 | cellular modem signal query while parked | 1 / 17 |
-| `zephyrproject-rtos__zephyr-15da895c` | 2026-10-21 | RTIO multishot final CQE buffer | 4 / 114 |
-| `zephyrproject-rtos__zephyr-bbbc0a01` | 2026-11-20 | sys: `linear_range` signed window | 1 / 6 |
-| `zephyrproject-rtos__zephyr-41e5c949` | 2026-10-08 | EC host command STM32 SPI unexpected CS | 2 / 0 |
-| `zephyrproject-rtos__zephyr-cf574798` | 2026-10-07 | net MLD never reports `ff02::1` | 15 / 33 |
-| `zephyrproject-rtos__zephyr-48d6721c` | 2026-11-24 | CMSIS-RTOS v2 static thread control block reuse | 1 / 35 |
-| `zephyrproject-rtos__zephyr-0f62e16c` | 2026-09-10 | net TCP derived window capped at 16 bits | 2 / 75 |
+| `zephyrproject-rtos__zephyr-670f6ff3` | 2026-11-16 | lib: sys: spsc: fix previous element indexing | 1 / 8 |
+| `zephyrproject-rtos__zephyr-236a852f` | 2026-12-04 | drivers: modem: cellular: report a registration status change only | 6 / 149 |
+| `zephyrproject-rtos__zephyr-c8d3b336` | 2026-11-03 | bluetooth: Bluetooth: AICS: Clear the busy flag when a discovery subscription fai | 10 / 1 |
+| `zephyrproject-rtos__zephyr-c92117d3` | 2026-09-30 | net: net: http: server: fix truncated HTTP/1 header names and Content-Type | 4 / 74 |
+| `zephyrproject-rtos__zephyr-995cb90f` | 2026-12-04 | drivers: modem: cellular: allow signal queries while awaiting dial | 1 / 17 |
+| `zephyrproject-rtos__zephyr-15da895c` | 2026-10-21 | subsys: rtio: executor: drop mempool flags from a terminated multishot CQE | 4 / 114 |
+| `zephyrproject-rtos__zephyr-bbbc0a01` | 2026-11-20 | lib: sys: linear_range: keep window value comparisons signed | 1 / 6 |
+| `zephyrproject-rtos__zephyr-41e5c949` | 2026-10-08 | subsys: ec_host_cmd: spi_stm32: prevent DMA race on unexpected CS toggles | 2 / 0 |
+| `zephyrproject-rtos__zephyr-c45194bb` | 2026-12-09 | subsys: mgmt: ec_host_cmd: usb: wake host on suspend with pending event | 9 / 41 |
+| `zephyrproject-rtos__zephyr-cf574798` | 2026-10-07 | net: net: ipv6: mld: never report the link-scope all-nodes group | 15 / 33 |
+| `zephyrproject-rtos__zephyr-48d6721c` | 2026-11-24 | subsys: cmsis_rtos_v2: fix static thread control block reuse | 1 / 35 |
+| `zephyrproject-rtos__zephyr-0f62e16c` | 2026-09-10 | net: net: tcp: cap the derived window sizes at their 16 bit range | 2 / 75 |
+| `zephyrproject-rtos__zephyr-d33aa342` | 2026-08-03 | net: net: mdns_responder: answer multi-question compressed DNS-SD queries | 15 / 100 |
+| `zephyrproject-rtos__zephyr-ff5ee5b9` | 2026-12-15 | net: net: ptp: Fix MANAGEMENT_ERROR_STATUS TLV length without display text | 3 / 90 |
+| `zephyrproject-rtos__zephyr-f50da8ed` | 2026-11-28 | net: net: tcp: Split SACK into a receiving and a sending side | 12 / 451 |
+| `zephyrproject-rtos__zephyr-109b5e65` | 2026-11-03 | bluetooth: Bluetooth: AICS: Do not hold the busy flag for the description write | 10 / 0 |
+| `zephyrproject-rtos__zephyr-9d0ef3cb` | 2026-10-29 | net: net: http: server: Reject frames too short for their fields | 2 / 92 |
+| `zephyrproject-rtos__zephyr-a08e6b95` | 2026-09-07 | kernel: kernel: sem: do not wake pollers on reset | 6 / 22 |
+| `zephyrproject-rtos__zephyr-61bc4451` | 2025-10-01 | kernel: kernel: essential work queue should not stop | 1 / 2 |
+| `zephyrproject-rtos__zephyr-461bdacc` | 2026-12-04 | boards: drivers: i2s: align devicetree aliases | 45 / 0 |
 
-All ten commits are dated after the model cutoff (2026-06), so contamination is low; the quick profile is all ten.
-`41e5c949` has no pass-to-pass case (its test directory is new), so the wrong-fix mutation control does not apply
-to it; `c8d3b336` has one. Difficulty is easy to medium: the sources touched are one to three files, the work is
-in reading the subsystem.
+Eighteen of the twenty commits are dated 2026-08 to 2026-12, after the model cutoff (2026-06); `61bc4451` is from
+2025-10. `41e5c949`, `109b5e65` and `461bdacc` have no pass-to-pass case (new or fully renamed test directories),
+so the wrong-fix mutation control does not apply to them; `c8d3b336` and `61bc4451` have one and two. Difficulty is
+easy to medium: one to three source files for most; `461bdacc` is a mechanical rename of devicetree aliases in 177
+files (the statement lists the mapping), `236a852f` and `c45194bb` have long statements that list every graded
+rule.
 
 **Environment.** Ubuntu image pinned by digest, apt packages from the distribution, every Python package pinned
 (`ZEPHYR_PIP` in `tools/make_edk2_task.py`, including transitive ones), `gcc-multilib` for the 32-bit `native_sim`.
@@ -344,7 +366,7 @@ build of older commits, seen on 2026-03 and 2026-05, fails at Kconfig when no mo
 tests that need mbedTLS or a HAL still fail to build and are rejected. The verifier restores `tests/`, `scripts/`
 (twister), `subsys/testsuite/` and the ztest headers from the base commit before applying the hidden test patch.
 Resources per trial: 4 CPUs, 12 GiB; a trial takes about 15 to 60 s to verify, and with `n_concurrent: 4` the ten
-tasks take about 155 s.
+tasks of the first version took about 155 s.
 
 **Controls** (Harbor 0.27.0, no model, `n_concurrent: 4`, commit `42d267e`, `dirty: false` on every run):
 

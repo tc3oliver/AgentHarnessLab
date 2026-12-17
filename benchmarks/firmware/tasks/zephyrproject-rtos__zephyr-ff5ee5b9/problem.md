@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/net/lib/ptp/` implements PTP. When a management request cannot be served, `ptp_port_management_error()` in `port.c` answers with a MANAGEMENT_ERROR_STATUS TLV. That TLV has no display text, so its length field is 8 and its whole size is 12 bytes (type, length, error id, management id, 4 reserved bytes), but the message the port builds is one byte longer than that: the message length in the header is one too large.
+
+The response must carry exactly the TLV as IEEE 1588 defines it without display data: length field 8, and the message length in the header equal to the real size of the message. On receive, `ptp_tlv_post_recv()` in `tlv.c` must accept such a TLV (length field 8) as valid and parse the error id and the management id, while a MANAGEMENT_ERROR_STATUS TLV whose length field is shorter than the fixed fields (less than 8) is still rejected with `-EBADMSG`.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

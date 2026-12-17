@@ -28,7 +28,7 @@ rank	commit	date	verdict	reason	subject
 26	448ff8128b9d	2026-07-10	rejected	no test case fails at base (tests do not detect the fix)	boards: samples: tests: update mspi device related compat strings
 27	a672a717caee	2026-08-20	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	tracing: give k_sleep_ticks() its own trace point
 28	e0de51c163a4	2026-12-02	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	Bluetooth: Host: Add auto Frame Space Update
-29	236a852f40a1	2026-12-04	not built	twister-admitted, not built: statement would have to specify about ten registration-status rules (spec too large)	modem: cellular: report a registration status change only
+29	236a852f40a1	2026-12-04	built	F2P 6, P2P 149	modem: cellular: report a registration status change only
 30	03b77aff829a	2026-06-21	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	boards: nxp: frdm_mcxa577: add DAC support
 31	20937051d6a5	2026-08-26	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	Bluetooth: Host: Monitor: add interrupt-driven UART output
 32	5121388cf90f	2026-12-02	rejected	no test case executed and failed at base (build error or all blocked at base)	modem: cellular: `target-baudrate` from devicetree
@@ -68,7 +68,7 @@ rank	commit	date	verdict	reason	subject
 66	520548fb9be5	2026-12-10	rejected	no test case executed and failed at base (build error or all blocked at base)	net: ptp: Configure the PTP domain number at build time
 67	41e5c949c11b	2026-10-08	built	F2P 2, P2P 0	ec_host_cmd: spi_stm32: prevent DMA race on unexpected CS toggles
 68	ff37828ba700	2026-12-04	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	drivers: dac: reject voltages at the reference in conversion helpers
-69	c45194bb349e	2026-12-09	not built	twister-admitted, not built: feature built on 3 ms timing and suspend/resume internals (spec too large, implementation specific)	mgmt: ec_host_cmd: usb: wake host on suspend with pending event
+69	c45194bb349e	2026-12-09	built	F2P 9, P2P 41	mgmt: ec_host_cmd: usb: wake host on suspend with pending event
 70	cf5747986d37	2026-10-07	built	F2P 15, P2P 33	net: ipv6: mld: never report the link-scope all-nodes group
 71	451cfb77b1cf	2026-04-28	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	Bluetooth: CSIP: make size,lock and rank characteristic optional
 72	ca06a1d80da9	2025-08-05	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	Bluetooth: Add configuration to control the dynamic connection callbacks
@@ -87,3 +87,42 @@ rank	commit	date	verdict	reason	subject
 85	276ebfcf2490	2025-12-09	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	img_util: Use absolute address in active partition
 86	809f27031736	2026-12-02	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	drivers: wuc: add NXP S32 WKPU backend
 87	0f62e16cd139	2026-09-10	built	F2P 2, P2P 75	net: tcp: cap the derived window sizes at their 16 bit range
+88	6c64738a03aa	2026-07-27	rejected	no test case executed and failed at base (build error or all blocked at base)	net: mdns: Add runtime per-interface responder control
+89	d33aa34200a7	2026-08-03	built	F2P 15, P2P 100	net: mdns_responder: answer multi-question compressed DNS-SD queries
+90	f9cff17a1bce	2026-06-08	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	soc: silabs: siwx91x: add nwp_version shell command
+91	55a72f6103ab	2025-09-29	rejected	no twister test directory (bsim, build_all or helper files only)	Bluetooth: CAP: Implement broadcast to unicast handover
+92	4fb0e0ae8cb9	2026-05-26	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	debug: cpu_load: reset measurement window on timer (re)start
+93	7e92b704373f	2025-09-04	rejected	no test case executed and failed at base (build error or all blocked at base)	include: devicetree: Add more PHA macros
+94	204c72234277	2026-12-10	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	posix: rwlock: fix static initializer and lazy initialization race
+95	b1c2d5450ef0	2026-04-14	rejected	no test case fails at base (tests do not detect the fix)	Bluetooth: BAP: Make bt_bap_stream.codec_cfg const
+96	ff5ee5b90085	2026-12-15	built	F2P 3, P2P 90	net: ptp: Fix MANAGEMENT_ERROR_STATUS TLV length without display text
+97	22896cb8d6f2	2026-08-12	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	Bluetooth: Host: Route LE host work items to the Bluetooth workqueue
+98	6cd7febbc395	2026-11-04	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	Bluetooth: Controller: Clear ChSel in AUX_CONNECT_REQ
+99	f68af2d4c7a5	2025-09-02	rejected	no test case executed and failed at base (build error or all blocked at base)	sys: clock: additional constants and macros for timespec conversion
+100	7d7e4b3f8a29	2026-11-20	rejected	build error at gold (not a module)	fs: fat_fs: allow no-format on individual fstab entries
+101	f50da8ed946f	2026-11-28	built	F2P 12, P2P 451	net: tcp: Split SACK into a receiving and a sending side
+102	109b5e65bbe4	2026-11-03	built	F2P 10, P2P 0	Bluetooth: AICS: Do not hold the busy flag for the description write
+103	fa7634281d81	2026-09-17	rejected	no test case fails at base (tests do not detect the fix)	secure_storage: its: serialize the operations that modify an entry
+104	9d0ef3cba1a0	2026-10-29	built	F2P 2, P2P 92	net: http: server: Reject frames too short for their fields
+105	0d8783ac0feb	2026-04-21	rejected	no test case fails at base (tests do not detect the fix)	net: posix: fix hostname config conflict with unique updates
+106	bfdbdae877b3	2026-07-02	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	driver: sensor: maxim: Add support for Max31826 temperature sensor
+107	13cfc03db17d	2026-08-10	rejected	build-only test (no test case executes on native_sim)	drivers: modem: Add support for quectel EG21-G
+108	beac9e8d0d9c	2026-10-09	rejected	build error at gold (not a module)	ec_host_cmd: Fix packet length validation against integer overflow
+109	a737213c98bc	2026-03-21	rejected	gold touches a trusted path (test framework or twister)	tests: Add basic test-set for OpenRISC architecture port
+110	9c3082387285	2026-10-30	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	net: quic: Keep a stream referenced while its frame is delivered
+111	af4cbdcf3181	2025-08-28	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	drivers: adc: gecko: Fix error return values
+112	a08e6b959764	2026-09-07	built	F2P 6, P2P 22	kernel: sem: do not wake pollers on reset
+113	5e610f91f067	2026-06-22	rejected	no test case executed and failed at base (build error or all blocked at base)	tests: drivers: sensor: Add ADT7420 Emulated Driver Tests
+114	866c14619f10	2026-03-19	rejected	no test case fails at base (tests do not detect the fix)	tests: drivers: counter: Add counter driver test
+115	e1117f18fc49	2025-10-24	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	modules: mbedtls: rename MBEDTLS_MD
+116	d8074cdf294b	2026-11-16	rejected	build-only test (no test case executes on native_sim)	drivers: charger: add BQ2589X driver
+117	81af06cb2c73	2026-11-17	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	Bluetooth: BAP: Shell: Add codec_cfg and QoS validation
+118	61bc4451f6f5	2025-10-01	built	F2P 1, P2P 2	kernel: essential work queue should not stop
+119	ff4d87d96f5d	2026-11-17	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	tests: Bluetooth: Audio: Remove use of CONFIG_BT_ISO_TX_MTU
+120	d01a2bc5a5d0	2026-01-09	rejected	build-only test (no test case executes on native_sim)	tests: subsys: llext: intel_adsp build fixes
+121	a0b416f57fd4	2026-11-09	rejected	needs west modules (Kconfig/build refers to modules/ or module dirs)	bluetooth: classic: ftp: add File Transfer Profile support
+122	3a50198b4224	2026-10-22	rejected	no test case fails at base (tests do not detect the fix)	net: http: server: Ignore query string in static fs resources
+123	b83267dba0be	2025-08-28	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	drivers: serial: silabs_usart: Fix configure error cases
+124	827e42ed3bc1	2026-08-31	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	soc: nxp: lpc55xxx: Migrate LPC55S69 CPU0 PM hook off k_cpu_idle()
+125	90ad3bbf8079	2026-12-04	rejected	not runnable on native_sim (filtered by platform_allow or depends_on)	Bluetooth: HIDS: rename bt_hids_send_report() to bt_hids_report_send()
+126	461bdacc01f0	2026-12-04	built	F2P 45, P2P 0	drivers: i2s: align devicetree aliases
