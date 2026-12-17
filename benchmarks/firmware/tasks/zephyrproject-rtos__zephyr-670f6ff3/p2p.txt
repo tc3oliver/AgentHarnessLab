@@ -1,0 +1,8 @@
+libraries.lockfree.mpsc.mpsc_threaded
+libraries.lockfree.mpsc.mpsc_throughput
+libraries.lockfree.mpsc.push_pop
+libraries.lockfree.spsc.int_wrap_around
+libraries.lockfree.spsc.produce_consume_size1
+libraries.lockfree.spsc.produce_consume_wrap_around
+libraries.lockfree.spsc.spsc_threaded
+libraries.lockfree.spsc.spsc_throughput

@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/bluetooth/audio/aics_client.c` is the Audio Input Control Service client; `bt_aics_client_description_set()` writes the audio input description with a GATT write without response.
+
+After the first successful description write every later operation on the same instance (reading the state, the gain setting, setting the mute or the gain, a new discovery) is refused with `-EBUSY`, also after a reconnection, because the write leaves the instance marked as busy and a write without response has no completion that could clear it. A description write must not leave the instance busy: it still fails with `-EBUSY` if another operation is in progress, but after it returns successfully the other operations must work as they did before the write.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

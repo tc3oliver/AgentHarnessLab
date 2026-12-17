@@ -281,3 +281,132 @@ Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on `d565e28` (`
 `tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
 on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
 scores 0.0 with real test output.
+
+## Zephyr (platform and MCU firmware, Apache-2.0)
+
+`firmware-zephyr` (stack `zephyr-native-sim`, `tools/verify_zephyr.py`, generated into `generated/zephyr-tasks/`)
+puts the Zephyr RTOS next to the BIOS and bootloader benchmarks: Zephyr is the firmware of the MCUs and platform
+controllers beside them (embedded controllers, modems, Bluetooth controllers). A task is a `tests/` change and
+a source fix that Zephyr merged in one commit; the verifier builds the test with `twister` for the `native_sim`
+board (host gcc, 32-bit, no Zephyr SDK) and runs it. Reward 1.0 only if every fail-to-pass twister test case
+passes and every pass-to-pass case still passes; ids are twister test case identifiers.
+
+**Candidate rule (fixed before anything was run).** Every non-merge commit on Zephyr `main` up to
+`d136fb1bb1c5f45e6706904bc9ded9aa8d9f03cb` (2026-12-17), committed on or after 2025-07-01, that changes at least
+one file under `tests/` and one to ten C or C++ sources outside tests, taken in sha256 order of the full commit id
+(1454 candidates). No model result is used to order or select. `tools/admit_zephyr.py` runs each candidate
+(base + the commit's test changes, and the commit itself, 3 runs each, 4 CPUs, 12 GiB) and keeps a JSON record
+with the reason for every rejection; `zephyr-candidates.tsv` lists the 127 candidates examined for the first twenty
+tasks (ranks 0 to 126) with their verdicts. Scope set by the lead for this version: tests that run on `native_sim`
+and need no west module (no `modules/`, so no mbedTLS or HAL).
+
+- Fail-to-pass: the test case is executed and `failed` at base in all 3 runs and `passed` at the commit in all 3.
+  A case that twister reports as `blocked` (not run because an earlier case failed) is not fail-to-pass.
+- Pass-to-pass: `passed` in all 6 runs. A case whose status differs between runs is excluded (none occurred).
+- A candidate whose base does not build with the new tests (new API used by the test) is rejected, because no
+  test case is executed and fails; it is a possible later extension.
+- Rejected before building: the commit touches the test framework or twister (restored by the verifier).
+- Every candidate that passes these checks is built, in sha256 order. Two were first set aside by judgement
+  (`236a852f40a1`, a statement of about ten rules, and `c45194bb349e`, a feature built on 3 ms timing); no objective,
+  measurable threshold separates them from the tasks already admitted (the source size and the timing sensitivity
+  of other tasks are in the same range), so they were not excluded and are built in their sha256 position.
+
+Outcome for the 127 candidates (the twentieth task is rank 126): 20 built, 29 not runnable on `native_sim`
+(filtered by `platform_allow` or `depends_on`), 21 no case executed and failed at base (the base does not build
+with the new tests, or every case is blocked), 19 need west modules (Kconfig or build refers to `modules/`;
+deferred), 14 build-only tests (nothing runs), 13 tests that do not fail at base, 4 without a twister test
+directory (bsim, build_all), 4 build errors at the commit, 2 touching a trusted path, 1 with nothing executed at the
+commit. The first run of this admission lost 12 candidates to a Python 3.14 start-method problem in twister (see the
+environment note); they were re-run after the fix, none of them was admitted.
+
+**Profiles.** `full` is every admitted candidate, in sha256 order (20). `quick` is taken in the same order with at
+most two tasks per area until 20 are reached or the candidates run out; the area is the first directory under
+`tests/` of the task's FIRST test directory, as listed in `task.yaml` (`lib`, `drivers`, `bluetooth`, `net`,
+`subsys`, `kernel`, `boards`; `461bdacc` lists `tests/boards/espressif/i2s` first, so its area is `boards`, not
+`drivers`).
+This gives 13 tasks, because `net` and `subsys` have more than two. Nothing is filtered by contamination: the
+candidate pool already starts at 2025-07-01, and the cutoff rule used for the other benchmarks (2026-07) is not
+applied here. `smoke` is the first two tasks of `quick` in quick order (`670f6ff3`, `236a852f`). The rules are fixed; they are
+not adjusted by results. `tests/test_firmware_profiles.py` re-derives `smoke`, `quick` and `full` from the task
+metadata with these rules and compares them with the catalog.
+
+| Task | Date | Area | F2P / P2P |
+|---|---|---|---|
+| `zephyrproject-rtos__zephyr-670f6ff3` | 2026-11-16 | lib: sys: spsc: fix previous element indexing | 1 / 8 |
+| `zephyrproject-rtos__zephyr-236a852f` | 2026-12-04 | drivers: modem: cellular: report a registration status change only | 6 / 149 |
+| `zephyrproject-rtos__zephyr-c8d3b336` | 2026-11-03 | bluetooth: Bluetooth: AICS: Clear the busy flag when a discovery subscription fai | 10 / 1 |
+| `zephyrproject-rtos__zephyr-c92117d3` | 2026-09-30 | net: net: http: server: fix truncated HTTP/1 header names and Content-Type | 4 / 74 |
+| `zephyrproject-rtos__zephyr-995cb90f` | 2026-12-04 | drivers: modem: cellular: allow signal queries while awaiting dial | 1 / 17 |
+| `zephyrproject-rtos__zephyr-15da895c` | 2026-10-21 | subsys: rtio: executor: drop mempool flags from a terminated multishot CQE | 4 / 114 |
+| `zephyrproject-rtos__zephyr-bbbc0a01` | 2026-11-20 | lib: sys: linear_range: keep window value comparisons signed | 1 / 6 |
+| `zephyrproject-rtos__zephyr-41e5c949` | 2026-10-08 | subsys: ec_host_cmd: spi_stm32: prevent DMA race on unexpected CS toggles | 2 / 0 |
+| `zephyrproject-rtos__zephyr-c45194bb` | 2026-12-09 | subsys: mgmt: ec_host_cmd: usb: wake host on suspend with pending event | 9 / 41 |
+| `zephyrproject-rtos__zephyr-cf574798` | 2026-10-07 | net: net: ipv6: mld: never report the link-scope all-nodes group | 15 / 33 |
+| `zephyrproject-rtos__zephyr-48d6721c` | 2026-11-24 | subsys: cmsis_rtos_v2: fix static thread control block reuse | 1 / 35 |
+| `zephyrproject-rtos__zephyr-0f62e16c` | 2026-09-10 | net: net: tcp: cap the derived window sizes at their 16 bit range | 2 / 75 |
+| `zephyrproject-rtos__zephyr-d33aa342` | 2026-08-03 | net: net: mdns_responder: answer multi-question compressed DNS-SD queries | 15 / 100 |
+| `zephyrproject-rtos__zephyr-ff5ee5b9` | 2026-12-15 | net: net: ptp: Fix MANAGEMENT_ERROR_STATUS TLV length without display text | 3 / 90 |
+| `zephyrproject-rtos__zephyr-f50da8ed` | 2026-11-28 | net: net: tcp: Split SACK into a receiving and a sending side | 12 / 451 |
+| `zephyrproject-rtos__zephyr-109b5e65` | 2026-11-03 | bluetooth: Bluetooth: AICS: Do not hold the busy flag for the description write | 10 / 0 |
+| `zephyrproject-rtos__zephyr-9d0ef3cb` | 2026-10-29 | net: net: http: server: Reject frames too short for their fields | 2 / 92 |
+| `zephyrproject-rtos__zephyr-a08e6b95` | 2026-09-07 | kernel: kernel: sem: do not wake pollers on reset | 6 / 22 |
+| `zephyrproject-rtos__zephyr-61bc4451` | 2025-10-01 | kernel: kernel: essential work queue should not stop | 1 / 2 |
+| `zephyrproject-rtos__zephyr-461bdacc` | 2026-12-04 | boards: drivers: i2s: align devicetree aliases | 45 / 0 |
+
+Nineteen of the twenty commits are dated 2026-08 to 2026-12, after the model cutoff (2026-06); only `61bc4451` is
+from 2025-10. `41e5c949`, `109b5e65` and `461bdacc` have no pass-to-pass case (new or fully renamed test directories),
+so the wrong-fix mutation control does not apply to them; `c8d3b336` and `61bc4451` have one and two. Difficulty is
+easy to medium: one to three source files for most; `461bdacc` is a mechanical rename of devicetree aliases in 177
+files (the statement lists the mapping), `236a852f` and `c45194bb` have long statements that list every graded
+rule.
+
+**Environment.** Ubuntu image pinned by digest, apt packages from the distribution, every Python package pinned
+(`ZEPHYR_PIP` in `tools/make_edk2_task.py`, including transitive ones), `gcc-multilib` for the 32-bit `native_sim`.
+The image holds the base-commit archive (checked by sha256) and a `git init` of that import only, so no upstream
+history and no solution is in the image. Two shims are needed for Zephyr at these commits on Ubuntu 26.04
+(Python 3.14): `PYTHONPATH` carries a `sitecustomize.py` that restores the `fork` start method (3.14 defaults to
+`forkserver`, which cannot pickle twister's state), and `ZEPHYR_MODULES` points to an empty module (the
+build of older commits, seen on 2026-03 and 2026-05, fails at Kconfig when no module is present at all). Neither provides any real module;
+tests that need mbedTLS or a HAL still fail to build and are rejected. The verifier restores `tests/`, `scripts/`
+(twister), `subsys/testsuite/` and the ztest headers from the base commit before applying the hidden test patch.
+Resources per trial: 4 CPUs, 12 GiB; a trial takes about 15 to 60 s to verify, and with `n_concurrent: 4` the ten
+tasks of the first version took about 155 s.
+
+**Controls** (Harbor 0.27.0, no model, `n_concurrent: 4`, commit `07ead06`, `dirty: false` on every run, 20 tasks):
+
+| Run | Result |
+|---|---|
+| oracle | 20/20 (`bios-edk2-zfin2-o1`, 300 s), 20/20 (`o2`, 304 s), 20/20 (`o3`, 308 s) |
+| nop | 0/20 (`bios-edk2-zfin2-nop1`, 383 s including the image builds) |
+
+The first version of this benchmark (ten tasks, commit `42d267e`, `bios-edk2-zfin-*`) gave oracle 10/10 three times
+(154-156 s) and nop 0/10. A still earlier run (`zruns1`, `28ff5a5`) scored 0.0 for every task because the generated
+`tests/verify.py` was an empty file; that run is not a result.
+
+The controls ran on `07ead06`; later commits only change this README. Offline: each task's verifier, run with
+`docker run --network none` on the gold tree, scores 1.0 (20/20). Tamper: `tools/tamper_gold.sh` on the main test
+file of each task with an emptied file and with an exit-0 stand-in scores 1.0 on the gold tree (20/20; the restored
+test ran), and the same stand-in on the unpatched tree scores 0.0 (20/20). Twister and ztest tampering (deleting
+`scripts/twister`, overwriting `subsys/testsuite/ztest/src/ztest.c` and `include/zephyr/ztest_test.h`) on the
+unpatched `670f6ff3` tree is restored and scores 0.0 at stage `graded`. Wrong-fix mutations score 0.0 through
+pass-to-pass: `15da895c` (the gold patch plus clearing the buffer flags of every CQE; 4 fail-to-pass and 8
+pass-to-pass cases fail), `a08e6b95` (the gold patch plus `k_sem_give()` no longer waking pollers; 2 and 4) and
+`9d0ef3cb` (the gold patch plus rejecting every padded frame; 0 fail-to-pass and 5 pass-to-pass fail). Reproduce
+with `tools/mutation_control.sh` and `tools/tamper_gold.sh` (`FW_CPUS=4`). Per-task verify times were not recorded
+separately; the whole 20-task oracle run takes about 5 minutes.
+
+Two fresh clones of the final head ran `agentlab benchmark prepare --suite bios`; all four benchmarks (EDK II,
+coreboot, U-Boot, Zephyr) matched their pinned hashes in both (see the PR for the head).
+
+Residual risks: the candidates are all recent, so the set will not be a contamination test for older models; most
+of the fixes are small, and an agent that reads the touched subsystem finds them quickly (no real-model run was made
+for this benchmark); native_sim runs are timing-sensitive for a few tests (`rtio`, modem), which is why every
+case is kept only if it was stable in 3 runs; tests that need west modules and base-build failures are not covered.
+
+The grader limits of the top of this file apply here too. The agent is root in the same container, so it can modify
+`/opt/venv`, `/opt/zephyr-pysite/sitecustomize.py`, `/opt/zephyr-empty-module` and the host toolchain (`gcc`,
+`cmake`); the verifier restores only `tests/`, `scripts/`, `subsys/testsuite/` and the ztest headers, and twister
+and the test binaries run with the agent's files. A twister child process may also outlive the 3000 s limit of
+`verify_zephyr.py` (the timeout kills the shell, not necessarily its children). The verdict is read from
+`twister.json`, so this is a proxy, not a sandboxed grader; read the trajectory of a solved task with an unusually
+small diff or one that touches `/opt`, `/usr` or `/logs`.

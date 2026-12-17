@@ -1,0 +1,29 @@
+id: zephyrproject-rtos__zephyr-995cb90f
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 7378d01b06849e32af4973f36e21aeef4c0cdcfe
+  gold_commit: 995cb90fcfd06670e38fcc14826b65eddfa240cd
+  archive_sha256: 65e9a76fa8d89f2ba289f701bff19d53ad6c64d32b5cc208969b5b8265d43eb7
+  author_date: '2026-12-04'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/drivers/modem/cellular_on_demand_connect
+  fail_to_pass:
+  - drivers.modem.cellular.on_demand_connect.cellular_on_demand_connect.16_signal_query_while_parked
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600
