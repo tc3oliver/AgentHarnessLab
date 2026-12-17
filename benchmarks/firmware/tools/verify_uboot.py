@@ -61,7 +61,7 @@ if (r := run("make -j8", 2400)).returncode != 0 or not (APP / "u-boot").exists()
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1800:])
 
 results: dict[str, str] = {}
-for command in CONFIG["ut_commands"]:  # e.g. "lib" runs `ut lib`
+for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
     proc = run(f"timeout 900 ./u-boot -T -c 'ut {command}'", 1000)
     lines = proc.stdout.replace("\r", "").splitlines()
     current: str | None = None

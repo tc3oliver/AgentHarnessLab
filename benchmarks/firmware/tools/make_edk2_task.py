@@ -254,22 +254,17 @@ def main() -> None:
         '#!/bin/bash\nset -e\ncd /app\ngit apply "$(dirname "$0")/gold.patch"\n', encoding="utf-8"
     )
     (out / "tests" / "test.patch").write_bytes(test)
-    (out / "tests" / "config.json").write_text(
-        json.dumps(
-            {
-                "dsc": meta["tests"]["dsc"],
-                "test_paths": meta["test_paths"],
-                "trusted_paths": meta.get("trusted_paths", stack["trusted"]),
-                "no_werror": bool(meta["tests"].get("no_werror")),
-                "ut_commands": meta["tests"].get("ut_commands", []),
-                "fail_to_pass": meta["tests"]["fail_to_pass"],
-                "pass_to_pass": p2p,
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    config = {
+        "dsc": meta["tests"]["dsc"],
+        "test_paths": meta["test_paths"],
+        "trusted_paths": meta.get("trusted_paths", stack["trusted"]),
+        "no_werror": bool(meta["tests"].get("no_werror")),
+        "fail_to_pass": meta["tests"]["fail_to_pass"],
+        "pass_to_pass": p2p,
+    }
+    if meta["tests"].get("ut_commands"):  # U-Boot only; other stacks keep their config bytes
+        config["ut_commands"] = meta["tests"]["ut_commands"]
+    (out / "tests" / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     sub_paths = meta.get("submodules", stack["submodules"])
     pins = {p: (urls.get(p, u), h) for p in sub_paths for u, h in [submodule(a.clone, src["base_commit"], p)]}
     trusted = meta.get("trusted_paths", stack["trusted"])
