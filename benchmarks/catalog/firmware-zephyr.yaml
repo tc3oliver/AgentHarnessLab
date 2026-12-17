@@ -23,3 +23,7 @@ profiles:
   smoke: [zephyrproject-rtos__zephyr-670f6ff3, zephyrproject-rtos__zephyr-bbbc0a01]
   quick: all
   full: all
+hashes:
+  smoke: sha256:29ea4c978ce0f7b3186ac122d0ec7ce6eda008c12bf36cb0bc07673d26f32629
+  quick: sha256:baa17ff8feb415f271e04fda6bbc11713ca2d4efb98facee8cf191447f23f9ff
+  full: sha256:baa17ff8feb415f271e04fda6bbc11713ca2d4efb98facee8cf191447f23f9ff
