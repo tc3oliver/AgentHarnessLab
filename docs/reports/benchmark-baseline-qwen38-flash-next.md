@@ -13,6 +13,12 @@ General Coding and Frontend have no valid baseline yet, for the reasons under "W
 | Coverage | proxy (host unit tests, no hardware) | proxy (host unit tests, no firmware boot) |
 | Pinned `tasks_hash` | `sha256:822a7c9d…6383` | `sha256:fb0f23a7…1050`, `sha256:5035432d…1177`, `sha256:5ebc6bba…fa7e` |
 
+These are the hashes the runs used, not the current pins. The generators wrote patches with abbreviated blob
+ids, whose length depends on the size of the clone, so a later clone could produce different bytes. They now
+write full ids (`git diff --full-index`). Only the `index` lines of the patches changed; the code, the tests
+and the grading are the same. `compare` still reports a `tasks_hash` difference against these runs, so a new
+run should compare with a rerun of this baseline, or pass `--allow-mismatch` and cite this note.
+
 Shared settings, as recorded in each run's manifest:
 
 - Model `qwen3.8-flash-next` on a local OpenAI-compatible vLLM endpoint. The client only, no deployment for this run.

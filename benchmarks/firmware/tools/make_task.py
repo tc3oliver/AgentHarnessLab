@@ -117,8 +117,8 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     if not tests or not src:
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
     return (
-        git(clone, "diff", "--binary", base, gold, "--", *src),
-        git(clone, "diff", "--binary", base, gold, "--", *tests),
+        git(clone, "diff", "--binary", "--full-index", base, gold, "--", *src),
+        git(clone, "diff", "--binary", "--full-index", base, gold, "--", *tests),
     )
 
 
