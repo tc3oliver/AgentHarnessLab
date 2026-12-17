@@ -19,7 +19,7 @@ completion_tokens, trajectory_sha256), each trial holding `result.json`, `agent/
                       [--ledger SOURCE=ROLLOUTS.jsonl ... --ledger-tasks INDEX.json] [--profile qwen4|rft1] [--models A,B]
   rft_data.py verify  --model-dir DIR --transcripts DIR --candidates candidates.jsonl --out verified.jsonl [--workers 4]
                       [--trust-remote-code] [--profile qwen4|rft1] [--drop-synthetic-tail]
-  rft_data.py build   --verified verified.jsonl --report candidates_report.json --out-dir DIR [--cap 4] [--max-tokens 32768]
+  rft_data.py build   --verified verified.jsonl --report candidates_report.json --out-dir DIR [--cap 4] [--max-tokens 32768] [--max-model-calls N]
                       [--sensitivity verified_tail_dropped.jsonl]
   rft_data.py check   --data rft_data.jsonl --report candidates_report.json --model-dir DIR [--max-tokens 32768] [--trust-remote-code]
 
@@ -523,8 +523,16 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
     ok = [r for r in verified if r["ok"]]
     too_long = sum(r["n_tokens"] > args.max_tokens for r in ok)
     ok = [r for r in ok if r["n_tokens"] <= args.max_tokens]
+    too_many_calls = 0
+    if args.max_model_calls is not None:  # before the cap, so a task's slots go to its shorter trajectories
+        too_many_calls = sum(r["model_calls"] > args.max_model_calls for r in ok)
+        ok = [r for r in ok if r["model_calls"] <= args.max_model_calls]
     sel = select_per_task(ok, args.cap)
-    for reason, count in (("over the token limit", too_long), ("over the cap per task", len(ok) - len(sel))):
+    for reason, count in (
+        ("over the token limit", too_long),
+        ("over the model-call limit", too_many_calls),
+        ("over the cap per task", len(ok) - len(sel)),
+    ):
         if count:
             reasons[reason] += count
     leaked = sorted({r["task_key"] for r in sel} & excluded)
@@ -541,6 +549,8 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "cap": args.cap,
         "max_tokens": args.max_tokens,
+        "max_model_calls": args.max_model_calls,
+        "removed_by_max_model_calls": too_many_calls,
         "candidates": len(verified),
         "verified_ok": sum(r["ok"] for r in verified),
         "accepted_after_filters": len(ok),
@@ -581,7 +591,13 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
     ):  # counts only: the same selection if the proxy's synthetic tail were dropped before the checks
         alt = [json.loads(line) for line in Path(args.sensitivity).read_text().splitlines() if line]
         strict_ok = {r["dir"] for r in verified if r["ok"]}
-        alt_ok = [r for r in alt if r["ok"] and r["n_tokens"] <= args.max_tokens]
+        alt_ok = [
+            r
+            for r in alt
+            if r["ok"]
+            and r["n_tokens"] <= args.max_tokens
+            and (args.max_model_calls is None or r["model_calls"] <= args.max_model_calls)
+        ]
         alt_sel = select_per_task(alt_ok, args.cap)
         summary["sensitivity_synthetic_tail_dropped"] = {
             "verified_ok": sum(r["ok"] for r in alt),
@@ -713,6 +729,12 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--out-dir", required=True)
     b.add_argument("--cap", type=int, default=4)
     b.add_argument("--max-tokens", type=int, default=32768)
+    b.add_argument(
+        "--max-model-calls",
+        type=int,
+        default=None,
+        help="drop trajectories with more model calls (default: no limit)",
+    )
     b.add_argument("--floor-trajectories", type=int, default=100)
     b.add_argument("--floor-tasks", type=int, default=30)
     b.add_argument(
