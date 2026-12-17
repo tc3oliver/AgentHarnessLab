@@ -51,7 +51,9 @@ def gold_only_tests(config: Mapping[str, Any]) -> list[str]:
     so they are not checked. Names are matched as whole words after folding case, spaces, `_` and `-`.
     Limits: an identifier whose name appears in neither patch (derived names) is not flagged, and a name that
     a non-test line the gold patch adds (a changelog, a comment) also contains is flagged although the test
-    exists elsewhere.
+    exists elsewhere. A camelCase name (`testFunctionPrefix`) does not match the words of the identifier
+    (`Function prefix`), and nested brackets (`name[a[0]]`) are not stripped from parametrized ids: both are
+    false negatives or unchecked names, never a reason to drop a task.
     """
     tests, gold = _normal(config["test_patch"]), _normal(_added(config["patch"]))
     found = []

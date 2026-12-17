@@ -153,6 +153,7 @@ def _config(f2p: list[str], patch: str, test_patch: str) -> dict[str, object]:
         ("testBarBaz(org.x.FooTest)", "+  void testBarBaz() {", "+  void testBarBaz() {", False),
         ("test_value[1-2]", "+def test_value(a):", "", True),
         ("test_value[1-2]", "+def test_value(a):", "+def test_value(a):", False),
+        # known limit: a camelCase method name does not match the words of the identifier (false negative)
         (
             'Prefix > Function prefix with data set "A/B 5"',
             "+  public function testFunctionPrefix",
