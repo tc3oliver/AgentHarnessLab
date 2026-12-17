@@ -19,7 +19,8 @@ Current task: `ahl-fwspec-libpldm-fru`, `src/dsp/fru.c` of [openbmc/libpldm](htt
 uv run agentlab benchmark prepare --suite bmc   # clones libpldm into the cache, generates the task, checks the pinned hash
 ```
 
-The generator needs `docker` (for the pinned pdftotext image) and network access to the DMTF site; it reads libpldm
+`prepare` needs `docker` (the generator builds and runs the pinned pdftotext image) and network access to the DMTF
+site and GitHub; it reads libpldm
 from the clone that `prepare` provides.
 
 ## What the agent sees and what is hidden

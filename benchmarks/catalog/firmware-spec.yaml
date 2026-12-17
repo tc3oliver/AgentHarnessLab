@@ -10,11 +10,13 @@ license: Apache-2.0 OR GPL-2.0-or-later
 notes: >-
   Spec-driven: src/dsp/fru.c of libpldm is stubbed, the agent implements it from DMTF DSP0257 2.0.0 excerpts
   (in the task, with attribution) and 9 of the module's unit tests; the other 26 graded ones are hidden. One task.
+  `GetFruRecordByOption.badArgs` is not graded under a fixed rule (tests that need a convention found neither in
+  DSP0257 nor in the instruction's general rules are dropped), decided before any model run and without results.
   The conventions paragraph of the instruction (return-value rules) is written by this project, not DSP0257 text.
   Contamination risk is HIGH: libpldm and its tests are public, so a model may recall the implementation
   rather than derive it; treat scores as an upper bound. Not the same as the history-derived firmware-bmc tasks.
   Excludes src/dsp/fru.c and src/dsp/bios.c from any synthetic benchmark on libpldm. Tasks are generated, not
-  committed: `agentlab benchmark prepare --suite bmc`.
+  committed: `agentlab benchmark prepare --suite bmc` (needs docker for the pinned pdftotext image).
   Coverage is `direct` because the task is BMC firmware work itself: implementing a DMTF PLDM message codec
   (the management protocol OpenBMC uses toward platform devices) from its specification, in OpenBMC's own
   library. The catalog's `proxy` means a related ability only (generic C or Python repository tasks), which this
