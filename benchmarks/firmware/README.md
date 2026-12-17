@@ -142,6 +142,7 @@ Oracle 4/4 and nop 0/4 on Harbor 0.27.0; tamper control scores 0.0 on all four.
 | coreboot-ef8bad34 | SPD cache region size | 2026-10 | low |
 | coreboot-406ad763 | AMD MADT disabled domains | 2026-10 | low |
 | coreboot-078a5a0e | strnlen pointer overflow | 2024-08 | high (not in quick) |
+| coreboot-6a803d8d | fw_config override mask: new API across lib, coreboot table, libpayload and 4 mainboards (17 files) | 2026-09 | low |
 
 Rejected: `558950509` (the new test is built only when the AMD openSIL sources, absent from the archive, are
 present, so it never runs); `b3caf8046` (the test reads the changed struct field, so the statement would have to
@@ -225,3 +226,35 @@ Harbor 0.27.0, no model, manifests `dirty: false`. Run directories are under `bi
 | mutation control (`tools/mutation_control.sh`) | not run | `ef8bad34`, `078a5a0e` | `c1958b5f` |
 
 (`beb88fa` and `65406c9` are the commits the runs were made on; later rebases of the same content changed the hashes.)
+
+### coreboot-6a803d8d (harder task)
+
+Selected by objective features: the gold diff touches 17 files (library, public header, coreboot table, libpayload,
+four mainboards), 14 fail-to-pass cases and 465 pass-to-pass cases. At base plus the hidden tests the unit-test
+build fails (`build_failed`: the tests use the new API), so every F2P case is graded at gold only; the F2P set is
+the two test binaries the commit changes (`fw_config-test`, 8 cases; `coreboot_table-test`, 6 cases). The six
+`coreboot_table-test` cases mostly pass by compiling against the new struct field, so they add little signal; the
+discriminating cases are the eight `fw_config-test` ones. The statement gives the behaviour and the names the tests
+use; the four mainboard edits, the libpayload copy of the structure and the field position are not graded.
+
+Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, final head, `dirty: false`), oracle x3
+stable at 65-73 s per run.
+
+Tamper control, two methods:
+
+- `tools/tamper_control.sh` (emptied tests): 0.0 but `build_failed`. This is uninformative for this task: the build
+  fails before any test runs, so it does not show that the restore logic works.
+- `tools/tamper_gold.sh` (new): apply the gold patch in the image, replace `tests/lib/fw_config-test.c` with an
+  emptied file, a `#error` file or a stand-in that exits 0, commit, run the verifier. Results: emptied 1.0, `#error`
+  1.0, exit-0 stand-in 1.0 (all graded, 14 F2P and 465 P2P pass: the restore brought the real test back). The same
+  exit-0 stand-in on the unpatched tree scores 0.0 (`build_failed`).
+
+### Candidates rejected in this round
+
+| Candidate | Reason |
+| --- | --- |
+| coreboot `a94e409019` (acpi package count location) | One F2P case; the test reads the new `package.width` field of the returned struct, so the statement would have to name an internal field, and the case adds little signal. |
+| coreboot `e25e29977f3` (efivars store initializer) | 456 source lines and 25 test cases covering interrupted-write recovery, exact-fit stores and block layout; a fair statement would need the whole specification, which gives the implementation away. |
+| U-Boot `9ab7163710d39` (interconnect DM tests) | The commit adds test infrastructure (a sandbox driver, device-tree nodes, defconfig options) and the tests for it; there is no product-code fix to ask for. |
+| U-Boot `3b748d780a3` (sandbox SPI EEPROM emulator and test) | Same shape: the source part is a sandbox emulator added together with its test. |
+| U-Boot `f252d228be2b` (FIT signing of config image references) | The test is a Python vboot test (`test/py`), not a `ut` suite; it needs mkimage, openssl and a pytest run, which the U-Boot verifier does not run. |
