@@ -25,10 +25,11 @@ notes: >-
   phpoffice__phpspreadsheet-4114, projectlombok__lombok-3479, projectlombok__lombok-3697). (2) Validity: a task is dropped when a FAIL_TO_PASS test name (whole words) appears in
   the gold patch but not in the test patch (src/agent_harness_lab/benchmark/validity.py; PASS_TO_PASS tests already
   exist before the fix, so they are not checked), because an agent can then only pass by guessing that name. It
-  is a heuristic, not a proof that the other 298 tasks are valid: it can read the
-  FAIL_TO_PASS names of 178 of the 300 tasks (every name literally in the test patch) and is silent on the other
-  122 (derived names). A self-consistency check built with the rule's own name extraction (182 tasks, one
-  identifier each: the name moved from the test patch to the gold patch, all 182 flagged) only shows that matching
+  is a heuristic, not a proof that the other 298 tasks are valid: it reads every
+  FAIL_TO_PASS name of 178 of the 300 tasks (all names literally in the test patch) and is silent on the other
+  122 for at least one name (derived names); 182 tasks have at least one readable name (178 with all names
+  readable plus 4 with only some). A self-consistency check built with the rule's own name extraction (those 182
+  tasks, one readable identifier each: the name moved from the test patch to the gold patch, all 182 flagged) only shows that matching
   is consistent with itself; it does not measure extraction errors or recall, which are unmeasured on real invalid
   tasks. A gold line that is not a test (a changelog) holding the name flags a valid task. It flags 2 of the
   300 tasks, jekyll__jekyll-8761 and jekyll__jekyll-8771 (cucumber scenarios added by the gold
