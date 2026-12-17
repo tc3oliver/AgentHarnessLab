@@ -57,13 +57,14 @@ the verifier)
 ## Grader integrity and what is not covered
 
 The agent runs as root in the same container, so the verifier cannot assume the image is untouched. Before running,
-`tests/verify.py` compares every file of `/opt/wb/node_modules` with `tests/node_modules.manifest.json` (built by
-the generator from `npm ci` on the lockfile) and gives reward 0 on any difference; `@web-bench/test-util` is
+`tests/verify.py` compares every file of `/opt/wb/node_modules` and the `node` binary with
+`tests/node_modules.manifest.json` (built by the generator from `npm ci` on the lockfile inside the pinned Node
+image, so the host OS and npm version do not matter) and gives reward 0 on any difference; Playwright is started
+with that binary and a fixed `PATH`; a missing init spec result counts as failure; `@web-bench/test-util` is
 shipped in `tests/` and copied in, never read from the image; a timeout is reward 0. Control: an edited Playwright
 `expect` implementation scores 0.
 
-Not covered (residual weaknesses): the Node binary, system libraries and the Chromium binary in the image, and
-python3 itself can still be altered; the agent can also leave processes running. The check is a guard against
+Not covered (residual weaknesses): system libraries, the Chromium binary and python3 itself can still be altered; the agent can also leave processes running. The check is a guard against
 casual tampering, not a sandbox.
 
 ## Reproducibility
@@ -71,7 +72,8 @@ casual tampering, not a sandbox.
 Pinned: source tree (`tree_sha256` over sorted path and content, independent of archive compression), base image
 digest, npm packages by lockfile, Chromium by the Playwright version. Not pinned: apt packages (Playwright system
 libraries and python3 come from the base image's current Debian mirrors) and npm registry availability. The
-generator needs `npm` and the registry (for the verifier manifest); regenerate and compare `agentlab benchmark pin`
+generator needs `docker` and the npm registry (the verifier manifest is built by `npm ci` in the pinned Node image);
+regenerate and compare `agentlab benchmark pin`
 output to check a checkout. There is no `agentlab benchmark prepare` step: that mechanism clones a repository and
 runs a generator per task spec, and this generator downloads an archive instead.
 

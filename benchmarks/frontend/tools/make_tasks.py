@@ -16,6 +16,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -141,8 +142,11 @@ def tree_hash(files: dict[str, bytes]) -> str:
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
-def modules_manifest() -> dict[str, str]:
-    """Manifest of the pinned Node packages, from `npm ci` on the lockfile (needs npm and the registry)."""
+def modules_manifest() -> dict[str, object]:
+    """Manifest of the pinned Node packages and the node binary, from `npm ci` inside the pinned Node image.
+
+    Running in the image that the tasks use makes the result independent of the host's OS and npm version.
+    """
     spec = importlib.util.spec_from_file_location("frontend_verify", HERE / "verify.py")
     assert spec and spec.loader
     verify = importlib.util.module_from_spec(spec)
@@ -150,8 +154,33 @@ def modules_manifest() -> dict[str, str]:
     with tempfile.TemporaryDirectory() as tmp:
         for name in ("package.json", "package-lock.json"):
             shutil.copy(ROOT / "node" / name, tmp)
-        subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=tmp, check=True)
-        return verify.snapshot(Path(tmp) / "node_modules")
+        Path(tmp, "out").mkdir()
+        script = "cd /w && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && sha256sum /usr/local/bin/node"
+        run = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-u",
+                f"{os.getuid()}:{os.getgid()}",
+                "-e",
+                "HOME=/tmp",
+                "-v",
+                f"{tmp}:/w",
+                NODE,
+                "sh",
+                "-c",
+                script,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        node_hash = run.stdout.split()[0]
+        return {
+            "modules": verify.snapshot(Path(tmp) / "node_modules"),
+            "binaries": {verify.NODE: node_hash},
+        }
 
 
 def read_requests(raw: str, is_jsonl: bool) -> list[tuple[str, str]]:

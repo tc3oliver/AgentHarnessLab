@@ -1,5 +1,6 @@
 """Frontend benchmark: generator parsing and the in-container verifier (benchmarks/frontend/tools)."""
 
+import hashlib
 import importlib.util
 import json
 import stat
@@ -62,7 +63,17 @@ def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (modules / "pkg").mkdir(parents=True)
     (modules / "pkg" / "index.js").write_text("ok")
     (modules / ".package-lock.json").write_text("ignored")
-    (tests / "node_modules.manifest.json").write_text(json.dumps(verify.snapshot(modules)))
+    binary = tmp_path / "node"
+    binary.write_text("binary")
+    (tests / "node_modules.manifest.json").write_text(
+        json.dumps(
+            {
+                "modules": verify.snapshot(modules),
+                "binaries": {str(binary): hashlib.sha256(b"binary").hexdigest()},
+            }
+        )
+    )
+    monkeypatch.setattr(verify, "NODE", "/bin/sh")
     monkeypatch.setattr(verify, "MODULES", modules)
     monkeypatch.setattr(verify, "TESTS", tests)
     monkeypatch.setattr(verify, "OUT", tmp_path / "out")
@@ -128,9 +139,25 @@ def test_changed_verifier_package_zeroes_the_reward_even_if_all_specs_pass(conta
 
 def test_extra_or_missing_package_files_are_detected(container: Path):
     (container / "modules" / "pkg" / "extra.js").write_text("x")
-    assert verify.tamper_report(
-        container / "modules", json.loads((container / "tests" / "node_modules.manifest.json").read_text())
-    ) == ["extra pkg/extra.js"]
+    pinned = json.loads((container / "tests" / "node_modules.manifest.json").read_text())
+    assert verify.tamper_report(container / "modules", pinned["modules"]) == ["extra pkg/extra.js"]
+
+
+def test_changed_node_binary_zeroes_the_reward(container: Path):
+    spec_names = ("init", "task-1", "task-2", "task-3", "task-4")
+    fake_playwright(container / "pw", {f"{n}.spec.js": ["passed"] for n in spec_names})
+    (container / "node").write_text("replaced")
+    verify.main()
+    assert reward(container) == 0.0
+    details = json.loads((container / "out" / "details.json").read_text())
+    assert details["differences"] == [f"changed binary {container / 'node'}"]
+
+
+def test_absent_init_spec_counts_as_a_failure(container: Path):
+    fake_playwright(container / "pw", {f"task-{i}.spec.js": ["passed"] for i in (1, 2, 3, 4)})
+    verify.main()
+    assert reward(container) == 0.0
+    assert json.loads((container / "out" / "details.json").read_text())["init_ok"] is False
 
 
 def test_timeout_is_a_zero_not_a_crash(container: Path):

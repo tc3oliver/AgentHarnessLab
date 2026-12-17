@@ -1,7 +1,8 @@
 """Run the project's Playwright specs against /app/src and write the reward.
 
 Reward = share of the task-N spec files whose tests all pass, 0 if the init spec (the starting state's own
-checks) no longer passes, if the verifier's Node packages differ from the pinned manifest, or on timeout.
+checks) no longer passes or did not run, if the verifier's Node packages or node binary differ from the pinned
+manifest, or on timeout.
 Details go to /logs/verifier/details.json. Runs inside the task container.
 """
 
@@ -20,7 +21,9 @@ from pathlib import Path
 TESTS = Path("/tests")
 OUT = Path("/logs/verifier")
 MODULES = Path("/opt/wb/node_modules")
-PLAYWRIGHT = "/opt/wb/node_modules/.bin/playwright"
+NODE = "/usr/local/bin/node"
+PLAYWRIGHT = "/opt/wb/node_modules/playwright/cli.js"
+SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
 def free_port() -> int:
@@ -47,12 +50,16 @@ def snapshot(root: Path) -> dict[str, str]:
     return found
 
 
-def tamper_report(root: Path, manifest: dict[str, str]) -> list[str]:
-    """Differences between the installed packages and the pinned manifest (at most ten lines)."""
+def tamper_report(root: Path, manifest: dict[str, str], binaries: dict[str, str] | None = None) -> list[str]:
+    """Differences between installed packages (and pinned binaries) and the manifest, at most ten lines."""
     now = snapshot(root)
     diff = [f"missing {p}" for p in sorted(manifest.keys() - now.keys())]
     diff += [f"extra {p}" for p in sorted(now.keys() - manifest.keys())]
     diff += [f"changed {p}" for p in sorted(p for p in manifest.keys() & now.keys() if manifest[p] != now[p])]
+    for path, expected in (binaries or {}).items():
+        p = Path(path)
+        if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != expected:
+            diff.append(f"changed binary {path}")
     return diff[:10]
 
 
@@ -90,7 +97,8 @@ def finish(reward: float, stage: str, **extra: object) -> int:
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "reward.txt").write_text("0\n")
-    if diff := tamper_report(MODULES, json.loads((TESTS / "node_modules.manifest.json").read_text())):
+    pinned = json.loads((TESTS / "node_modules.manifest.json").read_text())
+    if diff := tamper_report(MODULES, pinned["modules"], pinned["binaries"]):
         return finish(0.0, "tampered", differences=diff)
     link_modules()
     # specs read ../src next to themselves
@@ -99,10 +107,10 @@ def main() -> int:
         link.symlink_to("/app/src")
     report = OUT / "pw-report.json"
     report.unlink(missing_ok=True)
-    env = {**os.environ, "WB_PORT": str(free_port()), "WB_REPORT": str(report)}
+    env = {**os.environ, "PATH": SAFE_PATH, "WB_PORT": str(free_port()), "WB_REPORT": str(report)}
     try:
         proc = subprocess.run(
-            [PLAYWRIGHT, "test", "-c", str(TESTS / "playwright.config.cjs")],
+            [NODE, PLAYWRIGHT, "test", "-c", str(TESTS / "playwright.config.cjs")],
             cwd=TESTS,
             env=env,
             capture_output=True,
@@ -119,7 +127,9 @@ def main() -> int:
         walk(suite, found)
     task_specs = sorted(f for f in (TESTS / "spec").iterdir() if re.fullmatch(r"task-\d+\.spec\.js", f.name))
     passed = [f.name for f in task_specs if found.get(f.name) and all(found[f.name])]
-    init_ok = all(found.get("init.spec.js", [True]))
+    init_ok = bool(found.get("init.spec.js")) and all(
+        found["init.spec.js"]
+    )  # an absent init spec is a failure
     reward = (len(passed) / len(task_specs)) if init_ok and task_specs else 0.0
     return finish(
         reward,
