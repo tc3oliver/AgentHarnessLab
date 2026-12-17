@@ -66,7 +66,9 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     src = [f for f in files if f not in tests]
     if not tests or not src:
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
-    return git("diff", "--binary", base, gold, "--", *src), git("diff", "--binary", base, gold, "--", *tests)
+    return git(
+        "diff", "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", base, gold, "--", *src
+    ), git("diff", "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", base, gold, "--", *tests)
 
 
 TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/", r"^BaseTools/"]
