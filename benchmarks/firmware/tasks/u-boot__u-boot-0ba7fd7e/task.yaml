@@ -1,0 +1,44 @@
+id: u-boot__u-boot-0ba7fd7e
+stack: uboot-sandbox
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: medium
+source:
+  repo: u-boot/u-boot
+  base_commit: 32ebe922e574a733d01c3f106fa77d9176bfecad
+  gold_commit: 0ba7fd7e9092c6d219b269210ae87a7b54eb0b06
+  archive_sha256: c1a9a106e5ce7d828037e8dfb6edec44851a628bbeb0c5ee776a84dad915df73
+  author_date: '2026-10-15'
+  license: GPL-2.0-or-later
+  series:
+    evidence: eight consecutive commits by one author with author dates one second
+      apart (19:13:16 to 19:13:23, a single git am of one series); the test commit
+      checks the queue cleanup the previous commits implement
+    commits:
+    - bf6310133
+    - 8c622c79b
+    - 4a8e9fcb2
+    - 9ed51fad7
+    - 3b3425310
+    - a1804316c
+    - d9271bc03
+    - 0ba7fd7e9
+    external_id: not retrieved (lore.kernel.org 403, patchwork 502)
+submodules: []
+test_paths:
+- ^test/
+- ^include/test/
+tests:
+  runner: uboot-ut
+  dsc: []
+  fail_to_pass:
+    - "dm::virtio_remove"
+  ut_commands:
+  - dm
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

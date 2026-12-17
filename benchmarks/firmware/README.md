@@ -269,6 +269,7 @@ the full gold. The series is recorded in `task.yaml` under `source.series`.
 | Task | Series | F2P / P2P | Evidence it is one series |
 | --- | --- | --- | --- |
 | `u-boot__u-boot-f3c13366` | `51abacb8d` (binop validation and heap overrun), `2b4cf320c` (tests), `8c16a9aa2` (docs), `f3c133668` (enable binop in sandbox) | 5 / 16 | four consecutive commits by one author with no other commit between them; the test commit says the overrun was fixed "in the previous commit"; the config commit says it builds the binop tests. The external series id (Message-Id, patchwork) could not be retrieved: lore.kernel.org answered 403 and patchwork 502 from this host. |
+| `u-boot__u-boot-0ba7fd7e` | `bf6310133`, `8c622c79b`, `4a8e9fcb2`, `9ed51fad7`, `3b3425310`, `a1804316c`, `d9271bc03` (virtio queue release and transport fixes, MAINTAINERS), `0ba7fd7e9` (test) | 1 / 568 | eight consecutive commits by one author whose author dates are one second apart (19:13:16 to 19:13:23), i.e. one `git am` of one series; no external series id retrieved (same reason). F2P `dm::virtio_remove` fails at base plus the tests and passes at gold. |
 
 For `f3c13366` the command is not built in `sandbox_defconfig` at base, so at base plus the tests none of the seven
 binop tests exists. With only the defconfig change applied (command built, old source) five of them fail
@@ -276,8 +277,8 @@ binop tests exists. With only the defconfig change applied (command built, old s
 `binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
 error-message formats and the output layout, because the tests compare them.
 
-Controls on the dataset (4 U-Boot tasks): oracle 4/4 and nop 0/4 on the final head (`bios-edk2-runs23`, commit `4796e34`, `dirty: false`); oracle x3 stable (`runs22-s*`) (144-164 s per
-run). Offline: the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
-`tools/tamper_gold.sh` on `test/cmd/binop.c` with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
+Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on the final head (`bios-edk2-runs25`, `dirty: false`); oracle x3 stable (`runs24-s*`, 144-170 s per run) (144-164 s per
+run). Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
+`tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
 on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
 scores 0.0 with real test output.
