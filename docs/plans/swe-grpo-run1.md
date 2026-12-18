@@ -41,7 +41,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 
 **(f) Gates and stop rules.** Each gate below that fails stops the run there; the lead reports and asks.
 1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
-2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more.
+2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more (superseded by the pilot 1 note below).
    **Pilot 1 result and second pilot (2026-12-18, owner's decision after the gate failed).**
    - Pilot 1 solved 3 of 12, below the gate of 4. Two settings drove this: the seam's default limit of 64 model calls per rollout, which 8 of the 9 failures used up (one of them rejected for low trajectory coverage at 64 calls); and the 32,768-token length limit, which one of the 3 solved trajectories exceeds (44,812 tokens), so only 2 of 12 were usable.
    - On the owner's decision, two collection settings change. The model call limit is raised to **100**, the turn budget of the Pi runs. The trajectory length limit of (b) 4 is raised to **49,152 tokens**, but only if a one-step training smoke on a trajectory of that length fits in GPU memory; otherwise it stays at 32,768. The smoke runs alongside pilot 2 (see (g)); pilot 2's usable count is read only after the smoke has fixed the length limit.
