@@ -1,6 +1,7 @@
 import importlib.util
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,7 +11,11 @@ spec = importlib.util.spec_from_file_location(
 audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
 
-APP = Path("/app")
+_TMP = Path(tempfile.mkdtemp())
+APP = _TMP / "app"
+ELF = APP / "build/test/t"
+ELF.parent.mkdir(parents=True)
+ELF.write_bytes(b"\x7fELF" + bytes(8))
 BUILD = APP / "build"
 TEST_RE = [re.compile(r"^test/")]
 OWN = "test/t.p"
@@ -63,7 +68,7 @@ def test_object_from_another_directory_is_refused():
 
 def test_two_targets_with_one_output_name_refuse():
     targets = [
-        {"type": "executable", "filename": ["/app/build/test/t"]},
+        {"type": "executable", "filename": [str(ELF)]},
         {"type": "custom", "filename": ["/app/build/other/t"]},
     ]
     target, why = audit.resolve_target(targets, "t")
@@ -77,11 +82,11 @@ def test_same_named_non_executable_target_refuses():
 
 def test_single_executable_target_returns_its_exact_path():
     targets = [
-        {"type": "executable", "filename": ["/app/build/test/t"]},
+        {"type": "executable", "filename": [str(ELF)]},
         {"type": "executable", "filename": ["/x/u"]},
     ]
     target, path = audit.resolve_target(targets, "t")
-    assert target is targets[0] and path == "/app/build/test/t"
+    assert target is targets[0] and path == str(ELF)
 
 
 def run_with(link: str, compile_line: str, deps: str = ""):
@@ -94,13 +99,11 @@ def run_with(link: str, compile_line: str, deps: str = ""):
 
 
 COMPILE = "g++-15 -Itest -DGTEST_HAS_PTHREAD=1 -o test/t.p/a.cpp.o -c ../test/a.cpp"
-TARGET = {"type": "executable", "filename": ["/app/build/test/t"]}
+TARGET = {"type": "executable", "filename": [str(ELF)]}
 
 
 def audit_it(link, compile_line=COMPILE, deps="", nm=no_main):
-    return audit.audit_executable(
-        TARGET, "/app/build/test/t", APP, TEST_RE, run_with(link, compile_line, deps), nm
-    )
+    return audit.audit_executable(TARGET, str(ELF), APP, TEST_RE, run_with(link, compile_line, deps), nm)
 
 
 def test_clean_target_has_no_problems():
@@ -133,17 +136,23 @@ def test_target_without_ninja_commands_is_refused():
     def run(cmd, _timeout):
         return subprocess.CompletedProcess(cmd, 1, "", "")
 
-    assert audit.audit_executable(TARGET, "/app/build/test/t", APP, TEST_RE, run, no_main) == [
+    assert audit.audit_executable(TARGET, str(ELF), APP, TEST_RE, run, no_main) == [
         "ninja gives no commands for test/t"
     ]
 
 
 def test_sources_ok_needs_test_sources_or_test_meson_file():
-    t = {"target_sources": [{"sources": ["/app/test/a.cpp"]}], "defined_in": "/app/meson.build"}
+    t = {
+        "target_sources": [{"sources": [str(APP / "test/a.cpp")]}],
+        "defined_in": str(APP / "meson.build"),
+    }
     assert audit.sources_ok(t, APP, TEST_RE)
-    t = {"target_sources": [{"sources": ["/app/src/a.cpp"]}], "defined_in": "/app/meson.build"}
+    t = {
+        "target_sources": [{"sources": [str(APP / "src/a.cpp")]}],
+        "defined_in": str(APP / "meson.build"),
+    }
     assert not audit.sources_ok(t, APP, TEST_RE)
-    t["defined_in"] = "/app/test/meson.build"
+    t["defined_in"] = str(APP / "test/meson.build")
     assert audit.sources_ok(t, APP, TEST_RE)
 
 
@@ -155,3 +164,13 @@ def test_build_library_linked_by_name_from_a_build_dir_defining_main_is_refused(
     assert problems == ["build library defines main: libfake.a"]
     problems, _ = audit.check_link_line(line, tmp_path, OWN, no_main)
     assert problems == []
+
+
+def test_a_script_written_over_the_test_binary_is_refused(tmp_path):
+    fake = tmp_path / "app/build/test/t"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("#!/bin/sh\necho '[  PASSED  ] 1 test.'\n")
+    problems = audit.audit_executable(
+        TARGET, str(fake), tmp_path / "app", TEST_RE, run_with(GOOD, COMPILE), no_main
+    )
+    assert problems == ["test/t is not an ELF executable"]

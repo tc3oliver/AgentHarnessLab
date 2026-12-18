@@ -63,7 +63,9 @@ After each such step it kills everything `fwbuild` owns (stage `env_error` if an
 `reward.txt` and `details.json` only as root after a last kill loop, rechecks the sha of an audited test
 executable right before it runs, and keeps the raw-hash snapshots of the restored tests and protected files
 (taken after the restore, compared after the build, the test run and the F2P run; stage `tampered`) as a
-second line. What is left is agent code linked into the test binary that prints a pass in-process, which the
+second line. A test binary must also be an ELF file. What is left is repository code that runs inside a
+configure or build step and rewrites build outputs while that step runs (the step's processes are killed
+when it ends, so nothing changes later), and agent code linked into the test binary that prints a pass in-process, which the
 trajectory audit has to catch.
 Other residual risk: as root, during its own phase, the agent could set ACLs or capabilities that survive the
 sandbox, change the toolchain, or build a new root commit that reproduces every pinned blob and also

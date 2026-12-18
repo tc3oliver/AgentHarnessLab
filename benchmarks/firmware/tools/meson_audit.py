@@ -172,6 +172,12 @@ def audit_executable(
     """Problems found with one executable target; an empty list means the executable can be trusted."""
     build = app / "build"
     out_rel = relpath(output, build)
+    try:
+        with Path(output).open("rb") as fh:
+            if fh.read(4) != b"\x7fELF":  # e.g. a script written over the linked test binary
+                return [f"{out_rel} is not an ELF executable"]
+    except OSError:
+        return [f"{out_rel} cannot be read"]
     proc = run(f"ninja -C build -t commands '{out_rel}'", 120)
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     if proc.returncode != 0 or not lines:
