@@ -102,16 +102,28 @@ def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
             harnesses=["pi-reference"],
         )
 
+
+# suite/profile pairs that legitimately select nothing: the only member has no such profile
+EXPECTED_EMPTY = {("pipeline-check", "quick"), ("pipeline-check", "full")}
+
+
+def test_every_suite_and_profile_builds_a_config(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
     """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here, not for a user."""
-    """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here."""
     monkeypatch.chdir(ROOT)
-    built = 0
+    built = planned_only = 0
+    empty: set[tuple[str, str]] = set()
     for suite in sorted(catalog.suites):
+        if all(b.status != "available" for b in catalog.expand(suite)):
+            planned_only += len(PROFILES)  # every member is planned: nothing can run yet
+            continue
         for profile in PROFILES:
             try:
                 selection = select(catalog, suite, profile)
             except ConfigError as err:
-                assert "nothing to run" in str(err), f"{suite}/{profile}: {err}"  # all members planned
+                assert "nothing to run" in str(err) and (suite, profile) in EXPECTED_EMPTY, (
+                    f"{suite}/{profile}: {err}"
+                )
+                empty.add((suite, profile))
                 continue
             config = build_config(
                 selection,
@@ -123,7 +135,8 @@ def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
             )
             assert config.datasets, f"{suite}/{profile}"
             built += 1
-    assert built >= 3 * len(["general-coding", "terminal-bench-only", "swebench-multilingual-only"])
+    assert empty == EXPECTED_EMPTY
+    assert built == len(catalog.suites) * len(PROFILES) - planned_only - len(EXPECTED_EMPTY)
 
 
 def test_catalog_rejects_a_misnamed_entry(tmp_path: Path) -> None:

@@ -14,8 +14,8 @@ notes: >-
   `swebench_multilingual` (harbor-datasets commit 37db108). Licence MIT is the SWE-bench Multilingual dataset
   card; each repository keeps its own licence and harbor-datasets declares none. Each task builds on the
   upstream image `swebench/sweb.eval.x86_64.<repo>_<n>:latest`, a mutable tag, so the environment is pinned by
-  the task files plus benchmarks/locks/swebench-multilingual.yaml, which holds the digest of the base image of each smoke and quick task (resolved 2026-12-14): `benchmark run` refuses to start when the registry tag points at another digest, and records the digests in the manifest. Tasks outside smoke and quick are not pinned (a warning is printed). Images are large and are pulled per task. Needs network for the
-  image pull and sandbox_network open. Quick (20 tasks): stratified by language (last tag of task.toml),
+  the task files plus benchmarks/locks/swebench-multilingual.yaml, which holds the digest of the base image of each smoke and quick task (resolved 2026-12-14): `benchmark run` refuses to start when the registry tag points at another digest, and records the digests in the manifest. Tasks outside smoke and quick are not pinned (a warning is printed). Images are large and are pulled per task. The network is needed only for the
+  image build and pull; the trials run with sandbox_network inference_only. Quick (20 tasks): stratified by language (last tag of task.toml),
   proportional with largest remainder, inside a language ordered by sha256("agentlab-quick-v1:" + task id); chosen
   without looking at any model result. Smoke: the 3 tasks with the lowest hash rank among the first of each
   language. Two replacement rules, both independent of any model result. (1) Environment: apache__druid-15402, apache__lucene-12626, briannesbitt__carbon-2813 and caddyserver__caddy-4943 (picked
