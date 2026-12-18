@@ -483,6 +483,6 @@ protected only for source-like files, because the helper refuses a tracked symli
 pattern (`arch/sandbox/dts/include/dt-bindings`); a host tool built from such a directory runs as `fwbuild` and can
 no longer write tests, `/tests` or `/logs`. Build-time scripts that are not protected (coreboot
 `util/genbuild_h/genbuild_h.sh`, U-Boot `tools/binman/binman`) run as `fwbuild` and get "Permission denied" on the
-tests (live attack scripts in the PR description; the result is reward 0.0 at stage `graded`, tests unchanged). EDK II
+tests (live attacks in `tools/attacks/`; the result is reward 0.0 at stage `graded`, tests unchanged). EDK II
 and Zephyr have no unprotected path that executes repository code during the build. Still open: a compiled
 executable that forges its own verdict (the build step's output) and root-phase tampering, as above.
