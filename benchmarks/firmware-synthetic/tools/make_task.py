@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 import re
@@ -30,9 +31,13 @@ sys.path.insert(0, str(HERE))
 import fetch_source
 import stub
 
+sys.path.insert(0, str(HERE.parents[1] / "firmware" / "tools"))  # the shared verifier helpers
+import protected
+
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
-DOCKERFILE = """\
+DOCKERFILE = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -42,10 +47,19 @@ COPY fetch_source.py stub.py stub.json /tmp/build/
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app \\
  && python3 /tmp/build/stub.py apply /tmp/build/stub.json /app && rm -rf /tmp/build
 WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
+    + protected.FINALIZE
+    + "\n"
+)
+
+TEST_PATHS = [r"^tests/"]
+TEST_SH = (
+    "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
+    "exec env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -S /tests/verify.py\n"
+)
 
 TASK_TOML = """\
 schema_version = "1.4"
@@ -242,12 +256,34 @@ def main() -> None:
     )
     base_tree(a.clone, src["base_commit"], out / "tests" / "base_tree.tar.gz")
     (out / "tests" / "config.json").write_text(
-        json.dumps({"fail_to_pass": tests["fail_to_pass"], "pass_to_pass": p2p}, indent=1) + "\n"
+        json.dumps(
+            {
+                "fail_to_pass": tests["fail_to_pass"],
+                "pass_to_pass": p2p,
+                "test_paths": TEST_PATHS,
+                "protected": protected.compute(
+                    protected.MESON_PATTERNS, "", protected.ls_tree(a.clone / ".git", src["base_commit"])
+                ),
+            },
+            indent=1,
+        )
+        + "\n"
     )
     for name in ("verify.py", "libpldm_tests.py"):
         shutil.copy(HERE / name, out / "tests" / name)
-    (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
+    for name in ("protected.py", "meson_audit.py"):
+        shutil.copy(HERE.parents[1] / "firmware" / "tools" / name, out / "tests" / name)
+    (out / "tests" / "test.sh").write_text(TEST_SH)
+    (out / "tests" / "manifest.json").write_text(
+        json.dumps(
+            {
+                p.relative_to(out / "tests").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted((out / "tests").rglob("*"))
+                if p.is_file() and p.name != "manifest.json"
+            },
+            indent=1,
+        )
+        + "\n"
     )
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)

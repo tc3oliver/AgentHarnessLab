@@ -30,9 +30,8 @@ def meson_tests(build: str) -> list[dict]:
 def _run(argv: list[str], test: dict, timeout: int = 180) -> subprocess.CompletedProcess[str] | None:
     env = {**os.environ, **test.get("env", {})}
     try:
-        return subprocess.run(
-            argv, cwd=test.get("workdir") or None, env=env, capture_output=True, text=True, timeout=timeout
-        )
+        with tempfile.TemporaryDirectory() as scratch:  # some tests create files in their working directory
+            return subprocess.run(argv, cwd=scratch, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return None
 

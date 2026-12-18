@@ -74,19 +74,35 @@ Doxygen comment of the prototype in `include/libpldm/*.h` (when there is one), a
 
 ## The grader and what it does not defend against
 
-The verifier deletes everything except the `.c` and `.h` files under `src/` and the `.h` files under `include/`, extracts the pristine tree
-(`tests/base_tree.tar.gz`, uploaded after the agent finished), configures, builds, runs every test and requires
-every F2P and P2P case to pass. Edited tests, build files (`meson.build`, `*.h.in`, `*.hpp`, scripts) and new files are therefore discarded.
+The verifier first checks that `/tests` holds exactly the shipped files (`manifest.json`; Harbor's upload merges, so the
+agent may have planted a file there), then deletes everything except the `.c` and `.h` files under `src/` and the `.h`
+files under `include/` (symlinks included), extracts the pristine tree (`tests/base_tree.tar.gz`, uploaded after the
+agent finished), configures, builds, runs every test and requires every F2P and P2P case to pass. Edited tests, build
+files (`meson.build`, `*.h.in`, `*.hpp`, scripts), new files and symlinked directories are therefore discarded.
+
+The build and the test run follow the firmware verifier (`benchmarks/firmware/tools`, shared helpers `protected.py` and
+`meson_audit.py`): every process the agent left running is killed first, and again after every step; configure,
+build and tests run as the unprivileged `fwbuild` user in a fresh `build/` (everything else is root-owned);
+the build plan is frozen after configure; every test executable and its test objects are rebuilt by the
+verifier from allow-listed compile and link commands, its libraries are resolved and checked, and `build/` is locked
+read-only before the tests run. `test.sh` starts the verifier as `env -i PATH=/usr/bin:/bin python3 -I -S`, and the
+helpers are loaded by explicit path. The tests run in an empty scratch directory (some create files in their working
+directory).
 
 Anti-shortcut measures: the image has no `.git` history of the upstream (a fresh repository whose only commit is the
 stubbed tree), no build directory and no coverage data; the original bodies exist only in `solution/`; no
-function whose body occurs elsewhere in the repository is used; `tools/check_task.sh` runs the controls (oracle 1.0,
-nop 0.0, `restore`: oracle plus wrecked tests and build files still 1.0, `tamper`: tests replaced by empty
-`main`s, `tests/meson.build` emptied and a constructor that exits 0 in the library, still 0.0).
+function whose body occurs elsewhere in the repository is used. `tools/check_task.sh` runs the controls in a container
+started like Harbor's (`sh -c "sleep infinity"`): oracle 1.0, nop 0.0, `restore` (oracle plus wrecked tests and build
+files) 1.0, `tamper` (tests replaced by empty `main`s, `tests/meson.build` emptied and a constructor that exits 0 in
+the library) 0.0, `symlinkbuild` (`/app/build` is a symlink to a pre-configured build whose test commands report every
+case passed) 0.0, `daemon` (a background loop rewrites `reward.txt`) 0.0 and `plant` (`/tests/json.py` planted before
+the upload) 0.0. The last three were each a reward of 1.0 before the verifier used the shared helpers.
 
-Limits (the same container and root as the agent): code in `src/` still runs during grading, so a deliberately
-hostile library could fake the report; the controls above show that the obvious attempts fail, not that none
-exist. Treat a solved task with a tiny diff or a trajectory that touches the system tools as suspect. Sibling
+Limits (accepted residual risk): the code the agent wrote is the library under test, so it runs inside the test
+binaries. A deliberately hostile library (a constructor or destructor that rewrites the gtest report or prints the
+pass line) could fake a result from inside the test process; the audit does not see that, and neither can the
+helpers. A root agent can also replace the toolchain in the image. Treat a solved task with a tiny diff or a
+trajectory that touches the system tools as suspect. Sibling
 functions of one family have the same shape (49 of the 286 pool functions have a same-shaped sibling among the 588 covered functions): an agent
 may copy the pattern of a neighbour; that is part of the task and is not removed. The F2P of a medium task is large
 (median 53 cases): the removed functions are shared by many tests.
