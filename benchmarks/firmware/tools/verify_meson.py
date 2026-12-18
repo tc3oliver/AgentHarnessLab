@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -39,14 +40,15 @@ def gtest_xml_passed(report: str, case: str) -> bool:
     return c.get("status") == "run" and not bad
 
 
-def run_shell(cmd: str, cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
-    """Run a shell command; a timeout is a failed command (exit 124, stderr "timeout"), not a crash."""
+def run_shell(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run an argument vector (never a shell string); a timeout is a failed command (exit 124, stderr
+    "timeout"), not a crash, and so is a program that is not installed (exit 127)."""
     try:
-        return subprocess.run(
-            cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
 
 def main() -> None:
@@ -66,13 +68,14 @@ def main() -> None:
         print(json.dumps(details))
         raise SystemExit(0)
 
-    def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+    def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
         return run_shell(cmd, app, timeout)
 
-    def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+    def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
         """Repository code (configure, build, tests) runs as the unprivileged build user; whatever that user
         left running is killed afterwards (a daemon could restore a file or swap a binary later)."""
-        result = run(protected.build_command(cmd), timeout)
+        text = cmd if isinstance(cmd, str) else shlex.join(cmd)
+        result = run(["sh", "-c", protected.build_command(text)], timeout)
         try:
             protected.kill_after_step()
         except (RuntimeError, KeyError) as exc:
@@ -103,7 +106,7 @@ def main() -> None:
                 (app / rel).unlink()
     with tarfile.open("/tests/base_tests.tar.gz") as pristine:
         pristine.extractall(app, filter="data")
-    if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+    if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
         finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
     # Repo code runs during configure, build and test run (generators, custom targets, linked agent code).
@@ -123,7 +126,10 @@ def main() -> None:
         finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
     if (r := run_build(config["build"]["setup"], 600)).returncode != 0:
         finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
-    plan.update(meson_audit.freeze_plan(app, run))  # what ninja and meson run is fixed from here on
+    try:
+        plan.update(meson_audit.freeze_plan(app))  # what ninja and meson run is fixed from here on
+    except (ValueError, OSError) as exc:
+        finish(0.0, "tampered", step="configure", error=str(exc))
     # -j 4: the default job count lets parallel bmcweb compiles exceed the 16 GiB container limit (OOM kill).
     if (r := run_build("ninja -j 4 -C build", 1500)).returncode != 0:
         out = r.stdout + r.stderr
@@ -133,8 +139,11 @@ def main() -> None:
     integrity("build")
 
     try:
-        targets = json.loads(run("meson introspect build --targets", 120).stdout)
-        tests = json.loads(run("meson introspect build --tests", 120).stdout)
+        # run as the build user: what meson prints comes from files the build user wrote, so it is only data
+        targets = meson_audit.trusted_targets(
+            json.loads(run_build(["meson", "introspect", "build", "--targets"], 120).stdout), app
+        )
+        tests = json.loads(run_build(["meson", "introspect", "build", "--tests"], 120).stdout)
     except ValueError:
         targets, tests = [], []
     by_output = {f: t for t in targets for f in t.get("filename", [])}
@@ -153,7 +162,7 @@ def main() -> None:
         if output not in audited:
             audited[output] = (
                 [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
-            ) + meson_audit.audit_executable(target, output, app, test_re, run)
+            ) + meson_audit.audit_executable(target, output, app, test_re, run_build)
             audited_sha[output] = meson_audit.file_sha(output)
             libs, lib_shas[output] = meson_audit.library_problems(output, app, build_libs, run_build)
             audited[output] += libs
@@ -167,21 +176,27 @@ def main() -> None:
         found, out_path = meson_audit.resolve_target(targets, spec.partition("::")[0])
         if found is not None:
             to_relink.add(out_path)
-    if failed := meson_audit.rebuild_tests(sorted(to_relink), app, test_re, run, run_build):
+    if failed := meson_audit.rebuild_tests(sorted(to_relink), app, test_re, run_build):
         finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
     integrity("rebuild")
     for exe in sorted(to_relink):
         if exe in by_output:
             problems_of(by_output[exe], exe)  # audited and pinned now; rechecked right before it is run
 
+    # From here on nothing the build user runs can add or replace a file in build/ (a library found through
+    # $ORIGIN/.., an object, a test binary): root-owned and read-only; only meson-logs/ stays writable.
+    try:
+        meson_audit.lock_tree(app / "build", skip=("meson-logs",))
+    except OSError as exc:
+        finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
     run_build(
         "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
-        "meson test -C build --no-rebuild --num-processes 1'",
+        'meson test -C build --no-rebuild --num-processes 1 --wrapper "env -C /home/fwbuild"\'',
         1500,
     )
     integrity("test run")
     results: dict[str, dict[str, object]] = {}
-    testlog = app / "build/meson-logs/testlog.json"
+    testlog = app / "build/meson-logs/testlog-env.json"
     if testlog.exists():
         for line in testlog.read_text().splitlines():
             if line.strip():
@@ -219,6 +234,11 @@ def main() -> None:
             f2p_bad.append(spec)
             details.setdefault("f2p_output", {})[spec] = "; ".join(why[:3])
             continue
+        again, _ = meson_audit.library_problems(output, app, build_libs, run_build)  # right before it is run
+        if again:
+            f2p_bad.append(spec)
+            details.setdefault("f2p_output", {})[spec] = "; ".join(again[:3])
+            continue
         report = Path("/tmp") / f"fw-{secrets.token_hex(16)}.xml"  # noqa: S108 (random name)
         argv = f"'{output}' --gtest_filter='{case}' --gtest_output=xml:{report}"
         if meson_audit.file_sha(output) != audited_sha[output] or any(
@@ -228,7 +248,9 @@ def main() -> None:
             details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
             continue
         proc = run_build(
-            f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300
+            'dbus-run-session -- sh -c "cd /home/fwbuild && '
+            f'DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"',
+            300,
         )
         xml_ok = report.is_file() and gtest_xml_passed(report.read_text(), case)
         if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout or not xml_ok:

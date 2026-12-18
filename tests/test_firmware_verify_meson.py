@@ -38,12 +38,12 @@ def test_gtest_xml_must_list_the_case_as_run_without_failure():
 
 
 def test_timeout_is_a_failed_command_not_a_crash(tmp_path):
-    result = load().run_shell("sleep 5", tmp_path, 1)
+    result = load().run_shell(["sleep", "5"], tmp_path, 1)
     assert (result.returncode, result.stdout, result.stderr) == (124, "", "timeout")
     # the F2P check requires exit 0 and the PASSED line, so a timed-out case cannot pass
     assert result.returncode != 0 and "[  PASSED  ] 1 test" not in result.stdout
 
 
 def test_normal_command_passes_through(tmp_path):
-    result = load().run_shell("echo hi", tmp_path, 5)
+    result = load().run_shell(["echo", "hi"], tmp_path, 5)
     assert (result.returncode, result.stdout) == (0, "hi\n")
