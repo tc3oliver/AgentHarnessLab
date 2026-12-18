@@ -70,7 +70,14 @@ environment, no supplementary groups, `no_new_privs` and an empty capability bou
 file-capability binary planted earlier cannot give it root. Its only writable path is a fresh `build/`.
 After each such step it kills every process except the verifier's ancestors and the keep-alive (not only
 those owned by `fwbuild`; stage `env_error` if anything survives) and, in `finish()`, once more before
-it writes `reward.txt` and `details.json` as root. Right after configure the verifier records the sha of
+it writes `reward.txt` and `details.json` as root. `test.sh` starts the verifier as `env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -S /tests/verify.py`, so a
+planted `/usr/local/bin/python3` or a `/tests/json.py` is never used. Harbor merges its upload into `/tests`,
+so before it imports anything the verifier (standard library only) checks that `/tests` holds exactly the
+shipped files: the sha256 of each is in a `MANIFEST` filled in by `make_task.seal_tests`, and an extra file
+(also a `__pycache__`), a changed file or a symlink is stage `tampered`. A stack can add exact tokens or token
+pairs to the compile and link allow-lists with `extra_allowed` in `config.json` (for example
+`["-U_FORTIFY_SOURCE"]` or `["-x", "assembler-with-cpp"]`, no patterns); the ones used are listed in
+`details.json` as `extra_allowed_used`. Right after configure the verifier records the sha of
 every `*.ninja` file, `meson-info/` and `meson-private/` and makes them root-owned and read-only, so a
 reconfigure during the build fails and any replacement (stage `tampered`, `build/<file>`) is detected before
 the verifier trusts anything. Every test executable and the objects of its own test sources are then deleted
@@ -89,7 +96,9 @@ the root-owned verifier runs no shell string at all, `meson introspect` and `nin
 `build.ninja`. The
 executables are audited and their sha recorded right after that, before any test runs; then `build/` is made
 root-owned and read-only (only `meson-logs/` stays writable), so a test cannot drop a library or object into
-it later, and the libraries are resolved again right before each F2P run. A binary or a test
+it later, and the libraries are resolved again right before each F2P run. Tests run with `/home/fwbuild` as
+their working directory (`meson test --wrapper 'env -C /home/fwbuild'`), because some tests create scratch
+directories in the current directory. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
 the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository
