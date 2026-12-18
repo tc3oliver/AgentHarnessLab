@@ -61,7 +61,8 @@ RUN git init -q && git add -A -f \\
 
 # Profile "openbmc-meson": any OpenBMC meson/gtest repository other than sdbusplus. Selected by `build.profile`
 # in task.yaml; tasks without a `build` key keep the sdbusplus template above byte for byte.
-DOCKERFILE_MESON = """\
+DOCKERFILE_MESON = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -80,7 +81,10 @@ WORKDIR /app{prepare}
 RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
-""" + protected.FINALIZE + "\n"
+"""
+    + protected.FINALIZE
+    + "\n"
+)
 
 MESON_APT = (
     "g++-15 gcc-15 meson ninja-build pkg-config git ca-certificates python3 cmake make "
