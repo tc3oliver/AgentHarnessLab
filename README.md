@@ -3,9 +3,10 @@
 **Reproducible cross-harness agent post-training.** A research framework for evaluating, and later training, one model
 under several unmodified agent harnesses. Model-, harness- and hardware-agnostic by design.
 
-> **Pre-alpha.** Evaluations run through a *mock* runner or through Harbor. The Harbor path is verified with control
-> agents and with real harnesses against a *scripted* endpoint. A real model has run only on the
-> smoke tasks ([report](docs/reports/overnight-development.md)), and nothing trains.
+> **Pre-alpha, research in progress.** Evaluation runs through Harbor with real models and real harnesses (Pi, OpenCode).
+> Training runs: GRPO and rejection-sampling fine-tuning (RFT) with LoRA on AMD MI325X. Results so far, including the null
+> ones, are in [RESEARCH_PROGRESS.md](docs/reports/RESEARCH_PROGRESS.md); the plan and every amendment are in
+> [swe-grpo-run1.md](docs/plans/swe-grpo-run1.md).
 
 ## Status
 
@@ -17,11 +18,13 @@ under several unmodified agent harnesses. Model-, harness- and hardware-agnostic
 | 12 smoke tasks in Harbor format | Verified: oracle 12/12, nop 0/12 on Harbor 0.25.0 and 0.27.0, local Docker ([details](examples/smoke_tasks/README.md)) |
 | Harbor runner | Verified: `agentlab eval` gives oracle 12/12 and nop 0/12 on Harbor 0.25.0 and 0.27.0 |
 | Pi and OpenCode through Harbor | Wiring status in [COMPATIBILITY.md](docs/COMPATIBILITY.md); Pi and OpenCode v2 ran with a real model |
-| Single-harness RL (TRL AsyncGRPO + LoRA) | Planned, v0.2 |
-| Joint multi-harness RL | Planned, v0.3 |
+| Single-harness RL (TRL AsyncGRPO + LoRA, Pi) | Runs. Qwen3.8-27B: S3c (GRPO from the reference adapter) against the reference +4.3 pp on stratum A, CI [0.0, +8.5], short of the pre-registered +5 pp (against base +16.0 pp, most of it the reference adapter's own gain). Qwen4-35B-A3B: `q4-r1` (fresh LoRA, 24 steps) no improvement shown (-0.7 pp, CI [-5.0, +3.9]) |
+| Rejection-sampling fine-tuning (RFT, Pi) | Runs; code in `scripts/rl/rft/`. Qwen4 `q4-rft1`: solve rate +2.1 pp on stratum A, CI [-2.8, +7.1] (no improvement shown); tool calls per task -16.4%, CI [-21.5, -11.5]; median input tokens -45%; not "compact" by the pre-registered rule (a fall of at least 20%); the base arm is not time-paired |
+| Joint multi-harness RL (Pi + OpenCode) | One run (`joint-g1`, Qwen3.8, 10 steps, stopped on its duration rule); its dev evaluation found no difference from the reference adapter. Not yet run on Qwen4 |
+| Cross-harness evaluation (Pi-trained adapter under OpenCode) | Qwen3.8 reference adapter under OpenCode: +4.2 pp over base on 48 tasks, CI [-8.3, +16.7], not significant. Qwen4: not yet run |
 | Adapter merging and the full research comparison | Planned, v0.4 |
-| Large MoE models | Planned, v0.5 |
-| AMD MI325X / ROCm training | Unverified |
+| Large MoE models | Qwen4-35B-A3B (MoE) trains with LoRA on one MI325X (dense-attention approximation at training time). Qwen3.8-Flash-Next (a different, larger model): serving works, training blocked on its FP8 kernel ([report](docs/reports/flash-next-feasibility.md)); Qwen4-35B-A3B trains because its FP8 weights are dequantised to BF16 at load (Amendment 13 (c)) |
+| AMD MI325X / ROCm training | Runs: GRPO and RFT with LoRA on ROCm (no training effect shown on Qwen4 solve rate) |
 
 ## Quick start (no GPU, no Docker, no model)
 
