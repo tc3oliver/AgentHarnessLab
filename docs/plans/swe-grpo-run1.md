@@ -41,7 +41,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 
 **(f) Gates and stop rules.** Each gate below that fails stops the run there; the lead reports and asks.
 1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
-2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 275 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 27% or more.
+2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more.
 3. **Collection.** Collection stops at 7 GPU-hours (estimate: about 240 trials, about 3.5 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
 5. **Training.** The stop rules of Amendment 20 (c).
