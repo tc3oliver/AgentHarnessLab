@@ -349,7 +349,8 @@ def test_keepalive_is_only_the_real_sleep_child_of_a_sh_c_pid_1(tmp_path):
     proc(7, "sleep infinity", 1, "/usr/bin/sleep")  # the keep-alive
     proc(8, "sleep infinity", 1, "/usr/bin/python3")  # a daemon that only renamed itself
     proc(9, "sleep infinity", 42, "/usr/bin/sleep")  # not a child of pid 1
-    assert protected.keepalive(tmp_path) == {7}
+    proc(10, "sleep infinity", 1, "/usr/lib/cargo/bin/coreutils/sleep")  # where Ubuntu 26.04 keeps it
+    assert protected.keepalive(tmp_path) == {7, 10}
 
 
 def test_planted_setuid_binary_cannot_raise_privileges_under_build_command(tmp_path):

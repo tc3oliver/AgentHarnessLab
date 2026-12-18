@@ -280,7 +280,7 @@ def in_container() -> bool:
 
 def keepalive(proc_root: Path) -> set[int]:
     """The container's keep-alive process: when pid 1 is `sh -c "sleep infinity"` its child `sleep infinity`
-    (the binary /usr/bin/sleep itself, so a renamed process does not qualify) must survive, or the container
+    (the sleep binary itself, wherever the distribution keeps it, so a renamed process does not qualify) must survive, or the container
     stops with it."""
     try:
         args = (proc_root / "1/cmdline").read_bytes().split(b"\0")
@@ -298,7 +298,12 @@ def keepalive(proc_root: Path) -> set[int]:
             parent = next(ln for ln in (entry / "status").read_text().splitlines() if ln.startswith("PPid:"))
         except (OSError, StopIteration):
             continue
-        if same and exe in ("/usr/bin/sleep", "/bin/sleep") and int(parent.split()[1]) == 1:
+        if (
+            same
+            and exe.rsplit("/", 1)[-1] == "sleep"
+            and exe.startswith(("/usr/", "/bin/"))
+            and int(parent.split()[1]) == 1
+        ):
             keep.add(int(entry.name))
     return keep
 
