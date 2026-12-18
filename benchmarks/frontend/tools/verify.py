@@ -201,6 +201,8 @@ def main() -> int:
     src = workdir / "src"
     try:
         shutil.copytree(APP_SRC, src, symlinks=True)
+        if (APP_SRC.parent / "package.json").is_file():  # its module type decides how Node loads src/*.js
+            shutil.copy(APP_SRC.parent / "package.json", workdir / "package.json")
         if UNPRIVILEGED:
             owner = pwd.getpwnam(RUN_USER)
             workdir.chmod(0o700)

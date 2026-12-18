@@ -342,6 +342,7 @@ def test_strays_exclude_the_kept_and_find_a_real_background_process(monkeypatch:
 
 def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
     (container / "app-src" / "marker.txt").write_text("agent file")
+    (container / "package.json").write_text('{"type": "module"}')
     seen = container / "seen.txt"
     (container / "pw").write_text(
         f'#!/bin/sh\ncp "$WB_SRC/marker.txt" {seen}\necho "$WB_SRC" > {container / "where.txt"}\n'
@@ -350,4 +351,7 @@ def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
     (container / "pw").chmod(0o755)
     verify.main()
     assert seen.read_text() == "agent file"
-    assert (container / "where.txt").read_text().strip() != str(container / "app-src")
+    where = Path((container / "where.txt").read_text().strip())
+    assert (
+        where != container / "app-src" and (where.parent / "package.json").read_text() == '{"type": "module"}'
+    )
