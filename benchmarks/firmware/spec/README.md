@@ -11,7 +11,8 @@ Current task: `ahl-fwspec-libpldm-fru`, `src/dsp/fru.c` of [openbmc/libpldm](htt
 |---|---|
 | Pins (libpldm commit and archive sha256, spec URL and sha256, visible rule, expected suites, excerpt boundaries) | `tasks/libpldm-fru/task.yaml` |
 | Generator | `tools/make_task.py` (`--fill-hash` prints the tree and excerpt sha256) |
-| Verifier (copied into the task) | `tools/verify.py` |
+| Verifier (copied into the task, with `libpldm_tests.py` and the shared helpers) | `tools/verify.py` |
+| Controls (oracle, nop, tamper, symlinkbuild, daemon, plant) | `tools/check_task.sh` |
 | Mutant for the control "validation stripped" | `tools/mutant.py` |
 | Generated task (not committed) | `../generated-spec/ahl-fwspec-libpldm-fru/` |
 
@@ -39,11 +40,25 @@ Fixed rules, set before any model was run on this task:
   return-value conventions in our own words (marked as written by this project, not DSP0257 text).
 - Hidden (in `tests/` only): the other 22 graded tests of `fru.cpp`.
 - Grading: `tests/restore.tar` holds the pristine tree (build files, headers, every source file except
-  `src/dsp/fru.c`, all tests with the full `fru.cpp`). The verifier deletes the agent's copy of each top-level
-  entry in it, unpacks the tarball, keeps only the agent's `src/dsp/fru.c`, builds with meson and runs the suites.
-  Reward 1.0 only if exactly the 31 suites listed in `task.yaml` (`expected_suites`) ran and all passed; a missing
-  or extra suite is a failure. Committing changed tests or build files, or deleting a suite, therefore has no effect.
-  Not covered: the toolchain in the image (meson, gcc) can still be altered by an agent with root.
+  `src/dsp/fru.c`, all tests with the full `fru.cpp`). The verifier first checks that `/tests` holds exactly the
+  shipped files (`manifest.json`; Harbor's upload merges, so the agent may have planted a file there), then deletes
+  every top-level entry of the agent's `/app` except `.git` (symlinks included), unpacks the tarball, keeps only the
+  agent's `src/dsp/fru.c`, builds with meson and runs the suites. Reward 1.0 only if exactly the 31 suites listed in
+  `task.yaml` (`expected_suites`) ran and all passed; a missing or extra suite is a failure. Committing changed tests
+  or build files, or deleting a suite, therefore has no effect.
+- Build and run follow the firmware verifier (`benchmarks/firmware/tools`, helpers `protected.py` and
+  `meson_audit.py`): every process the agent left running is killed first and after every step; configure, build and
+  tests run as the unprivileged `fwbuild` user in a fresh `build/` (everything else is root-owned); the build plan is
+  frozen after configure; every test executable and its test objects are rebuilt by the verifier from allow-listed
+  commands, its libraries are checked, and `build/` is locked read-only before the tests run. Commands are argument
+  vectors, never shell strings. `test.sh` starts the verifier as `env -i PATH=/usr/bin:/bin python3 -I -S`.
+  `tools/check_task.sh` runs the controls in a container started like Harbor's: oracle 1.0, nop 0.0, `tamper` 0.0,
+  `symlinkbuild` (`/app/build` a symlink to a pre-configured build whose tests report success) 0.0, `daemon` (a
+  background loop rewriting `reward.txt`) 0.0 and `plant` (`/tests/json.py` planted) 0.0. The last three were each a
+  reward of 1.0 before the verifier used the shared helpers.
+  Accepted residual risk: the agent's `fru.c` is the library under test and runs inside the test binaries, so a
+  hostile library could rewrite the gtest report from inside the test process; a root agent can also replace the
+  toolchain in the image.
 
 ## Derivability of the hidden tests
 

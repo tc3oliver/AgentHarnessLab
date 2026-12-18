@@ -30,9 +30,13 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "tools"))  # the shared verifier helpers
+import protected
+
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
-DOCKERFILE = """\
+DOCKERFILE = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -42,10 +46,19 @@ COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {commit} {sha256} /app && rm -rf /tmp/build
 COPY overlay/ /app/
 WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
+    + protected.FINALIZE
+    + "\n"
+)
+
+TEST_PATHS = [r"^tests/"]
+TEST_SH = (
+    "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
+    "exec env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -S /tests/verify.py\n"
+)
 
 TASK_TOML = """\
 schema_version = "1.4"
@@ -320,9 +333,33 @@ def main() -> None:
     (out / "tests" / "expected_suites.json").write_text(
         json.dumps(sorted(meta["expected_suites"]), indent=0) + "\n"
     )
-    shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
-    (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
+    (out / "tests" / "config.json").write_text(
+        json.dumps(
+            {
+                "test_paths": TEST_PATHS,
+                "protected": protected.compute(
+                    protected.MESON_PATTERNS, "", protected.ls_tree(a.clone / ".git", src["commit"])
+                ),
+            },
+            indent=1,
+        )
+        + "\n"
+    )
+    for name in ("verify.py", "libpldm_tests.py"):
+        shutil.copy(HERE / name, out / "tests" / name)
+    for name in ("protected.py", "meson_audit.py"):
+        shutil.copy(HERE.parents[1] / "tools" / name, out / "tests" / name)
+    (out / "tests" / "test.sh").write_text(TEST_SH)
+    (out / "tests" / "manifest.json").write_text(
+        json.dumps(
+            {
+                p.relative_to(out / "tests").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted((out / "tests").rglob("*"))
+                if p.is_file() and p.name != "manifest.json"
+            },
+            indent=1,
+        )
+        + "\n"
     )
     (out / "instruction.md").write_text(
         INSTRUCTION.format(
