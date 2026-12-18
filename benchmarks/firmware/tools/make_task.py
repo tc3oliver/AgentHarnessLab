@@ -213,6 +213,7 @@ def main() -> None:
         + "\n"
     )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
+    shutil.copy(HERE / "meson_audit.py", out / "tests" / "meson_audit.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
     )

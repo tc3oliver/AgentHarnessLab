@@ -13,7 +13,7 @@ Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of w
 | Generator | `tools/make_task.py` (`--fill-hash` first, to pin the upstream archive) |
 | Fail-to-pass discovery | `tools/discover_f2p.sh` |
 | Pass-to-pass derivation (3 runs, flaky suites drop out) | `tools/derive_p2p.sh` |
-| Verifier | `tools/verify.py` (copied into each task) |
+| Verifier | `tools/verify.py` and `tools/meson_audit.py` (copied into each task) |
 
 Upstream source is never stored here; the image downloads the base-commit archive and checks its sha256. The
 gold commit is not in the image. Upstream licences: OpenBMC repositories Apache-2.0, EDK II BSD-2-Clause-Patent.
@@ -40,8 +40,15 @@ The verifier replaces every file under the task's test paths with the pristine b
 ## What the grader does not defend against
 
 The agent and the verifier share one container and the agent is root (Harbor runs the verifier in the agent's
-environment). The verifier restores the hidden test files from a copy that is not in the image and refuses an F2P
-executable that is not built only from files under the test paths. It does not stop an agent that deliberately
+environment). The verifier restores the hidden test files from a copy that is not in the image. The build files
+are the agent's, so it also audits every executable whose result it trusts (the F2P executables and the test
+executables behind the P2P suites) with `tools/meson_audit.py`, using what meson and ninja report: exactly one
+target has the output name and that exact path is run; its sources are test files; its link line has only known
+flags, its own objects and libraries from the build or system directories; no build-dir library and no object
+compiled from a non-test source defines `main`; its test objects are compiled without `-include` or macros that
+redefine gtest and include the system gtest headers. A stand-in executable (an overridden `gtest`/`gmock`
+dependency, a `main` added to a source library, a same-named custom target) gets reward 0. A command that times
+out counts as failed. It does not stop an agent that deliberately
 replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
 patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
 build files, `/usr` or `/logs` as suspect and read the trajectory.
