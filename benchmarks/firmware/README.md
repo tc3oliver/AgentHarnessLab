@@ -89,7 +89,9 @@ the root-owned verifier runs no shell string at all, `meson introspect` and `nin
 `build.ninja`. The
 executables are audited and their sha recorded right after that, before any test runs; then `build/` is made
 root-owned and read-only (only `meson-logs/` stays writable), so a test cannot drop a library or object into
-it later, and the libraries are resolved again right before each F2P run. A binary or a test
+it later, and the libraries are resolved again right before each F2P run. Tests run with `/home/fwbuild` as
+their working directory (`meson test --wrapper 'env -C /home/fwbuild'`), because some tests create scratch
+directories in the current directory. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
 the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository

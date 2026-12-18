@@ -173,12 +173,12 @@ except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 env_cmd = (
     "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
-    "meson test -C build --no-rebuild --num-processes 1'"
+    'meson test -C build --no-rebuild --num-processes 1 --wrapper "env -C /home/fwbuild"\''
 )
 run_build(env_cmd, 1500)
 integrity("test run")
 results: dict[str, dict[str, object]] = {}
-log = APP / "build/meson-logs/testlog.json"
+log = APP / "build/meson-logs/testlog-env.json"
 if log.exists():
     for line in log.read_text().splitlines():
         if line.strip():
@@ -232,7 +232,9 @@ for spec in CONFIG["fail_to_pass"]:
         continue
     argv = f"'{output}' --gtest_filter='{case}'"
     proc = run_build(
-        f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300
+        'dbus-run-session -- sh -c "cd /home/fwbuild && '
+        f'DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"',
+        300,
     )
     if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout:
         f2p_bad.append(spec)

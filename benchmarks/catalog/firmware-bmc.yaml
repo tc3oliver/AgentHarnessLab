@@ -13,9 +13,9 @@ profiles:
   quick: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f, openbmc__sdbusplus-108194c9, openbmc__sdbusplus-2419ea22]
   full: all
 hashes:
-  smoke: sha256:872aca92ecc5198aefd64e8a1034f73a46f0133e03bb8f83bb6d1271156ca78b
-  quick: sha256:6db207c4edac973d601be8c6c2beacae33a358ff0be7f7a2600986c553aa9f35
-  full: sha256:b179502cbb1a1b90a1be2fbb3fe879171d5bc205fd043c695e0076aa228e0b72
+  smoke: sha256:03b4633fd2d168ae8f88f7ac00e5e58e920ba49ea80b8e1106531e4f08d6a219
+  quick: sha256:4de5d5ddd97b4895b2c43c29f3f4837e07072b7381abfb56fd99aaa43e391a15
+  full: sha256:dd1f747286ee696f5abd3c25cf9dcadd64506cfd159b5041ccc2254aa07fbf17
 prepare:
   - repo: https://github.com/openbmc/sdbusplus
     generator: benchmarks/firmware/tools/make_task.py
