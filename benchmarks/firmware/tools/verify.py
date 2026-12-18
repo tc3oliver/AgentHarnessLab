@@ -90,9 +90,14 @@ watch = test_re + [re.compile(p) for p in CONFIG["protected"]["patterns"]]
 before = protected.tree_state(APP, watch)
 
 
+plan: dict[str, str] = {}
+
+
 def integrity(step: str) -> None:
     if moved := protected.changed(before, protected.tree_state(APP, watch)):
         finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
+    if moved := meson_audit.plan_changed(plan, APP):
+        finish(0.0, "tampered", step=step, tampered_paths=[f"build/{m}" for m in moved[:50]])
 
 
 if failed := protected.prepare_sandbox(APP, run):
@@ -100,6 +105,7 @@ if failed := protected.prepare_sandbox(APP, run):
 setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
 if (r := run_build(setup, 600)).returncode != 0:
     finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
+plan.update(meson_audit.freeze_plan(APP, run))  # what ninja and meson run is fixed from here on
 if (r := run_build("ninja -C build", 1500)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
 integrity("build")
@@ -112,15 +118,34 @@ try:
 except ValueError:
     pass
 by_output = {f: t for t in targets for f in t.get("filename", [])}
+audited: dict[str, list[str]] = {}
+audited_sha: dict[str, str] = {}
+
+
+def problems_of(target: dict[str, Any], output: str) -> list[str]:
+    """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
+    if output not in audited:
+        audited[output] = (
+            [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
+        ) + meson_audit.audit_executable(target, output, APP, test_re, run)
+        audited_sha[output] = meson_audit.file_sha(output)
+    return audited[output]
+
+
 # The step that built the tests ran repository code: it could have swapped a linked test binary for a forged
-# one. The verifier relinks every test executable itself from the audited objects before anything runs.
+# one. The verifier rebuilds every test executable and its test-source objects itself (compiler and linker
+# commands from the frozen plan, run as the build user) before anything runs, then audits and pins them.
 to_relink = {exe for t in tests if (exe := (t.get("cmd") or [""])[0]) in by_output}
 for spec in CONFIG["fail_to_pass"]:
     _target, _output = meson_audit.resolve_target(targets, spec.partition("::")[0])
     if _target is not None:
         to_relink.add(_output)
-if failed := meson_audit.relink(sorted(to_relink), APP, run):
-    finish(0.0, "tampered", step="relink", error=f"cannot relink {failed[:10]}")
+if failed := meson_audit.rebuild_tests(sorted(to_relink), APP, test_re, run, run_build):
+    finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
+integrity("rebuild")
+for _exe in sorted(to_relink):
+    if _exe in by_output:
+        problems_of(by_output[_exe], _exe)  # audited and pinned now; rechecked right before it is run
 
 env_cmd = (
     "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
@@ -135,20 +160,6 @@ if log.exists():
         if line.strip():
             entry = json.loads(line)
             results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
-
-
-audited: dict[str, list[str]] = {}
-audited_sha: dict[str, str] = {}
-
-
-def problems_of(target: dict[str, Any], output: str) -> list[str]:
-    """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
-    if output not in audited:
-        audited[output] = (
-            [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
-        ) + meson_audit.audit_executable(target, output, APP, test_re, run)
-        audited_sha[output] = meson_audit.file_sha(output)
-    return audited[output]
 
 
 details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}

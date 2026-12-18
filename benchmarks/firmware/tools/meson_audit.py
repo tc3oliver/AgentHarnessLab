@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 import shlex
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -208,21 +209,92 @@ def audit_executable(
     return problems
 
 
-def relink(outputs: list[str], app: Path, run: Run) -> list[str]:
-    """Replace each test executable with a fresh link done by the verifier itself (as root, after every
-    process of the build step is dead): delete it, then run only the last line of `ninja -t commands`, its
-    link command, from the build dir. ninja is not run for the build, so no repository script or reconfigure
-    can run. The toolchain is trusted and the objects are audited separately. A binary that was swapped
-    or forged during the build step is gone. Returns the executables that could not be relinked."""
+TOOL_NAME = re.compile(r"^(?:g\+\+|gcc|c\+\+|cc|clang\+\+|clang|ld(?:\.\w+)?|ar)(?:-\d+)?$")
+TOOL_DIRS = ("/usr/bin/", "/usr/local/bin/", "/bin/")
+SHELL_CHARS = re.compile(r"[;&|<>`]|\$\(")
+
+
+def tool_argv(line: str) -> list[str] | None:
+    """`line` as an argument vector if it is a plain toolchain command (compiler, linker or archiver under
+    /usr/bin, /usr/local/bin or /bin), else None: no shell wrapper, no `meson --internal`, no script."""
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        return None
+    if not argv or any(SHELL_CHARS.search(t) for t in argv):
+        return None
+    tool = shutil.which(argv[0])
+    if tool is None or not TOOL_NAME.match(Path(tool).name) or not tool.startswith(TOOL_DIRS):
+        return None
+    return [tool, *argv[1:]]
+
+
+def plan_files(build: Path) -> list[Path]:
+    """The files that tell ninja and meson what to run: every *.ninja file, meson-info/ and meson-private/."""
+    files = [p for p in build.rglob("*.ninja") if p.is_file()]
+    for sub in ("meson-info", "meson-private"):
+        files.extend(p for p in (build / sub).rglob("*") if p.is_file())
+    return sorted(set(files))
+
+
+def freeze_plan(app: Path, run: Run) -> dict[str, str]:
+    """Right after configure (all its processes dead): record the sha of the build plan and make it root-owned
+    and read-only, so a reconfigure during the build fails and any rewrite is visible in `plan_changed`."""
+    build = app / "build"
+    plan = {p.relative_to(build).as_posix(): file_sha(p) for p in plan_files(build)}
+    q = shlex.quote(str(build))
+    run(
+        f"chown -R root:root {q}/meson-info {q}/meson-private; chmod -R a-w {q}/meson-info {q}/meson-private",
+        120,
+    )
+    for p in plan_files(build):
+        run(f"chown root:root {shlex.quote(str(p))}; chmod a-w {shlex.quote(str(p))}", 60)
+    return plan
+
+
+def plan_changed(plan: dict[str, str], app: Path) -> list[str]:
+    """Files of the frozen build plan that were replaced, edited, added or deleted since `freeze_plan`."""
+    build = app / "build"
+    now = {p.relative_to(build).as_posix(): file_sha(p) for p in plan_files(build)}
+    return sorted(k for k in plan.keys() | now.keys() if plan.get(k) != now.get(k))
+
+
+def rebuild_tests(
+    outputs: list[str], app: Path, test_re: list[re.Pattern[str]], run: Run, run_user: Run
+) -> list[str]:
+    """Replace each test executable and each of its test-source objects with a fresh build done by the
+    verifier after every process of the build step is dead: delete them (`run`, root), then run only the
+    compile commands of those objects and the link command, taken from the frozen build plan with
+    `ninja -t commands` (nothing is built by ninja, so no generator or reconfigure runs), as the build user
+    (`run_user`), each one checked to be a plain toolchain command. Generated headers and library objects
+    stay what the step produced (agent code). Returns the executables that could not be rebuilt."""
     failed = []
+    build = app / "build"
     for output in outputs:
-        out_rel = relpath(output, app / "build")
+        out_rel = relpath(output, build)
         cmds = run(f"ninja -C build -t commands '{out_rel}'", 120)
         lines = [ln for ln in cmds.stdout.splitlines() if ln.strip()]
         if cmds.returncode != 0 or not lines:
             failed.append(out_rel)
             continue
-        Path(output).unlink(missing_ok=True)
-        if run(f"cd build && {lines[-1]}", 600).returncode != 0 or not Path(output).is_file():
+        compiled = compile_map(lines[:-1])
+        steps = [lines[-1]]
+        objects: list[str] = []
+        for tok in shlex.split(lines[-1]):
+            if (
+                tok.endswith(".o")
+                and tok in compiled
+                and is_test_path(relpath(build / compiled[tok][0], app), test_re)
+            ):
+                objects.append(tok)
+                steps.insert(len(objects) - 1, shlex.join(compiled[tok][1]))
+        argvs = [tool_argv(step) for step in steps]
+        if any(a is None for a in argvs):
+            failed.append(out_rel)
+            continue
+        for path in [output, *(str(build / o) for o in objects)]:
+            Path(path).unlink(missing_ok=True)
+        ok = all(run_user(f"cd build && {shlex.join(a)}", 900).returncode == 0 for a in argvs if a)
+        if not ok or not Path(output).is_file():
             failed.append(out_rel)
     return failed

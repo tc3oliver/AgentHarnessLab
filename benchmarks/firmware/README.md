@@ -64,14 +64,19 @@ environment, no supplementary groups, `no_new_privs` and an empty capability bou
 file-capability binary planted earlier cannot give it root. Its only writable path is a fresh `build/`.
 After each such step it kills every process except the verifier's ancestors and the keep-alive (not only
 those owned by `fwbuild`; stage `env_error` if anything survives) and, in `finish()`, once more before
-it writes `reward.txt` and `details.json` as root. Every test executable is then deleted and relinked by
-the verifier itself from the audited objects (only the link line of `ninja -t commands`; ninja is never
-re-run, so no repository script or reconfigure runs), so a binary swapped during the build step is gone.
-The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
+it writes `reward.txt` and `details.json` as root. Right after configure the verifier records the sha of
+every `*.ninja` file, `meson-info/` and `meson-private/` and makes them root-owned and read-only, so a
+reconfigure during the build fails and any replacement (stage `tampered`, `build/<file>`) is detected before
+the verifier trusts anything. Every test executable and the objects of its own test sources are then deleted
+and rebuilt by the verifier as `fwbuild`: only the compile commands of those objects and the link command
+from `ninja -t commands` run (ninja never builds, so no generator or reconfigure runs), and each command must
+be a plain compiler or linker under `/usr/bin` with no shell wrapper, script or `meson --internal`. The
+executables are audited and their sha recorded right after that, before any test runs. A binary or a test
+object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
 the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository
-code that runs inside a step and rewrites a build input other than a test executable (an object file or a
-library) while that step runs, which the audit of link lines and `main` only partly covers; agent code
+code that runs inside a step and rewrites a generated header or an object of agent (non-test) library code while that step runs, which
+the audit of link lines and `main` only partly covers; agent code
 linked into the test binary that prints a pass in-process; and the root-phase risks below.
 Other residual risk: as root, during its own phase, the agent could change the toolchain or the kernel
 settings of the container, or build a new root commit that reproduces every pinned blob and also

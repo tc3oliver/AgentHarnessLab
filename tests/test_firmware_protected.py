@@ -369,36 +369,87 @@ def test_planted_setuid_binary_cannot_raise_privileges_under_build_command(tmp_p
     assert "euid=0" not in out.stdout and "uid=0" not in out.stdout
 
 
-def test_relink_deletes_the_binary_and_runs_only_the_link_line(tmp_path):
+TEST_RE = [re.compile(r"^test/")]
+
+
+def _rebuild_fixture(tmp_path, commands):
     exe = tmp_path / "build/test/t"
-    exe.parent.mkdir(parents=True)
+    obj = tmp_path / "build/test/t.p/a.cpp.o"
+    obj.parent.mkdir(parents=True)
     exe.write_bytes(b"forged")
-    calls = []
+    obj.write_bytes(b"forged")
+    ran = []
 
     def run(cmd, _timeout):
-        calls.append(cmd)
         if "-t commands" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, "g++ -c a.cpp\ng++ -o test/t a.o\n", "")
-        exe.write_bytes(b"\x7fELFreal")  # the link command writes the output
+            return subprocess.CompletedProcess(cmd, 0, commands, "")
+        raise AssertionError(f"root ran {cmd}")
+
+    def run_user(cmd, _timeout):
+        ran.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    assert audit.relink([str(exe)], tmp_path, run) == []
-    assert calls[-1] == "cd build && g++ -o test/t a.o"
-    assert not any(c.startswith("ninja") and "-t" not in c for c in calls)  # ninja never builds
-    assert exe.read_bytes() == b"\x7fELFreal"
+    return exe, obj, run, run_user, ran
 
 
-def test_relink_reports_a_target_that_does_not_relink(tmp_path):
-    exe = tmp_path / "build/test/t"
-    exe.parent.mkdir(parents=True)
-    exe.write_bytes(b"forged")
+GOOD = (
+    "/usr/bin/python3 ../gen.py\n"
+    "c++ -o test/t.p/a.cpp.o -c ../test/a.cpp\n"
+    "c++ -o src/lib.p/b.cpp.o -c ../src/b.cpp\n"
+    "c++ -o test/t test/t.p/a.cpp.o src/lib.p/b.cpp.o\n"
+)
 
-    def run(cmd, _timeout):
-        ok = "-t commands" in cmd
-        return subprocess.CompletedProcess(cmd, 0 if ok else 1, "g++ -o test/t a.o\n" if ok else "", "")
 
-    assert audit.relink([str(exe)], tmp_path, run) == ["test/t"]
-    assert not exe.exists()
+def test_rebuild_recompiles_test_objects_and_links_as_the_build_user(tmp_path):
+    exe, obj, run, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
+    assert audit.rebuild_tests([str(exe)], tmp_path, TEST_RE, run, run_user) == ["test/t"]  # nothing wrote it
+    assert [c.split("&& ")[1].split()[0].rsplit("/", 1)[-1] for c in ran] == ["c++", "c++"]
+    assert "-c ../test/a.cpp" in ran[0] and "src/lib.p" not in ran[0]  # library objects stay as built
+    assert ran[1].endswith("-o test/t test/t.p/a.cpp.o src/lib.p/b.cpp.o")
+    assert not obj.exists() and not exe.exists()  # forged copies are gone before the commands run
+
+
+def test_rebuild_refuses_a_generator_or_shell_in_the_link_line(tmp_path):
+    for bad in (
+        "python3 ../gen.py && c++ -o test/t a.o\n",
+        "sh -c 'c++ -o test/t a.o'\n",
+        "meson --internal exe x\n",
+    ):
+        app = tmp_path / str(abs(hash(bad)))
+        exe, _obj, run, run_user, ran = _rebuild_fixture(app, bad)
+        assert audit.rebuild_tests([str(exe)], app, TEST_RE, run, run_user) == ["test/t"]
+        assert ran == []
+
+
+def test_tool_argv_allows_only_plain_toolchain_commands():
+    assert audit.tool_argv("c++ -o x -c y.cpp")[0].endswith("/c++")
+    for bad in (
+        "sh -c ls",
+        "python3 x.py",
+        "/opt/evil/c++ -c x",
+        "c++ -c x; id",
+        "c++ -c x > y",
+        "'unbalanced",
+    ):
+        assert audit.tool_argv(bad) is None
+
+
+def test_plan_changes_are_reported(tmp_path):
+    build = tmp_path / "build"
+    (build / "meson-info").mkdir(parents=True)
+    (build / "build.ninja").write_text("rule a\n")
+    (build / "meson-info/intro-targets.json").write_text("[]")
+    plan = {p.relative_to(build).as_posix(): audit.file_sha(p) for p in audit.plan_files(build)}
+    assert sorted(plan) == ["build.ninja", "meson-info/intro-targets.json"]
+    assert audit.plan_changed(plan, tmp_path) == []
+    (build / "build.ninja").write_text("rule a\n  command = id\n")
+    (build / "extra.ninja").write_text("")
+    (build / "meson-info/intro-targets.json").unlink()
+    assert audit.plan_changed(plan, tmp_path) == [
+        "build.ninja",
+        "extra.ninja",
+        "meson-info/intro-targets.json",
+    ]
 
 
 def test_a_real_background_process_is_found_as_a_stray_but_the_caller_is_not(tmp_path):
