@@ -58,6 +58,7 @@ def test_the_merged_config_adds_the_ranks_and_keeps_the_first_scaling() -> None:
     [
         (config(use_dora=True), "DoRA"),
         (config(use_rslora=True), "DoRA"),
+        (config(lora_bias=True), "lora_bias"),
         (config(rank_pattern={"x": 2}), "pattern"),
         (config(peft_type="IA3"), "only LORA"),
         (config(target_modules=["self_attn.k_proj"]), "target_modules"),
@@ -71,7 +72,6 @@ def test_adapters_that_cannot_be_concatenated_are_refused(other: dict[str, Any],
 
 def test_the_default_weights_are_explicit_and_checked_before_any_tensor_is_read(tmp_path: Path) -> None:
     assert MOD.DEFAULT_WEIGHTS == (0.5, 0.5)
-    args = MOD.argparse.ArgumentParser()
     assert (
         MOD.main(["--adapters", "a", "b", "c", "--weights", "0.5", "0.5", "--output", str(tmp_path / "o")])
         == 2
@@ -79,7 +79,6 @@ def test_the_default_weights_are_explicit_and_checked_before_any_tensor_is_read(
     assert (
         MOD.main(["--adapters", "a", "--weights", "1.0", "--output", str(tmp_path / "o")]) == 2
     )  # one adapter
-    assert args is not None
 
 
 # ---- tensors
@@ -177,6 +176,9 @@ def test_tensors_that_do_not_fit_are_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="tensor names differ"):
         MOD.merge_state([state, other], [config(), config()], [0.5, 0.5])
     wide = {"m.lora_A.weight": torch.zeros(4, 32), "m.lora_B.weight": torch.zeros(24, 4)}
+    lonely = {"m.lora_A.weight": torch.zeros(4, 16), "n.lora_B.weight": torch.zeros(24, 4)}
+    with pytest.raises(ValueError, match="no matching"):
+        MOD.merge_state([lonely, lonely], [config(), config()], [0.5, 0.5])
     with pytest.raises(ValueError, match="input width"):
         MOD.merge_state([state, wide], [config(), config()], [0.5, 0.5])
     with pytest.raises(ValueError, match="rank"):

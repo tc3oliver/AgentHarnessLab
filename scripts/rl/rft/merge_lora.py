@@ -55,6 +55,8 @@ def check_configs(configs: Sequence[Mapping[str, Any]]) -> None:
     for i, cfg in enumerate(configs):
         if cfg.get("peft_type") != "LORA":
             raise ValueError(f"adapter {i}: peft_type {cfg.get('peft_type')!r}, only LORA can be merged")
+        if cfg.get("lora_bias"):
+            raise ValueError(f"adapter {i}: lora_bias=True adds bias tensors and is not merged here")
         if cfg.get("use_dora") or cfg.get("use_rslora"):
             raise ValueError(f"adapter {i}: DoRA and rsLoRA change the scaling and are not merged here")
         if cfg.get("rank_pattern") or cfg.get("alpha_pattern"):
@@ -103,6 +105,14 @@ def merge_state(
         if set(state) != names:
             diff = sorted(set(state) ^ names)[:3]
             raise ValueError(f"adapter {i}: tensor names differ from adapter 0, for example {diff}")
+    for name in sorted(names):
+        pair = (
+            name.replace(".lora_A.", ".lora_B.")
+            if ".lora_A." in name
+            else name.replace(".lora_B.", ".lora_A.")
+        )
+        if pair not in names:
+            raise ValueError(f"{name} has no matching {pair}: every lora_A needs its lora_B")
     merged: dict[str, Any] = {}
     for name in sorted(names):
         if ".lora_A." in name:
