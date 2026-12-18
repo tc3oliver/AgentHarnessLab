@@ -295,6 +295,8 @@ def main() -> None:
     }
     if build:
         config["build"] = {"setup": build["setup"]}
+    if meta.get("extra_allowed"):
+        config["extra_allowed"] = meta["extra_allowed"]
     (out / "tests" / "config.json").write_text(json.dumps(config, indent=2) + "\n")
     shutil.copy(HERE / ("verify_meson.py" if build else "verify.py"), out / "tests" / "verify.py")
     shutil.copy(HERE / "meson_audit.py", out / "tests" / "meson_audit.py")

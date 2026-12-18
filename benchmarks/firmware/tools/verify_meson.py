@@ -8,6 +8,8 @@ so an executable that prints the pass line and exits early does not count. Detai
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -20,9 +22,43 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import meson_audit
-import protected
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+meson_audit: Any = None  # shipped helpers, loaded by main() after /tests is checked
+protected: Any = None
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def gtest_xml_passed(report: str, case: str) -> bool:
@@ -52,9 +88,21 @@ def run_shell(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedPr
 
 
 def main() -> None:
-    app = Path("/app")
-    config = json.loads(Path("/tests/config.json").read_text())
+    global meson_audit, protected
     log_dir = Path("/logs/verifier")
+    if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "reward.txt").write_text("0.0\n")
+        (log_dir / "details.json").write_text(
+            json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+        )
+        return
+    meson_audit = load("meson_audit")
+    protected = load("protected")
+    app = Path("/app")
+    config = json.loads((TESTS / "config.json").read_text())
+    extra_ok = [tuple(x) for x in config.get("extra_allowed", [])]  # exact tokens/pairs a stack may add
+    extra_used: list[tuple[str, ...]] = []
     details: dict[str, Any] = {"stage": "start"}
 
     def finish(reward: float, stage: str, **extra: object) -> None:
@@ -63,6 +111,8 @@ def main() -> None:
         except (RuntimeError, KeyError) as exc:
             reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
         details.update(stage=stage, reward=reward, **extra)
+        if extra_used:
+            details["extra_allowed_used"] = [list(x) for x in extra_used]
         (log_dir / "reward.txt").write_text(f"{reward}\n")
         (log_dir / "details.json").write_text(json.dumps(details, indent=2))
         print(json.dumps(details))
@@ -162,7 +212,9 @@ def main() -> None:
         if output not in audited:
             audited[output] = (
                 [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
-            ) + meson_audit.audit_executable(target, output, app, test_re, run_build)
+            ) + meson_audit.audit_executable(
+                target, output, app, test_re, run_build, extra_allowed=extra_ok, used=extra_used
+            )
             audited_sha[output] = meson_audit.file_sha(output)
             libs, lib_shas[output] = meson_audit.library_problems(output, app, build_libs, run_build)
             audited[output] += libs
@@ -176,7 +228,9 @@ def main() -> None:
         found, out_path = meson_audit.resolve_target(targets, spec.partition("::")[0])
         if found is not None:
             to_relink.add(out_path)
-    if failed := meson_audit.rebuild_tests(sorted(to_relink), app, test_re, run_build):
+    if failed := meson_audit.rebuild_tests(
+        sorted(to_relink), app, test_re, run_build, extra_allowed=extra_ok, used=extra_used
+    ):
         finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
     integrity("rebuild")
     for exe in sorted(to_relink):
