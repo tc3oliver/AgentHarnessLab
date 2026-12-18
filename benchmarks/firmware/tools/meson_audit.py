@@ -1,0 +1,208 @@
+"""Checks the verifier runs on a built meson/gtest executable before it trusts the executable's result.
+
+The agent owns the build files (the root meson.build is not restored), so it could build a stand-in that
+prints the gtest pass line without running the hidden test, for example by overriding the `gtest` dependency
+with a library that defines `main`. These checks look at what meson and ninja say about the target, not at
+its output:
+
+- exactly one target has the file name, and the path that is run is the introspected one;
+- its sources are test files (or the target is defined in a test meson file);
+- its link line uses only known flags, objects of its own target directory, build-dir libraries and
+  libraries from the system directories; no build-dir library and no object compiled from a non-test source
+  defines `main`;
+- its test objects are compiled without `-include`/`-imacros` or macros that redefine gtest, and the gtest
+  headers they include come from the system include directory.
+
+Residual risk: a system library the agent rewrote under /usr; a flag this list does not know is refused.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shlex
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+Run = Callable[[str, int], "subprocess.CompletedProcess[str]"]
+
+COMPILER = re.compile(r"^(?:/usr/bin/)?(?:g\+\+|c\+\+|gcc|cc|clang\+\+|clang)(?:-\d+)?$")
+SAFE_FLAG = re.compile(
+    r"^(?:-pthread|-pie|-fPIE|-fPIC|-m\d+|-g\d?|-O[0-3sg]?|-flto(?:=\w+)?|-fsanitize=[\w,]+|-std=[\w+]+"
+    r"|-fdiagnostics-color=\w+|-fuse-ld=(?:bfd|gold|lld|mold)|-static-libstdc\+\+|-static-libgcc"
+    r"|-fprofile-[\w-]+|--coverage|-l[\w+.-]+)$"
+)
+SAFE_WL = re.compile(
+    r"^-Wl,(?:--as-needed|--no-as-needed|--no-undefined|--start-group|--end-group|--fatal-warnings"
+    r"|-O\d|--sort-common|--gc-sections|--export-dynamic|--allow-shlib-undefined|--no-allow-shlib-undefined"
+    r"|-z,[\w-]+|--build-id(?:=\w+)?|-rpath,[^,]+|-rpath-link,[^,]+|--enable-new-dtags|--disable-new-dtags"
+    r"|--as-needed|-Bsymbolic)$"
+)
+SYSTEM_LIB_DIRS = ("/usr/lib/", "/lib/", "/usr/local/lib/", "/usr/lib64/", "/lib64/")
+BAD_COMPILE_FLAG = re.compile(
+    r"^(?:-include|-imacros)$|^-D(?:main|TEST|TEST_F|TEST_P|TYPED_TEST|EXPECT_\w*|ASSERT_\w*|FAIL|SUCCEED"
+    r"|RUN_ALL_TESTS|GTEST_(?!HAS_PTHREAD\b)\w*)(?!\w)"
+)
+
+
+def file_sha(path: str | Path) -> str:
+    """sha256 of a file's bytes, to recheck an audited executable right before it is run."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def relpath(path: str | Path, root: Path) -> str:
+    p = Path(path)
+    try:
+        return (p if p.is_absolute() else root / p).resolve().relative_to(root).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def is_test_path(rel: str, test_re: list[re.Pattern[str]]) -> bool:
+    return any(rx.search(rel) for rx in test_re)
+
+
+def resolve_target(targets: list[dict[str, Any]], binary: str) -> tuple[dict[str, Any] | None, str]:
+    """The one target whose output is named `binary`; a second target with that name (any type) refuses."""
+    named = [t for t in targets if any(Path(f).name == binary for f in t.get("filename", []))]
+    if len(named) != 1:
+        return None, f"{len(named)} targets produce {binary}"
+    if named[0].get("type") != "executable":
+        return None, f"the target that produces {binary} is a {named[0].get('type')}, not an executable"
+    outputs = [f for f in named[0]["filename"] if Path(f).name == binary]
+    if len(outputs) != 1:
+        return None, f"{len(outputs)} outputs named {binary}"
+    return named[0], outputs[0]
+
+
+def sources_ok(target: dict[str, Any], app: Path, test_re: list[re.Pattern[str]]) -> bool:
+    """Sources are test files, or the target is defined in a meson file under the test paths."""
+    sources = [Path(f) for g in target.get("target_sources", []) for f in g.get("sources", [])]
+    rels = [relpath(f, app) for f in sources]
+    if rels and all(is_test_path(r, test_re) for r in rels):
+        return True
+    defined_in = target.get("defined_in")
+    return bool(rels) and bool(defined_in) and is_test_path(relpath(defined_in, app), test_re)
+
+
+def defines_main(path: Path) -> bool:
+    flag = "-D" if ".so" in path.name else ""
+    proc = subprocess.run(
+        ["nm", "-g", "--defined-only", *([flag] if flag else []), str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return any(re.search(r"\sT\s+main$", ln) for ln in proc.stdout.splitlines())
+
+
+def check_link_line(
+    line: str, build: Path, own_dir: str, nm_main: Callable[[Path], bool] = defines_main
+) -> tuple[list[str], list[Path]]:
+    """Return (problems, object files). `own_dir` is the target's `<name>.p` dir relative to the build dir."""
+    problems: list[str] = []
+    objects: list[Path] = []
+    build_dirs: list[Path] = []
+    names: list[str] = []
+    tokens = shlex.split(line)
+    if not tokens or not COMPILER.match(tokens[0]):
+        return [f"link command does not start with a known compiler: {tokens[:1]}"], objects
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if tok == "-o":
+            i += 1
+        elif tok.startswith("-L"):
+            d = tok[2:]
+            if not (d.startswith(SYSTEM_LIB_DIRS) or not Path(d).is_absolute()):
+                problems.append(f"library directory outside the build and system dirs: {d}")
+            elif not Path(d).is_absolute():
+                build_dirs.append(build / d)
+        elif SAFE_FLAG.match(tok) or SAFE_WL.match(tok):
+            if tok.startswith("-l"):
+                names.append(tok[2:])
+        elif tok.startswith("-"):
+            problems.append(f"unknown link flag {tok}")
+        elif tok.endswith(".o"):
+            if Path(tok).parent.as_posix() != own_dir:
+                problems.append(f"object outside {own_dir}: {tok}")
+            objects.append(build / tok)
+        elif re.search(r"\.(?:a|so(?:\.[\d.]+)?)$", tok):
+            p = Path(tok)
+            if p.is_absolute():
+                if not tok.startswith(SYSTEM_LIB_DIRS):
+                    problems.append(f"library outside the system dirs: {tok}")
+            else:
+                full = (build / p).resolve()
+                if not full.is_relative_to(build.resolve()):
+                    problems.append(f"library outside the build dir: {tok}")
+                elif nm_main(full):
+                    problems.append(f"build library defines main: {tok}")
+        else:
+            problems.append(f"unknown link input {tok}")
+    for name in names:  # -l<name> found in a build -L<dir> is a build library too
+        for d in build_dirs:
+            for cand in (d / f"lib{name}.a", *sorted(d.glob(f"lib{name}.so*"))):
+                if cand.is_file() and nm_main(cand):
+                    problems.append(f"build library defines main: {cand.name}")
+    return problems, objects
+
+
+def compile_map(lines: list[str]) -> dict[str, tuple[str, list[str]]]:
+    """object path -> (source path, tokens) for each compile command (`-o X -c Y`)."""
+    out: dict[str, tuple[str, list[str]]] = {}
+    for ln in lines:
+        toks = shlex.split(ln)
+        if "-c" in toks and "-o" in toks:
+            out[toks[toks.index("-o") + 1]] = (toks[toks.index("-c") + 1], toks)
+    return out
+
+
+def audit_executable(
+    target: dict[str, Any],
+    output: str,
+    app: Path,
+    test_re: list[re.Pattern[str]],
+    run: Run,
+    nm_main: Callable[[Path], bool] = defines_main,
+) -> list[str]:
+    """Problems found with one executable target; an empty list means the executable can be trusted."""
+    build = app / "build"
+    out_rel = relpath(output, build)
+    try:
+        with Path(output).open("rb") as fh:
+            if fh.read(4) != b"\x7fELF":  # e.g. a script written over the linked test binary
+                return [f"{out_rel} is not an ELF executable"]
+    except OSError:
+        return [f"{out_rel} cannot be read"]
+    proc = run(f"ninja -C build -t commands '{out_rel}'", 120)
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    if proc.returncode != 0 or not lines:
+        return [f"ninja gives no commands for {out_rel}"]
+    link = lines[-1]
+    problems, objects = check_link_line(link, build, f"{out_rel}.p", nm_main)
+    compiled = compile_map(lines[:-1])
+    for obj in objects:
+        orel = obj.relative_to(build).as_posix()
+        src = compiled.get(orel)
+        if src is None:
+            problems.append(f"no compile command for {orel}")
+            continue
+        src_rel = relpath(build / src[0], app)
+        in_tests = is_test_path(src_rel, test_re)
+        if not in_tests and nm_main(obj):
+            problems.append(f"{orel} defines main but is not compiled from a test file")
+        if in_tests:
+            for tok in src[1]:
+                if BAD_COMPILE_FLAG.match(tok):
+                    problems.append(f"{orel} compiled with {tok}")
+            deps = run(f"ninja -C build -t deps '{orel}'", 120).stdout
+            for dep in deps.splitlines():
+                if re.search(
+                    r"/(?:gtest|gmock)/(?:gtest|gmock)\.h$", dep.strip()
+                ) and not dep.strip().startswith("/usr/"):
+                    problems.append(f"{orel} includes {dep.strip()} instead of the system header")
+    return problems
