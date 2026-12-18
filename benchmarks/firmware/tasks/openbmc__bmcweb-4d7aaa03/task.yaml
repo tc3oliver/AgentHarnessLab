@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-4d7aaa03
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/bmcweb
+  base_commit: 0128851e733fa2cdc8af2c20ba90ef272d96422a
+  gold_commit: 4d7aaa03a0638a541d74462de3b0df78dc69a6af
+  archive_sha256: e73bd06b9bdc26f8edc8a0f842a580c2b4b26f2d732cfe0f8c64ada4f6492ad0
+  author_date: '2026-05-27'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: c6176961f4a2db9a78653b990db0fad4aaecf325
+    sha256: 941396fe02b7a67707a91bcedbe42aebe52581e5872d8eb9e67b746660fe3cdd
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - parsing_test::HttpParsing.parseStringAsJsonMaxValues
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

@@ -1,0 +1,41 @@
+id: openbmc__bmcweb-300495d5
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: medium
+source:
+  repo: openbmc/bmcweb
+  base_commit: c77d0d42cc13fc753a25b0b0df47f50d77162753
+  gold_commit: 300495d5472895ec1683312c864b8d6e3ed9847b
+  archive_sha256: 2a11375d0c5aa738a3545ba7df5dfab52592fc2183e571ecff4d9ec4ab5a9be0
+  author_date: '2026-08-18'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: c6176961f4a2db9a78653b990db0fad4aaecf325
+    sha256: 941396fe02b7a67707a91bcedbe42aebe52581e5872d8eb9e67b746660fe3cdd
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - update_service_test::UpdateService.EmptyContentTypeReturnsHeaderMissing
+  - update_service_test::UpdateService.InvalidContentTypeReturnsCompleteHeader
+  - update_service_test::UpdateService.MissingContentTypeReturnsHeaderMissing
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

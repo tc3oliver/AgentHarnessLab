@@ -1,0 +1,40 @@
+id: openbmc__bmcweb-e8e392ff
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: medium
+source:
+  repo: openbmc/bmcweb
+  base_commit: 59286fea5be05f7e6d66100ffae1b91d50305c65
+  gold_commit: e8e392ffa9d70a1dfab8bb029bed19b7ad19a50f
+  archive_sha256: bbe2cf3ac9248903e7604dd64c05b2615aa52fc88940edb2dc58097c3af2591c
+  author_date: '2026-12-03'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: a9535391edf580e50b1c3865ca1341913fc6741d
+    sha256: 6060a8ba03ed23ff9cd07f96429bf4aad1e711d6e8b76466ca3c1492845c8d2e
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - http2_connection_test::http2.AsyncWriteSurvivesSessionReuse
+  - http2_connection_test::http2.MemSendReturnsEmptyOnFatalDataError
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

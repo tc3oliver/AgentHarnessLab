@@ -1,4 +1,4 @@
 name: all
-version: 1
+version: 2
 description: Every capability suite. Scores stay separate per benchmark.
 members: [general-coding, firmware]
