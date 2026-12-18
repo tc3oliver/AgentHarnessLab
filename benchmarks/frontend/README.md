@@ -71,8 +71,9 @@ the verifier cannot assume the container is untouched. What `tests/test.sh` and 
 4. Every file of `/opt/wb/node_modules`, the `node` binary and the Chromium headless-shell binary are compared with
    `tests/node_modules.manifest.json` (built by the generator inside the pinned Node image, so the host OS and npm
    version do not matter); any difference is reward 0.
-5. Playwright, the web server and the browser run as the unprivileged user `wbrun` (no new privileges, no
-   capabilities, cleared environment) and write only to a private temporary directory; the report is read from
+5. The project is graded from a copy of `/app/src` in a private temporary directory (some specs run the
+   project's own Node code, which writes next to it). Playwright, the web server and the browser run as the
+   unprivileged user `wbrun` (no new privileges, no capabilities, cleared environment) and write only there; the report is read from
    there after every process is killed again. The verifier runs no string derived from the agent's files through a
    shell; the only shell command is the web server's, built from constants and a port number.
 6. A missing init spec result counts as failure; `@web-bench/test-util` is shipped in `tests/`, never read from the

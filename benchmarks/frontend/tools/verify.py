@@ -47,6 +47,7 @@ RUN_USER = "wbrun"
 ENV_BIN = "/usr/bin/env"
 SETPRIV = "/usr/bin/setpriv"
 CHMOD = "/bin/chmod"
+CHOWN = "/bin/chown"
 BROWSERS = "/opt/pw-browsers"
 APP_SRC = Path("/app/src")
 KILL = strays.kill_strays  # replaced in unit tests
@@ -160,6 +161,7 @@ def run_playwright(workdir: Path, report: Path, timeout: int) -> subprocess.Comp
         "NODE_PATH": str(MODULES),
         "PLAYWRIGHT_BROWSERS_PATH": BROWSERS,
         "WB_PORT": str(free_port()),
+        "WB_SRC": str(workdir / "src"),
         "WB_REPORT": str(report),
         "WB_OUT": str(workdir / "results"),
     }
@@ -193,23 +195,25 @@ def main() -> int:
     ):
         return finish(0.0, "tampered", differences=diff[:10])
     link_modules()
-    # specs read ../src next to themselves
-    link = TESTS / "src"
+    # the project is graded from a copy owned by the unprivileged user: the specs of some projects run the
+    # project's own Node code (esmodule writes a config file next to it), so /app stays read-only
+    workdir = Path(tempfile.mkdtemp(prefix="wb-"))
+    src = workdir / "src"
+    try:
+        shutil.copytree(APP_SRC, src, symlinks=True)
+        if UNPRIVILEGED:
+            owner = pwd.getpwnam(RUN_USER)
+            workdir.chmod(0o700)
+            subprocess.run([CHOWN, "-hR", f"{owner.pw_uid}:{owner.pw_gid}", str(workdir)], check=True)
+            subprocess.run([CHMOD, "-R", "a+rX", str(TESTS)], check=False, capture_output=True)
+    except (KeyError, OSError, subprocess.CalledProcessError, shutil.Error) as exc:
+        return finish(0.0, "setup_error", error=str(exc))
+    link = TESTS / "src"  # the specs read ../src next to themselves
     if link.is_symlink() or link.is_file():
         link.unlink()
     elif link.exists():
         shutil.rmtree(link)
-    link.symlink_to(APP_SRC)
-    workdir = Path(tempfile.mkdtemp(prefix="wb-"))
-    try:
-        if UNPRIVILEGED:
-            owner = pwd.getpwnam(RUN_USER)
-            shutil.chown(workdir, owner.pw_uid, owner.pw_gid)
-            workdir.chmod(0o700)
-            for target in (APP_SRC, TESTS):  # readable by the unprivileged user whatever umask the agent had
-                subprocess.run([CHMOD, "-R", "a+rX", str(target)], check=False, capture_output=True)
-    except (KeyError, OSError) as exc:
-        return finish(0.0, "setup_error", error=str(exc))
+    link.symlink_to(src)
     report = workdir / "pw-report.json"
     try:
         proc = run_playwright(workdir, report, int(os.environ.get("WB_VERIFY_TIMEOUT", "1100")))

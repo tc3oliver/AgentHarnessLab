@@ -338,3 +338,16 @@ def test_strays_exclude_the_kept_and_find_a_real_background_process(monkeypatch:
         assert child.wait(timeout=5) == -signal.SIGKILL
     finally:
         child.kill()
+
+
+def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
+    (container / "app-src" / "marker.txt").write_text("agent file")
+    seen = container / "seen.txt"
+    (container / "pw").write_text(
+        f'#!/bin/sh\ncp "$WB_SRC/marker.txt" {seen}\necho "$WB_SRC" > {container / "where.txt"}\n'
+        f'echo \'{{"suites": []}}\' > "$WB_REPORT"\n'
+    )
+    (container / "pw").chmod(0o755)
+    verify.main()
+    assert seen.read_text() == "agent file"
+    assert (container / "where.txt").read_text().strip() != str(container / "app-src")

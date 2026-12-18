@@ -92,7 +92,7 @@ module.exports = defineConfig({
   reporter: [['json', { outputFile: process.env.WB_REPORT || '/tmp/pw-report.json' }]],
   use: { baseURL: `http://127.0.0.1:${PORT}` },
   webServer: {
-    command: `/opt/wb/node_modules/.bin/serve /app/src -p ${PORT}`,
+    command: `/opt/wb/node_modules/.bin/serve ${process.env.WB_SRC || '/app/src'} -p ${PORT}`,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
   },
