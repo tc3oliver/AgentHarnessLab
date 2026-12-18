@@ -5,7 +5,7 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
-## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175, raised to 185 after pilot 1; written before it runs)
+## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175, raised to 185 after pilot 1, then to 195 before training; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
 
@@ -18,7 +18,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 4. **Selection.** The selection rule is Amendment 20 (b) 1, 2 and 4: reward 1, no flags, no model call that ended in an error, no compaction (detected by the single-root check), at most 4 per task, fewest model calls first, at most 32,768 tokens. Step 3 is replaced by the single-root check above.
 5. **Floor.** If fewer than 60 trajectories or fewer than 20 tasks pass, no adapter is trained. The lead then reports and asks the owner.
 
-**(c) Adapters (no search).** Every training run uses Amendment 20 (c) unchanged: fresh LoRA rank 32, alpha 64, the ten Qwen4 suffixes, completion-only loss, 2 epochs, 8 trajectories per step, learning rate 1e-4 cosine with 3 warm-up steps, seed 0, the same smoke checks, stop rules and 3-hour wall limit. The trainer is `scripts/rl/rft/run_rft.sh`.
+**(c) Adapters (no search).** Every training run uses Amendment 20 (c) unchanged: fresh LoRA rank 32, alpha 64, the ten Qwen4 suffixes, completion-only loss, 2 epochs, 8 trajectories per step, learning rate 1e-4 cosine with 3 warm-up steps, seed 0, the same smoke checks, stop rules and 3-hour wall limit (except as changed in (f)2). The trainer is `scripts/rl/rft/run_rft.sh`.
 - **`q4-oc1`**: the OpenCode data of (b) only.
 - **`q4-joint1`**: the union of `q4-rft1`'s Pi data (`rft_data.jsonl`, sha1 `ebebdc62…`, unchanged) and the OpenCode data of (b), shuffled with seed 0, with the source recorded per row. It runs 1.4 to 2 times the optimiser steps of each single-harness adapter, depending on how much OpenCode data passes. That is part of the joint method here and is a confound reported in (h).
 - **`q4-merge1`**: `q4-rft1` and `q4-oc1` merged by concatenation (PEFT `cat`: the A and B matrices concatenated along rank, so the delta is exactly 0.5 · Δ_rft1 + 0.5 · Δ_oc1, rank 64). The weights 0.5 / 0.5 are fixed here and not searched, following the reported `cat` result in `docs/UPSTREAM.md`. The merge script and its CPU identity test are merged before use. A GPU smoke must show that vLLM loads the rank-64 module and that the adapter check reads `ADAPTER_ACTIVE`.
@@ -55,6 +55,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
    - **The length limit of (b) 4 is set to 84,000 tokens.** That is the longest length shown to fit, and it was chosen after seeing pilot 2's lengths. Under it pilot 2 has 5 usable trajectories, so the gate passes (at least 4 solved and at least 4 usable).
    - Training time grows with length. The 84k step took about 400 s including load. The estimate in (g) is therefore replaced: `q4-oc1` about 3 to 6 GPU-hours and `q4-joint1` about 4 to 8 (7 to 14 together, against 4.0 to 5.5), and the two long smokes add about 0.4. The projected total becomes about 177.8 to 184.8, inside 185 with little margin. Under the owner's decision the lead re-projects before each stage and records any overrun here, without stopping.
    - If a training run goes out of memory on a row (the 84k smoke left about 17 GB free), the length limit falls back to 62,099 (the other length that passed), the usable count is recomputed, the floor of (b) 5 is re-read, and training restarts once.
+   - **Training wall limit (2026-12-18, before training).** Amendment 20 (c)'s 3-hour wall limit does not fit trajectories of about 40k tokens on average. The estimate comes from measured throughput: 765 tokens/s for `q4-rft1`, 355 tokens/s at 62k and 286 tokens/s at 84k. The estimate is from `rq2/estimate.py`, log-linear in length between these points. On the interim data (84 OpenCode rows, mean 41k tokens; joint 231 rows) it gives `q4-oc1` 4.6 hours and `q4-joint1` 6.1 hours for 2 epochs. For the final data, expected at 110 to 140 OpenCode rows, it gives about 6 to 8 and 8 to 10 hours; the final figure is recomputed and logged when the data is frozen. The wall limits are set to **8 hours for `q4-oc1` and 12 hours for `q4-joint1`**, and epochs are not cut. The two trainings run at the same time on the two experiment GPUs. With training at 14 to 18 GPU-hours instead of 7 to 14, the projected total is about 184.8 to 188.8, and up to about 190.8 if both trainings reach their wall limits. **Under the owner's decision not to stop at limits, the cap of this amendment is raised again, from 185 to 195**, and the stop rule of (g) reads against 195.
    - Confound added to (h): the OpenCode data is much longer than the Pi data (32,768-token limit), so `q4-oc1` and `q4-joint1` train on longer sequences. This is reported.
 3. **Collection.** Collection stops at 7 GPU-hours (estimate after pilot 1: about 180 trials at the 100-call limit, about 2.6 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
@@ -75,7 +76,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 | OpenCode evaluation, 3 arms | 5 (Amendment 22 measured 3.3 for 2 arms) |
 | Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
 
-The projected total is about 174.6 to 176.1, **inside the cap of 185** (after pilot 2: about 177.8 to 184.8, see (f)2). Before every stage the lead projects the total; if the projection is above 185, that stage does not start and the lead reports. Stages that do not depend on each other run at the same time:
+The projection was about 174.6 to 176.1 at the cap of 185, then 177.8 to 184.8 after pilot 2. **The current cap is 195.** After the training estimate in (f)2 the projection is 184.8 to 188.8, and 190.8 in the worst case, inside 195. Before every stage the lead projects the total; if the projection is above 195, that stage does not start and the lead reports. Stages that do not depend on each other run at the same time:
 - The length smoke runs on a third, shared GPU next to other resident services (at least 20 GB kept free; ours stopped if their load starts or free memory drops below 10 GB), while pilot 2 runs on the two experiment GPUs. Pilot 2's usable count is read only after the smoke has fixed the length limit.
 - The two trainings run at the same time, one per experiment GPU.
 - The OpenCode and Pi evaluations share the two experiment GPUs and the shared GPU where memory allows.
