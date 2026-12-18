@@ -448,3 +448,41 @@ and the test binaries run with the agent's files. A twister child process may al
 `verify_zephyr.py` (the timeout kills the shell, not necessarily its children). The verdict is read from
 `twister.json`, so this is a proxy, not a sandboxed grader; read the trajectory of a solved task with an unusually
 small diff or one that touches `/opt`, `/usr` or `/logs`.
+
+## Build-input protection for EDK II, coreboot, U-Boot and Zephyr
+
+The four host-built benchmarks use the same guard as the meson tasks (`tools/protected.py`): `config.json` always
+has a `protected` section (the regexes of the stack, the files of them that the gold patch itself changes, and the
+upstream blob ids), the Dockerfile ends with `protected.FINALIZE` after a root commit made with `git add -A -f`,
+and `tests/verify.py` runs, in this order, `kill_strays`, the protected-path check (stage `tampered`, or
+`config_error` if the section is missing), the restore of trusted and test paths, `prepare_sandbox`, then every
+build and test command as the `fwbuild` user followed by `kill_build_user`. The raw-hash snapshot of the restored
+tests and protected files is compared after the build and after the test run (stage `tampered`, `step` says which).
+Before the build the verifier deletes every directory the protected check skips (`build*`, `Build*`,
+`twister-out*`), so none of them can hold a hook; `make_edk2_task.py` refuses a task whose upstream tree tracks a
+path under such a name.
+
+| Stack | Protected regexes (besides the stack's trusted and test paths, which are restored) | Writable by the build user |
+|---|---|---|
+| EDK II | `edksetup.sh`, `*.dsc`, `*.dec`, `*.fdf`, `*.mk`, Makefiles, `.pytool/`, `*.ci.yaml` | `Build/`, `Conf/.cache`, `Conf/BuildEnv.sh`, `Conf/.AutoGenIdFile.txt` |
+| coreboot | Makefiles, `*.mk`, `site-local/`, source files under `util/testing/` and `util/crossgcc/`, Kconfig, `configs/` | `build/` |
+| U-Boot | Makefiles, `*.mk`, source files under `scripts/` and `arch/sandbox/`, Kconfig, `configs/` | `build/` (out-of-tree, `make O=/app/build`) |
+| Zephyr | `CMakeLists.txt`, `*.cmake`, `cmake/`, `share/`, Kconfig, `*defconfig*`, `west.yml`, `module.yml`, source files under `boards/native/`, `soc/native/`, `arch/posix/`, `drivers/console/`, `lib/os/printk*` | `build/` (twister `--outdir`), `.cache/` |
+
+Stack details. EDK II: the verifier, as root, builds `BaseTools/Source/C` from the restored BaseTools with a
+cleared environment and sources the protected `edksetup.sh` to write `Conf/`, so `BaseTools/` and `Conf/` are
+root-owned; only the four paths above are handed to `fwbuild`, and the GoogleTest binaries run one at a time (each
+call ends with the kill loop). U-Boot: ignored files in the tree are removed with `git clean -fdX` first (an honest
+in-tree build leaves hundreds), then it is built out of tree so the source tree stays read-only. Zephyr: twister
+builds and runs each test in one process, so the executables cannot be fixed between the two phases (`--build-only`
+followed by `--test-only` does not produce `zephyr.exe`); afterwards every `zephyr.exe` must still be an ELF file.
+coreboot and U-Boot record the sha of the test executable right after the build and check it before every run.
+
+Narrow spots, deliberate: `scripts/` and `arch/sandbox/` in U-Boot and the Zephyr native-board directories are
+protected only for source-like files, because the helper refuses a tracked symlinked directory under a protected
+pattern (`arch/sandbox/dts/include/dt-bindings`); a host tool built from such a directory runs as `fwbuild` and can
+no longer write tests, `/tests` or `/logs`. Build-time scripts that are not protected (coreboot
+`util/genbuild_h/genbuild_h.sh`, U-Boot `tools/binman/binman`) run as `fwbuild` and get "Permission denied" on the
+tests (live attack scripts in the PR description; the result is reward 0.0 at stage `graded`, tests unchanged). EDK II
+and Zephyr have no unprotected path that executes repository code during the build. Still open: a compiled
+executable that forges its own verdict (the build step's output) and root-phase tampering, as above.
