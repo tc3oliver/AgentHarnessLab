@@ -6,7 +6,7 @@ splits. Writes results.jsonl rows (`task_id`, `attempt`, `outcome`, `reward`) th
 reads. A rollout the server could not grade is `infra_error` and does not count.
 
 Rows carry `engine` (ROLLOUT_LLM_URL) and `duration_s`. Resuming skips graded (task, attempt) pairs and runs `infra_error` pairs again.
-Environment: SCREEN_MODEL (the served model or LoRA module to screen, default the base model).
+Environment: SCREEN_MODEL (the served model or LoRA module to screen, default the base model); SCREEN_TEMPERATURE and SCREEN_TOP_K (sampling, default 1.0 and -1).
 `--harness NAME` (default Pi) screens another harness, for example `opencode-v2` against an OpenEnv server and a staged directory of that
 harness; its rows then carry `harness`, and its agent timeout and step limit come from `HARNESS_AGENT_TIMEOUT_SEC` /
 `HARNESS_AGENT_STEP_LIMIT` (`name=value`) if they name it. Pi rows are unchanged.
@@ -33,6 +33,16 @@ ENGINE = os.environ["ROLLOUT_LLM_URL"]
 MODEL = (
     os.environ.get("SCREEN_MODEL") or RUN.model
 )  # S3c screens the reference policy: SCREEN_MODEL=pi-adapted (a module the engine serves)
+
+
+def screen_sampling(environ) -> dict:
+    """The sampling a screen sends. Run 1's (T 1.0, top_p 1, top_k off) unless SCREEN_TEMPERATURE / SCREEN_TOP_K are set (a run with another
+    harness' evaluation sampling, for example T 0.8 and top_k 20 for OpenCode); the rows say what was sent."""
+    return {
+        "temperature": float(environ.get("SCREEN_TEMPERATURE") or RUN.temperature),
+        "top_p": 1.0,
+        "top_k": int(environ.get("SCREEN_TOP_K") or -1),
+    }
 
 
 def take_option(argv: list[str], name: str) -> tuple[list[str], str | None]:
@@ -92,7 +102,7 @@ def main() -> None:
     ) | ({"purpose": purpose} if purpose != "eval" else {})  # a train-purpose screen says so in every row
     # Every field explicit: the model's generation_config.json has top_k 20 and top_p 0.95, which vLLM fills in when a request omits them. A train-purpose
     # screen sends exactly what the trainer's session does (TRL's `training_sampling`: no omitted field, repetition_penalty 1.0); the eval override takes three fields.
-    sampling = {"temperature": RUN.temperature, "top_p": 1.0, "top_k": -1}
+    sampling = screen_sampling(os.environ)
     if purpose == "train":
         sampling["repetition_penalty"] = 1.0
         limits = {**limits, "sampling": sampling}  # the row says what was sent
