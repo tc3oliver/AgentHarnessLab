@@ -5,7 +5,7 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
-## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175; written before it runs)
+## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175, raised to 185 after pilot 1; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
 
@@ -41,29 +41,41 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 
 **(f) Gates and stop rules.** Each gate below that fails stops the run there; the lead reports and asks.
 1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
-2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more.
-3. **Collection.** Collection stops at 7 GPU-hours (estimate: about 240 trials, about 3.5 per task) or when every task has 4 attempts.
+2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more (superseded by the pilot 1 note below).
+   **Pilot 1 result and second pilot (2026-12-18, owner's decision after the gate failed).**
+   - Pilot 1 solved 3 of 12, below the gate of 4. Two settings drove this: the seam's default limit of 64 model calls per rollout, which 8 of the 9 failures used up (one of them rejected for low trajectory coverage at 64 calls); and the 32,768-token length limit, which one of the 3 solved trajectories exceeds (44,812 tokens), so only 2 of 12 were usable.
+   - On the owner's decision, two collection settings change. The model call limit is raised to **100**, the turn budget of the Pi runs. The trajectory length limit of (b) 4 is raised to **49,152 tokens**, but only if a one-step training smoke on a trajectory of that length fits in GPU memory; otherwise it stays at 32,768. The smoke runs alongside pilot 2 (see (g)); pilot 2's usable count is read only after the smoke has fixed the length limit.
+   - **Pilot 2** runs 12 tasks with these settings, one attempt each. The tasks are the first 12 by task id of the 26 mid-band tasks that pilot 1 did not use, chosen before any rollout of pilot 2.
+   - The gate is at least 4 of 12 solved **and** at least 4 of 12 usable, where usable means solved, single-rooted and within the length limit. At about 180 collection trials (longer rollouts at 100 calls, within the same 7 GPU-hours), a usable rate of one third reaches the floor of 60. If the gate fails, RQ2 stops; the lead reports and the owner decides whether to continue.
+   - Pilot 2's rollouts count as collection data. Pilot 1's rollouts, made under the 64-call limit, are not used.
+   - No third pilot.
+3. **Collection.** Collection stops at 7 GPU-hours (estimate after pilot 1: about 180 trials at the 100-call limit, about 2.6 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
 5. **Training.** The stop rules of Amendment 20 (c).
 6. **Merge smoke.** As in (c).
 7. **Evaluation.** The stop rules of Amendment 22 (e) per arm, for both harnesses.
 
-**(g) Budget.** About 150.3 GPU-hours were used before this amendment (Amendment 22 about 3.3). Estimates for this amendment:
+**(g) Budget.** About 150.3 GPU-hours were used before this amendment (Amendment 22 about 3.3). The amendment was written with a cap of 175 and a projection of 173.2 to 174.3. **Owner's decision (2026-12-18, after pilot 1): do not stop at the cap; optimise and use the GPUs in parallel. The cap of this amendment is raised from 175 to 185.** Current estimates:
 
 | Stage | GPU-hours (estimate) |
 | --- | --- |
-| Capture smoke | 0.2 |
-| Pilot | 0.4 |
+| Capture smoke (3 attempts) and pilot 1 | 0.6 (used) |
+| Pilot 2 | 0.5 |
+| Length smoke | 0.2 |
 | Collection | at most 7 |
-| Two trainings and their smokes | 3.3 to 4.4 (`q4-rft1` trained 147 rows in 1.77 h; `q4-oc1` on 60 to 100 rows about 0.7 to 1.2, `q4-joint1` on about 207 to 247 rows about 2.5 to 3.0) |
+| Two trainings and their smokes | 4.0 to 5.5 at up to 49,152 tokens (`q4-rft1` trained 147 rows of at most 32,768 tokens in 1.77 h) |
 | Merge smoke | 0.1 |
 | OpenCode evaluation, 3 arms | 5 (Amendment 22 measured 3.3 for 2 arms) |
 | Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
 
-The projected total is about 173.2 to 174.3, **inside the new cap of 175** by a small margin; the worst case above (at the 5-hour wall limits of the evaluations) is not inside it. Before every stage the lead projects the total. If the projection is above 175, that stage does not start and the lead asks the owner. Pi A is the last stage, so it is the one most likely dropped.
+The projected total is about 174.6 to 176.1, **inside the cap of 185**. Before every stage the lead projects the total; if the projection is above 185, that stage does not start and the lead reports. Stages that do not depend on each other run at the same time:
+- The length smoke runs on a third, shared GPU next to other resident services (at least 20 GB kept free; ours stopped if their load starts or free memory drops below 10 GB), while pilot 2 runs on the two experiment GPUs. Pilot 2's usable count is read only after the smoke has fixed the length limit.
+- The two trainings run at the same time, one per experiment GPU.
+- The OpenCode and Pi evaluations share the two experiment GPUs and the shared GPU where memory allows.
 
 **(h) Confounds and not claimed.**
 - `q4-joint1` sees more optimiser steps and more data than either single adapter.
+- Collection caps a rollout at 100 model calls and uses the seam's other settings; the OpenCode evaluation has no call limit. The training data therefore favours trajectories that finish within 100 calls, while evaluated OpenCode runs can be longer.
 - The OpenCode training data is sampled at T 0.8, top_p 1.0, top_k -1, because the training seam requires the full vocabulary. The evaluations use top_k 20, so the adapters are trained on slightly broader samples than they are evaluated on.
 - `q4-merge1` is rank 64 and `q4-joint1` rank 32, so their capacity differs; the 0.5 / 0.5 weights also halve each component's delta.
 - Every engine in this amendment runs with `--max-lora-rank 64` to load the merged module, unlike the rank-32 setting of the earlier runs. This changes the engines' memory and speed, not the arithmetic of a rank-32 adapter.
