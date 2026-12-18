@@ -98,6 +98,8 @@ def check_link_line(
     """Return (problems, object files). `own_dir` is the target's `<name>.p` dir relative to the build dir."""
     problems: list[str] = []
     objects: list[Path] = []
+    build_dirs: list[Path] = []
+    names: list[str] = []
     tokens = shlex.split(line)
     if not tokens or not COMPILER.match(tokens[0]):
         return [f"link command does not start with a known compiler: {tokens[:1]}"], objects
@@ -111,8 +113,11 @@ def check_link_line(
             d = tok[2:]
             if not (d.startswith(SYSTEM_LIB_DIRS) or not Path(d).is_absolute()):
                 problems.append(f"library directory outside the build and system dirs: {d}")
+            elif not Path(d).is_absolute():
+                build_dirs.append(build / d)
         elif SAFE_FLAG.match(tok) or SAFE_WL.match(tok):
-            continue
+            if tok.startswith("-l"):
+                names.append(tok[2:])
         elif tok.startswith("-"):
             problems.append(f"unknown link flag {tok}")
         elif tok.endswith(".o"):
@@ -132,6 +137,11 @@ def check_link_line(
                     problems.append(f"build library defines main: {tok}")
         else:
             problems.append(f"unknown link input {tok}")
+    for name in names:  # -l<name> found in a build -L<dir> is a build library too
+        for d in build_dirs:
+            for cand in (d / f"lib{name}.a", *sorted(d.glob(f"lib{name}.so*"))):
+                if cand.is_file() and nm_main(cand):
+                    problems.append(f"build library defines main: {cand.name}")
     return problems, objects
 
 

@@ -52,7 +52,15 @@ run anything. A protected path that was modified, added, deleted, replaced by a 
 given another mode, unless the gold patch itself modifies it, gives reward 0.0 with stage `tampered`;
 `details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
 under the test paths are restored and not compared. A `config.json` without the `protected` section gives
-stage `config_error`. Residual risk: as root the agent could build a new root commit that reproduces every pinned blob and also
+stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
+targets, agent code linked into a test): it can rewrite files or forge output, and this is not prevented.
+It is mitigated, not closed: the verifier kills every process left in the container (Harbor 0.27.0 does not
+clean up before it runs the verifier), takes a raw-hash snapshot of the restored test paths and the protected
+files right after restoring the tests, repeats it after the build, after the test run and after the F2P run,
+and gives reward 0.0 with stage `tampered` and the paths if anything differs; it also fails closed if
+`build/` cannot be removed before configuring. Output forged without touching those files (agent code that
+prints a pass) is left to the trajectory audit.
+Residual risk: as root the agent could build a new root commit that reproduces every pinned blob and also
 holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
 refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
 the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.

@@ -201,3 +201,42 @@ def test_forged_root_commit_that_reproduces_every_pinned_blob_is_documented_resi
     app, _, cfg = make_image(tmp_path)
     forged = forge_root_commit(app, {"site-local/Makefile.mk": "x\n"})  # new file, pinned blobs intact
     assert check(app, forged, cfg) == []  # accepted: only a root-level forgery of image-added files gets here
+
+
+def test_a_build_step_that_rewrites_a_restored_test_or_protected_file_is_found(tmp_path):
+    app, _, cfg = make_image(tmp_path)
+    watch = [re.compile(r"^test/"), *(re.compile(p) for p in cfg["patterns"])]
+    before = protected.tree_state(app, watch)
+    assert protected.changed(before, protected.tree_state(app, watch)) == []
+    (app / "build").mkdir()
+    (app / "build/out.o").write_text("generated\n")  # build output is not watched
+    (app / "test/a.cpp").write_text("TEST(A, B) {}\n")  # a generator script gutting a restored test
+    (app / "Makefile").write_text("evil:\n")
+    (app / "test/new.cpp").write_text("added\n")
+    assert protected.changed(before, protected.tree_state(app, watch)) == [
+        "Makefile",
+        "test/a.cpp",
+        "test/new.cpp",
+    ]
+
+
+def test_strays_are_every_process_except_the_kept_and_kernel_threads(tmp_path):
+    for pid, cmd in {1: "init", 7: "verifier", 8: "sleep", 9: "", 10: "bash"}.items():
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes(cmd.encode())
+        (d / "status").write_text(f"Name: x\nPPid: {1 if pid == 7 else 7}\n")
+    (tmp_path / "self").mkdir()
+    assert protected.find_strays(tmp_path, {1, 7}) == [8, 10]  # 9 has no command line: a kernel thread
+    assert protected.ancestors(tmp_path, 8) == {8, 7, 1}
+
+
+def test_a_real_background_process_is_found_as_a_stray_but_the_caller_is_not(tmp_path):
+    child = subprocess.Popen(["sleep", "60"])  # noqa: S607
+    try:
+        keep = protected.ancestors(Path("/proc"), os.getpid())
+        assert child.pid in protected.find_strays(Path("/proc"), keep)
+        assert os.getpid() not in protected.find_strays(Path("/proc"), keep)
+    finally:
+        child.kill()
+        child.wait()

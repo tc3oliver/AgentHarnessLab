@@ -47,6 +47,7 @@ try:
     base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
 except OSError:
     base_ref = ""
+protected.kill_strays()  # background processes of the agent must not outlive its session
 if "protected" not in CONFIG:
     finish(0.0, "config_error", error="config.json has no protected section")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
@@ -65,18 +66,32 @@ with tarfile.open("/tests/base_tests.tar.gz") as pristine:
 if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
-run("rm -rf build", 120)
+# Repo code runs during the build and the test run (generator scripts, custom targets, linked agent code).
+# The restored tests and the protected files must come out of both steps exactly as they went in.
+watch = test_re + [re.compile(p) for p in CONFIG["protected"]["patterns"]]
+before = protected.tree_state(APP, watch)
+
+
+def integrity(step: str) -> None:
+    if moved := protected.changed(before, protected.tree_state(APP, watch)):
+        finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
+
+
+if run("rm -rf build", 120).returncode != 0 or (APP / "build").exists():
+    finish(0.0, "tampered", error="the build dir could not be removed")
 setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
 if (r := run(setup, 600)).returncode != 0:
     finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
 if (r := run("ninja -C build", 1500)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
+integrity("build")
 
 env_cmd = (
     "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
     "meson test -C build --no-rebuild --num-processes 1'"
 )
 run(env_cmd, 1500)
+integrity("test run")
 results: dict[str, dict[str, object]] = {}
 log = APP / "build/meson-logs/testlog.json"
 if log.exists():
@@ -144,5 +159,6 @@ for spec in CONFIG["fail_to_pass"]:
     if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout:
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = (proc.stdout + proc.stderr)[-600:]
+integrity("fail-to-pass run")
 solved = not p2p_bad and not f2p_bad
 finish(1.0 if solved else 0.0, "graded", fail_to_pass_failed=f2p_bad, pass_to_pass_failed=p2p_bad)

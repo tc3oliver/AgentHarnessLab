@@ -145,3 +145,13 @@ def test_sources_ok_needs_test_sources_or_test_meson_file():
     assert not audit.sources_ok(t, APP, TEST_RE)
     t["defined_in"] = "/app/test/meson.build"
     assert audit.sources_ok(t, APP, TEST_RE)
+
+
+def test_build_library_linked_by_name_from_a_build_dir_defining_main_is_refused(tmp_path):
+    (tmp_path / "libs").mkdir()
+    (tmp_path / "libs/libfake.a").write_text("x")
+    line = GOOD + " -Llibs -lfake"
+    problems, _ = audit.check_link_line(line, tmp_path, OWN, lambda p: p.name == "libfake.a")
+    assert problems == ["build library defines main: libfake.a"]
+    problems, _ = audit.check_link_line(line, tmp_path, OWN, no_main)
+    assert problems == []

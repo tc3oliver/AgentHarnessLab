@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import signal
 import stat
 import subprocess
 from pathlib import Path
@@ -177,3 +178,75 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
         if rel not in seen or _symlink_parent(app, rel):
             bad.add(rel)
     return sorted(bad)
+
+
+def tree_state(app: Path, regexes: list[re.Pattern[str]]) -> dict[str, list[str]]:
+    """{path: [mode, blob_sha]} of every file (symlinks hashed, never followed) whose path matches a regex.
+    The verifier takes it right after restoring the tests and again after the build and the test run: a
+    build or test step that rewrites a restored test (a generator script, a custom target) shows up."""
+    state: dict[str, list[str]] = {}
+    for root, dirs, files in os.walk(app, followlinks=False):
+        rel_root = Path(root).relative_to(app).as_posix()
+        if rel_root == ".":
+            dirs[:] = [d for d in dirs if d not in SKIP_TOP]
+            rel_root = ""
+        for name in [*files, *(d for d in dirs if (Path(root) / d).is_symlink())]:
+            rel = f"{rel_root}/{name}".lstrip("/")
+            if any(r.search(rel) for r in regexes):
+                path = Path(root) / name
+                state[rel] = [_mode(path), blob_sha(path)]
+    return state
+
+
+def changed(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[str]:
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+
+
+def find_strays(proc_root: Path, keep: set[int]) -> list[int]:
+    """Process ids under `proc_root` (/proc) that are not in `keep` and not kernel threads."""
+    pids = []
+    for entry in proc_root.iterdir():
+        if entry.name.isdigit() and int(entry.name) not in keep:
+            try:
+                if (entry / "cmdline").read_bytes():  # kernel threads have an empty command line
+                    pids.append(int(entry.name))
+            except OSError:
+                continue
+    return sorted(pids)
+
+
+def ancestors(proc_root: Path, pid: int) -> set[int]:
+    chain = {pid}
+    while pid > 1:
+        try:
+            line = next(
+                ln
+                for ln in (proc_root / str(pid) / "status").read_text().splitlines()
+                if ln.startswith("PPid:")
+            )
+        except (OSError, StopIteration):
+            break
+        pid = int(line.split()[1])
+        chain.add(pid)
+    return chain
+
+
+def kill_strays(proc_root: Path = Path("/proc")) -> list[int]:
+    """Kill every process left in the container except the verifier, its ancestors and pid 1 (a background
+    process of the agent could otherwise rewrite files or the reward while the verifier runs). Only runs
+    inside a container, never on a host."""
+    if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
+        return []
+    keep = ancestors(proc_root, os.getpid()) | {1}
+    killed = []
+    for _ in range(3):  # a killed process can have started children
+        victims = find_strays(proc_root, keep)
+        if not victims:
+            break
+        for pid in victims:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed.append(pid)
+            except OSError:
+                continue
+    return killed
