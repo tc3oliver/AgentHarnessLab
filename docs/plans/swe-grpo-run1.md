@@ -49,6 +49,12 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
    - The gate is at least 4 of 12 solved **and** at least 4 of 12 usable, where usable means solved, single-rooted and within the length limit. At about 180 collection trials (longer rollouts at 100 calls, within the same 7 GPU-hours), a usable rate of one third reaches the floor of 60. If the gate fails, RQ2 stops; the lead reports and the owner decides whether to continue.
    - Pilot 2's rollouts count as collection data. Pilot 1's rollouts, made under the 64-call limit, are not used.
    - No third pilot.
+   **Pilot 2 result and the length limit (2026-12-18, decided after pilot 2's lengths were seen).**
+   - Pilot 2 solved 6 of 12, so the solve half of the gate passes. One solved trajectory has 2 agent roots and is excluded. The other five are 30k, 53k, 54k, 62k and 84k tokens, so only 1 fits under 49,152 and the usable half fails at the planned limit.
+   - Under the owner's instruction not to stop at limits that a setting can fix, the lead ran two one-step training smokes on real trajectories, one per GPU at the same time. At 62,099 tokens the peak was 203.7 GB. At 83,951 tokens the peak was 245.2 GB, out of 262 GB. Both passed the smoke checks. At 84k, a MIOpen convolution kernel reported a work size above its limit and fell back without failing.
+   - **The length limit of (b) 4 is set to 84,000 tokens.** That is the longest length shown to fit, and it was chosen after seeing pilot 2's lengths. Under it pilot 2 has 5 usable trajectories, so the gate passes (at least 4 solved and at least 4 usable).
+   - Training time grows with length. The 84k step took about 400 s including load. The estimate in (g) is therefore replaced: `q4-oc1` about 3 to 6 GPU-hours and `q4-joint1` about 4 to 8, which puts the projected total above 185. Under the owner's decision the lead re-projects before each stage and records any overrun here, without stopping.
+   - Confound added to (h): the OpenCode data is much longer than the Pi data (32,768-token limit), so `q4-oc1` and `q4-joint1` train on longer sequences. This is reported.
 3. **Collection.** Collection stops at 7 GPU-hours (estimate after pilot 1: about 180 trials at the 100-call limit, about 2.6 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
 5. **Training.** The stop rules of Amendment 20 (c).
