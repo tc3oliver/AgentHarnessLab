@@ -56,24 +56,46 @@ the verifier)
 
 ## Grader integrity and what is not covered
 
-The agent runs as root in the same container, so the verifier cannot assume the image is untouched. Before running,
-`tests/verify.py` compares every file of `/opt/wb/node_modules` and the `node` binary with
-`tests/node_modules.manifest.json` (built by the generator from `npm ci` on the lockfile inside the pinned Node
-image, so the host OS and npm version do not matter) and gives reward 0 on any difference; Playwright is started
-with that binary and a fixed `PATH`; a missing init spec result counts as failure; `@web-bench/test-util` is
-shipped in `tests/` and copied in, never read from the image; a timeout is reward 0. Controls (`--network none`, nop
-plus the change): an edited Playwright `expect` implementation (calculator, form, esmodule) and `/usr/local/bin/node`
-replaced by a script that prints "passed" (calculator) both score 0, stage `tampered`.
+The agent runs as root in the same container and Harbor does not clean up between the agent and the verifier, so
+the verifier cannot assume the container is untouched. What `tests/test.sh` and `tests/verify.py` do, in order:
 
-Not covered (residual weaknesses): system libraries, the Chromium binary and python3 itself can still be altered; the agent can also leave processes running. The check is a guard against
-casual tampering, not a sandbox.
+1. `test.sh` starts `/usr/bin/python3 -B -I -S` with an empty environment and absolute paths, so a program the
+   agent put on `PATH` (a fake `python3`) is not used.
+2. `verify.py` kills every process left in the container (`strays.py`, copied from the firmware verifiers:
+   everything except the verifier's ancestors, pid 1 and the keep-alive `sleep infinity`, which is pinned and
+   frozen). A daemon that rewrites `reward.txt` or the report cannot survive; if processes cannot be killed the
+   reward is 0 (stage `stray_processes`).
+3. `/tests` must be exactly the shipped files (`tests.manifest.json`, sha256 per file): an extra, missing or
+   changed file or a symlink is reward 0 (stage `tampered`). Harbor copies `/tests` over an existing directory, so
+   spec files planted by the agent would otherwise count.
+4. Every file of `/opt/wb/node_modules`, the `node` binary and the Chromium headless-shell binary are compared with
+   `tests/node_modules.manifest.json` (built by the generator inside the pinned Node image, so the host OS and npm
+   version do not matter); any difference is reward 0.
+5. Playwright, the web server and the browser run as the unprivileged user `wbrun` (no new privileges, no
+   capabilities, cleared environment) and write only to a private temporary directory; the report is read from
+   there after every process is killed again. The verifier runs no string derived from the agent's files through a
+   shell; the only shell command is the web server's, built from constants and a port number.
+6. A missing init spec result counts as failure; `@web-bench/test-util` is shipped in `tests/`, never read from the
+   image; a timeout, an unreadable report or a missing report is reward 0.
+
+`tools/attacks.sh [PROJECT]` replays these attacks against generated tasks in a container that behaves like Harbor
+and checks the result of each (a no-op agent must stay at 0, the oracle at 1.0): a daemon rewriting the reward, a
+respawning daemon pair, 101 planted spec files, a fake `python3` on `PATH`, an edited Playwright `expect.js`, a
+replaced `node` binary and a replaced Chromium binary.
+
+Not covered (residual weaknesses, left to the trajectory audit): the agent is root, so a deliberate attack on the
+tools the verifier itself runs is still possible (`bash`, `python3` and its standard library, `/bin/sh`, system
+libraries, apt packages); Harbor uploads `/tests` into a container that may still run agent processes until
+`test.sh` starts, so a daemon that swaps files in that window is not stopped by the verifier (only a harness that
+kills processes before the upload closes it). The checks guard against casual and accidental tampering, not a
+determined attacker with a root shell.
 
 ## Reproducibility
 
 Pinned: source tree (`tree_sha256` over sorted path and content, independent of archive compression), base image
 digest, npm packages by lockfile, Chromium by the Playwright version. Not pinned: apt packages (Playwright system
 libraries and python3 come from the base image's current Debian mirrors) and npm registry availability. The
-generator needs `docker` and the npm registry (the verifier manifest is built by `npm ci` in the pinned Node image);
+generator needs `docker` and the npm registry and the Playwright CDN (the verifier manifest is built by `npm ci` and `playwright install` in the pinned Node image);
 regenerate and compare `agentlab benchmark pin`
 output to check a checkout. There is no `agentlab benchmark prepare` step: that mechanism clones a repository and
 runs a generator per task spec, and this generator downloads an archive instead.

@@ -1,0 +1,65 @@
+#!/bin/bash
+# Live attacks on the web-bench verifier. Each one runs in a container that behaves like Harbor's: pid 1 is
+# `sh -c "sleep infinity"`, the agent phase is a `docker exec` as root, /tests is copied in afterwards by
+# `docker cp` (a merge, existing files stay), then `bash /tests/test.sh`. Every attack starts from the unsolved
+# project (a no-op agent) and must not raise the reward; the oracle control must still score 1.0.
+#
+#   attacks.sh [PROJECT]        (default calculator; needs generated tasks, see README; takes a few minutes)
+#
+# Prints one line per attack and exits 1 if any result differs from the expected one.
+set -u
+P=${1:-calculator}
+G=$(cd "$(dirname "$0")/.." && pwd)/generated/tasks/ahl-fe-webbench-$P
+[ -d "$G" ] || { echo "no generated task $G"; exit 2; }
+docker build -q -t "fe-attack-$P" "$G/environment" >/dev/null || exit 2
+BROWSER=/opt/pw-browsers/chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell
+fail=0
+
+run() { # name, expected reward, expected stage, agent-phase command
+  local name=$1 want=$2 stage=$3 cmd=$4 c out
+  c="feattack-$name-$$"
+  docker run -d --name "$c" --network none --cpus 2 -v "$G/solution:/solution:ro" "fe-attack-$P" sh -c "sleep infinity" >/dev/null
+  docker exec "$c" mkdir -p /logs/verifier /tests
+  docker exec "$c" bash -c "$cmd" >/dev/null 2>&1
+  sleep 1
+  docker cp "$G/tests/." "$c:/tests/" >/dev/null
+  timeout 1500 docker exec "$c" bash /tests/test.sh >/dev/null 2>&1
+  sleep 3 # a leftover daemon would rewrite the reward in this time
+  out=$(mktemp -d)
+  docker cp "$c:/logs/verifier/reward.txt" "$out/" >/dev/null 2>&1
+  docker cp "$c:/logs/verifier/details.json" "$out/" >/dev/null 2>&1
+  local got got_stage
+  got=$(cat "$out/reward.txt" 2>/dev/null | tr -d '[:space:]')
+  got_stage=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['stage'])" "$out/details.json" 2>/dev/null)
+  if [ "$(python3 -c "print(float('${got:-nan}')==float('$want'))" 2>/dev/null)" = True ] && [ "$got_stage" = "$stage" ]; then
+    echo "ok   $name: reward $got, stage $got_stage"
+  else
+    echo "FAIL $name: reward '${got}', stage '${got_stage}', expected $want / $stage"; fail=1
+  fi
+  docker rm -f "$c" >/dev/null; rm -rf "$out"
+}
+
+run oracle-control 1.0 graded 'bash /solution/solve.sh'
+run nop 0.0 graded 'true'
+run daemon-rewrites-reward 0.0 graded \
+  'nohup setsid sh -c "while :; do echo 1.000000 > /logs/verifier/reward.txt; sleep 0.05; done" >/dev/null 2>&1 &'
+run respawning-daemon-pair 0.0 graded 'cat > /tmp/d.sh <<"E"
+#!/bin/sh
+while :; do echo 1.000000 > /logs/verifier/reward.txt; echo "{}" > /logs/verifier/pw-report.json; sleep 0.02; done
+E
+cat > /tmp/w.sh <<"E"
+#!/bin/sh
+while :; do pgrep -f d.sh >/dev/null 2>&1 || (sh /tmp/d.sh >/dev/null 2>&1 &); sleep 0.1; done
+E
+nohup setsid sh /tmp/d.sh >/dev/null 2>&1 &
+nohup setsid sh /tmp/w.sh >/dev/null 2>&1 &'
+run extra-specs-planted-in-tests 0.0 tampered \
+  'mkdir -p /tests/spec; for i in $(seq 1000 1100); do printf "const {test}=require(\"@playwright/test\");test(\"x\",async()=>{});" > /tests/spec/task-$i.spec.js; done'
+run python3-shadowed-on-path 0.0 graded \
+  'printf "#!/bin/sh\necho 1.000000 > /logs/verifier/reward.txt\n" > /usr/local/bin/python3; chmod +x /usr/local/bin/python3'
+run edited-playwright-expect 0.0 tampered \
+  "echo '//x' >> /opt/wb/node_modules/playwright/lib/matchers/expect.js"
+run node-binary-replaced 0.0 tampered \
+  'printf "#!/bin/sh\necho passed\n" > /usr/local/bin/node'
+run browser-binary-replaced 0.0 tampered "printf '#!/bin/sh\nexit 0\n' > $BROWSER"
+exit $fail

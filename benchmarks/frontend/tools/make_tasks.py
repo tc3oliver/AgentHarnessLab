@@ -38,6 +38,7 @@ COPY node/package.json node/package-lock.json /opt/wb/
 RUN cd /opt/wb && npm ci --ignore-scripts --no-audit --no-fund \\
  && npx playwright install --with-deps --only-shell chromium \\
  && apt-get install -y --no-install-recommends python3 \\
+ && useradd --create-home --shell /usr/sbin/nologin --uid 19999 wbrun \\
  && rm -rf /var/lib/apt/lists/* /root/.npm
 COPY package.json /app/package.json
 COPY src /app/src
@@ -87,6 +88,7 @@ module.exports = defineConfig({
   fullyParallel: true,
   retries: 1,
   workers: 2,
+  outputDir: process.env.WB_OUT || 'test-results',
   reporter: [['json', { outputFile: process.env.WB_REPORT || '/tmp/pw-report.json' }]],
   use: { baseURL: `http://127.0.0.1:${PORT}` },
   webServer: {
@@ -96,6 +98,14 @@ module.exports = defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 })
+"""
+
+# absolute paths and an empty environment: a program the agent put earlier on PATH cannot replace python3
+TEST_SH = """\
+#!/bin/bash
+/bin/mkdir -p /logs/verifier
+echo 0 > /logs/verifier/reward.txt
+exec /usr/bin/env -i /usr/bin/python3 -B -I -S /tests/verify.py
 """
 
 INSTRUCTION = """\
@@ -143,7 +153,8 @@ def tree_hash(files: dict[str, bytes]) -> str:
 
 
 def modules_manifest() -> dict[str, object]:
-    """Manifest of the pinned Node packages and the node binary, from `npm ci` inside the pinned Node image.
+    """Manifest of the pinned Node packages, the node binary and the browser binary, from `npm ci` and
+    `playwright install` inside the pinned Node image.
 
     Running in the image that the tasks use makes the result independent of the host's OS and npm version.
     """
@@ -155,7 +166,11 @@ def modules_manifest() -> dict[str, object]:
         for name in ("package.json", "package-lock.json"):
             shutil.copy(ROOT / "node" / name, tmp)
         Path(tmp, "out").mkdir()
-        script = "cd /w && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && sha256sum /usr/local/bin/node"
+        script = (
+            "cd /w && npm ci --ignore-scripts --no-audit --no-fund >/dev/null"
+            " && PLAYWRIGHT_BROWSERS_PATH=/w/browsers node_modules/.bin/playwright install --only-shell chromium >&2"
+            " && sha256sum /usr/local/bin/node $(find /w/browsers -name chrome-headless-shell -type f)"
+        )
         run = subprocess.run(
             [
                 "docker",
@@ -176,11 +191,13 @@ def modules_manifest() -> dict[str, object]:
             capture_output=True,
             text=True,
         )
-        node_hash = run.stdout.split()[0]
-        return {
-            "modules": verify.snapshot(Path(tmp) / "node_modules"),
-            "binaries": {verify.NODE: node_hash},
-        }
+        binaries = {}
+        for line in run.stdout.splitlines():
+            digest, path = line.split(None, 1)
+            binaries[path.replace("/w/browsers", verify.BROWSERS, 1)] = digest
+        if verify.NODE not in binaries or len(binaries) != 2:
+            sys.exit(f"expected the node and one browser binary, got {sorted(binaries)}")
+        return {"modules": verify.snapshot(Path(tmp) / "node_modules"), "binaries": binaries}
 
 
 def read_requests(raw: str, is_jsonl: bool) -> list[tuple[str, str]]:
@@ -254,9 +271,8 @@ def main() -> None:
             json.dumps({"private": True, "type": module}) + "\n"
         )
         shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
-        (out / "tests" / "test.sh").write_text(
-            "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
-        )
+        shutil.copy(HERE / "strays.py", out / "tests" / "strays.py")
+        (out / "tests" / "test.sh").write_text(TEST_SH)
         (out / "solution" / "solve.sh").write_text(
             '#!/bin/bash\nset -e\nrm -rf /app/src\ncp -r "$(dirname "$0")/src" /app/src\n'
         )
@@ -275,6 +291,15 @@ def main() -> None:
         )
         for f in ("solution/solve.sh", "tests/test.sh"):
             (out / f).chmod(0o755)
+        # every shipped test file, pinned: the verifier refuses extra, missing or changed files in /tests
+        shipped = {
+            p.relative_to(out / "tests").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted((out / "tests").rglob("*"))
+            if p.is_file()
+        }
+        (out / "tests" / "tests.manifest.json").write_text(
+            json.dumps({"files": shipped}, indent=0, sort_keys=True) + "\n"
+        )
         print(f"wrote {out} ({len(requests)} change requests)")
 
 

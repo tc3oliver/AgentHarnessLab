@@ -21,6 +21,7 @@ def load(name: str):
 
 make_tasks = load("make_tasks")
 verify = load("verify")
+strays = load("strays")
 
 
 def test_requests_are_sorted_numerically_and_skip_init():
@@ -73,6 +74,16 @@ def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             }
         )
     )
+    shipped = {
+        p.relative_to(tests).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(tests.rglob("*"))
+        if p.is_file()
+    }
+    (tests / "tests.manifest.json").write_text(json.dumps({"files": shipped}))
+    (tmp_path / "app-src").mkdir()
+    monkeypatch.setattr(verify, "APP_SRC", tmp_path / "app-src")
+    monkeypatch.setattr(verify, "UNPRIVILEGED", False)
+    monkeypatch.setattr(verify, "KILL", lambda: None)
     monkeypatch.setattr(verify, "NODE", "/bin/sh")
     monkeypatch.setattr(verify, "MODULES", modules)
     monkeypatch.setattr(verify, "TESTS", tests)
@@ -230,3 +241,100 @@ def test_catalog_profiles_name_projects_that_the_generator_builds():
     assert entry.profiles["quick"] == ordered[::2]
     assert entry.profiles["smoke"] == ordered[::2][:2]
     assert {b.name for b in Catalog(ROOT / "benchmarks").expand("all")} >= {"web-bench"}
+
+
+def passing_report(container: Path) -> None:
+    fake_playwright(
+        container / "pw",
+        {f"{n}.spec.js": ["passed"] for n in ("init", "task-1", "task-2", "task-3", "task-4")},
+    )
+
+
+def stage(container: Path) -> str:
+    return json.loads((container / "out" / "details.json").read_text())["stage"]
+
+
+def test_an_extra_spec_planted_in_tests_is_refused(container: Path):
+    passing_report(container)
+    (container / "tests" / "spec" / "task-1000.spec.js").write_text("")
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "tampered"
+    details = json.loads((container / "out" / "details.json").read_text())
+    assert details["differences"] == ["extra spec/task-1000.spec.js"]
+
+
+def test_a_changed_or_removed_shipped_file_is_refused(container: Path):
+    passing_report(container)
+    (container / "tests" / "spec" / "task-1.spec.js").write_text("// changed")
+    (container / "tests" / "spec" / "task-2.spec.js").unlink()
+    verify.main()
+    details = json.loads((container / "out" / "details.json").read_text())
+    assert reward(container) == 0.0
+    assert details["differences"] == ["missing spec/task-2.spec.js", "changed spec/task-1.spec.js"]
+
+
+def test_a_symlink_in_tests_is_refused(container: Path):
+    passing_report(container)
+    (container / "tests" / "spec" / "task-1.spec.js").unlink()
+    (container / "tests" / "spec" / "task-1.spec.js").symlink_to("/etc/hostname")
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "tampered"
+
+
+def test_a_planted_src_directory_in_tests_is_replaced_by_the_link(container: Path):
+    passing_report(container)
+    (container / "tests" / "src").mkdir()
+    (container / "tests" / "src" / "fake.js").write_text("")
+    verify.main()
+    assert (container / "tests" / "src").is_symlink() and reward(container) == 1.0
+
+
+def test_processes_are_killed_before_and_after_playwright_and_a_failure_is_a_zero(
+    container: Path, monkeypatch: pytest.MonkeyPatch
+):
+    calls: list[str] = []
+    monkeypatch.setattr(verify, "KILL", lambda: calls.append("kill"))
+    passing_report(container)
+    verify.main()
+    assert calls == ["kill", "kill"] and reward(container) == 1.0
+
+    def refuse() -> None:
+        raise RuntimeError("processes survive the kill loop")
+
+    monkeypatch.setattr(verify, "KILL", refuse)
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "stray_processes"
+
+
+def test_a_malformed_report_is_a_zero(container: Path):
+    (container / "pw").write_text('#!/bin/sh\necho \'{"suites": 5}\' > "$WB_REPORT"\n')
+    (container / "pw").chmod(0o755)
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "bad_report"
+
+
+def test_test_script_uses_absolute_paths_and_an_empty_environment():
+    lines = make_tasks.TEST_SH.splitlines()
+    assert lines[-1] == "exec /usr/bin/env -i /usr/bin/python3 -B -I -S /tests/verify.py"
+    assert lines[1].startswith("/bin/mkdir")
+
+
+def test_stray_killer_fails_closed_outside_a_container():
+    with pytest.raises(RuntimeError, match="not inside a container"):
+        strays.kill_strays()
+
+
+def test_strays_exclude_the_kept_and_find_a_real_background_process(monkeypatch: pytest.MonkeyPatch):
+    import os
+    import signal
+    import subprocess
+
+    child = subprocess.Popen(["/bin/sleep", "30"])
+    try:
+        keep = strays.ancestors(Path("/proc"), os.getpid())
+        found = strays.find_strays(Path("/proc"), keep)
+        assert child.pid in found and os.getpid() not in found
+        assert strays.kill_all(lambda: [p for p in strays.find_strays(Path("/proc"), keep) if p == child.pid])
+        assert child.wait(timeout=5) == -signal.SIGKILL
+    finally:
+        child.kill()
