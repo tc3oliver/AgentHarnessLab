@@ -19,8 +19,9 @@ symlinks, hashes the raw bytes itself and reads only object data from git, run w
 config disabled and the config keys that execute code overridden. Paths under the test paths (`exempt`)
 are restored by the verifier and are not compared.
 
-Residual risk: the agent is root in the same container. It could rewrite the image's git objects or
-BASE_REF_FILE (to another root commit) to change what image-added protected files are compared with, or
+Residual risk: the agent is root in the same container. It could build a new root commit that reproduces
+every pinned blob and also holds its own extra protected file, and point BASE_REF_FILE at it (a commit that
+misses a pinned blob is refused), or
 replace tools the verifier runs. That is a deliberate attack on the grader and is left to the
 trajectory audit.
 """
@@ -141,10 +142,14 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
         parents = _git(git_dir, "rev-list", "--parents", "-n", "1", base_ref).split()
         if len(parents) != 1:
             return ["<base ref is not the root image commit>"]
-        expected = {p: v for p, v in ls_tree(git_dir, base_ref).items() if guarded(p)}
+        image = ls_tree(git_dir, base_ref)
+        expected = {p: v for p, v in image.items() if guarded(p)}
+        pinned = {p: list(v) for p, v in protected.get("files", {}).items() if guarded(p)}
+        if any(image.get(p) != v for p, v in pinned.items()):
+            return ["<the image commit does not match the pinned files>"]
     except (RuntimeError, ValueError) as exc:  # cannot compare: refuse rather than assume nothing changed
         return [f"<cannot compare with the image state: {exc}>"]
-    expected.update({p: list(v) for p, v in protected.get("files", {}).items() if guarded(p)})  # pinned wins
+    expected.update(pinned)
 
     bad: set[str] = set()
     seen: set[str] = set()

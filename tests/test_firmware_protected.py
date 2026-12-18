@@ -178,3 +178,26 @@ def test_unreadable_repository_refuses(tmp_path):
     app, _, cfg = make_image(tmp_path)
     result = check(app, "0" * 40, cfg)
     assert result and result[0].startswith("<cannot compare")
+
+
+def forge_root_commit(app, extra):
+    """What an agent could do: a new parentless commit that holds its working tree, ref written to a file."""
+    for rel, text in extra.items():
+        (app / rel).parent.mkdir(parents=True, exist_ok=True)
+        (app / rel).write_text(text)
+    git(app, "checkout", "-q", "--orphan", "forged")
+    git(app, "add", "-A", "-f")
+    git(app, "commit", "-qm", "forged image state")
+    return git(app, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_forged_root_commit_that_misses_a_pinned_blob_is_refused(tmp_path):
+    app, _, cfg = make_image(tmp_path)
+    forged = forge_root_commit(app, {"meson.build": "evil\n", "site-local/Makefile.mk": "x\n"})
+    assert check(app, forged, cfg) == ["<the image commit does not match the pinned files>"]
+
+
+def test_forged_root_commit_that_reproduces_every_pinned_blob_is_documented_residual_risk(tmp_path):
+    app, _, cfg = make_image(tmp_path)
+    forged = forge_root_commit(app, {"site-local/Makefile.mk": "x\n"})  # new file, pinned blobs intact
+    assert check(app, forged, cfg) == []  # accepted: only a root-level forgery of image-added files gets here

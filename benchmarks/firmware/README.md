@@ -52,10 +52,10 @@ run anything. A protected path that was modified, added, deleted, replaced by a 
 given another mode, unless the gold patch itself modifies it, gives reward 0.0 with stage `tampered`;
 `details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
 under the test paths are restored and not compared. A `config.json` without the `protected` section gives
-stage `config_error`. Residual risk: as root the agent could rewrite the image's git objects or
-`/opt/fw-base-ref` (to another root commit) and so change what image-added protected files are compared
-with, or replace tools the verifier runs; read the trajectory of a solved task that touches `/opt`, `.git`
-or `/usr`.
+stage `config_error`. Residual risk: as root the agent could build a new root commit that reproduces every pinned blob and also
+holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
+refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
+the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.
 After building it also audits every executable whose result it trusts (the F2P executables and the test
 executables behind the P2P suites) with `tools/meson_audit.py`, using what meson and ninja report: exactly one
 target has the output name and that exact path is run; its sources are test files; its link line has only known
