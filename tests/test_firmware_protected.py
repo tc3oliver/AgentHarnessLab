@@ -1,7 +1,9 @@
 import importlib.util
 import os
+import pwd
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -12,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("protected", ROOT / "benchmarks/firmware/tools/protected.py")
 protected = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protected)
+
+spec2 = importlib.util.spec_from_file_location(
+    "meson_audit", ROOT / "benchmarks/firmware/tools/meson_audit.py"
+)
+audit = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(audit)
 
 GOLD = (
     "diff --git a/src/meson.build b/src/meson.build\n--- a/src/meson.build\n+++ b/src/meson.build\n"
@@ -300,18 +308,21 @@ def test_build_command_clears_the_environment_and_drops_privileges(monkeypatch):
     monkeypatch.setenv("CC", "gcc-15")
     monkeypatch.setenv("SECRET_TOKEN", "x")
     cmd = protected.build_command("ninja -C build && echo 'a b'")
-    assert cmd.startswith("setpriv --reuid=fwbuild --regid=fwbuild --init-groups env -i ")
+    assert cmd.startswith(
+        "setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --reuid=fwbuild --regid=fwbuild "
+        "--clear-groups env -i "
+    )
     assert "CC=gcc-15" in cmd and "HOME=/home/fwbuild" in cmd and "SECRET_TOKEN" not in cmd
     assert shlex.split(cmd)[-3:-1] == ["bash", "-c"]
     assert shlex.split(cmd)[-1] == "ninja -C build && echo 'a b'"
 
 
-def test_sandbox_is_root_owned_with_one_writable_build_dir(tmp_path):
+def test_sandbox_is_root_owned_with_one_writable_build_dir_and_clean_scratch_dirs(tmp_path):
     calls = []
 
     def run(cmd, _timeout):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 1 if "mkdir" in cmd else 0, "", "")
+        return subprocess.CompletedProcess(cmd, 1 if "mkdir" in cmd and "/home" not in cmd else 0, "", "")
 
     failed = protected.prepare_sandbox(tmp_path, run)
     assert failed == [f"mkdir {tmp_path}/build"]
@@ -319,8 +330,126 @@ def test_sandbox_is_root_owned_with_one_writable_build_dir(tmp_path):
         calls[0].startswith("chown -R root:root ") and "/tests" in calls[0] and "/logs/verifier" in calls[0]
     )
     assert calls[1].startswith("chmod -R u=rwX,go=rX ")
+    assert calls[2] == "find /tmp /var/tmp /dev/shm -mindepth 1 -delete"
+    assert "rm -rf /home/fwbuild" in calls and "mkdir -m 700 /home/fwbuild" in calls
     assert any(c.startswith("setfacl -R -b ") for c in calls)
-    assert calls[4] == f"chown fwbuild:fwbuild {tmp_path}/build"
+    assert f"chown fwbuild:fwbuild {tmp_path}/build" in calls
+
+
+def test_keepalive_is_only_the_real_sleep_child_of_a_sh_c_pid_1(tmp_path):
+    def proc(pid, cmd, ppid, exe):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes(cmd.replace(" ", "\0").encode() + b"\0")
+        (d / "status").write_text(f"Name: x\nPPid: {ppid}\n")
+        (d / "exe").symlink_to(exe)
+
+    proc(1, "sh -c sleep infinity", 0, "/usr/bin/dash")
+    (tmp_path / "1/cmdline").write_bytes(b"sh\0-c\0sleep infinity\0")
+    proc(7, "sleep infinity", 1, "/usr/bin/sleep")  # the keep-alive
+    proc(8, "sleep infinity", 1, "/usr/bin/python3")  # a daemon that only renamed itself
+    proc(9, "sleep infinity", 42, "/usr/bin/sleep")  # not a child of pid 1
+    proc(10, "sleep infinity", 1, "/usr/lib/cargo/bin/coreutils/sleep")  # where Ubuntu 26.04 keeps it
+    assert protected.keepalive(tmp_path) == {7, 10}
+
+
+def test_planted_setuid_binary_cannot_raise_privileges_under_build_command(tmp_path):
+    if os.geteuid() != 0:
+        pytest.skip("needs root to plant a setuid-root binary and to drop to the build user")
+    try:
+        pwd.getpwnam(protected.BUILD_USER)
+    except KeyError:
+        pytest.skip("no build user on this machine")
+    shell = tmp_path / "rootsh"
+    shutil.copy("/bin/sh", shell)
+    shell.chmod(0o4755)
+    out = subprocess.run(  # noqa: S602
+        protected.build_command(f"{shell} -p -c id"), shell=True, capture_output=True, text=True, check=False
+    )
+    assert "euid=0" not in out.stdout and "uid=0" not in out.stdout
+
+
+TEST_RE = [re.compile(r"^test/")]
+
+
+def _rebuild_fixture(tmp_path, commands):
+    exe = tmp_path / "build/test/t"
+    obj = tmp_path / "build/test/t.p/a.cpp.o"
+    obj.parent.mkdir(parents=True)
+    exe.write_bytes(b"forged")
+    obj.write_bytes(b"forged")
+    ran = []
+
+    def run(cmd, _timeout):
+        if "-t commands" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, commands, "")
+        raise AssertionError(f"root ran {cmd}")
+
+    def run_user(cmd, _timeout):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    return exe, obj, run, run_user, ran
+
+
+GOOD = (
+    "/usr/bin/python3 ../gen.py\n"
+    "c++ -o test/t.p/a.cpp.o -c ../test/a.cpp\n"
+    "c++ -o src/lib.p/b.cpp.o -c ../src/b.cpp\n"
+    "c++ -o test/t test/t.p/a.cpp.o src/lib.p/b.cpp.o\n"
+)
+
+
+def test_rebuild_recompiles_test_objects_and_links_as_the_build_user(tmp_path):
+    exe, obj, run, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
+    assert audit.rebuild_tests([str(exe)], tmp_path, TEST_RE, run, run_user) == ["test/t"]  # nothing wrote it
+    assert [c.split("&& ")[1].split()[0].rsplit("/", 1)[-1] for c in ran] == ["c++", "c++"]
+    assert "-c ../test/a.cpp" in ran[0] and "src/lib.p" not in ran[0]  # library objects stay as built
+    assert ran[1].endswith("-o test/t test/t.p/a.cpp.o src/lib.p/b.cpp.o")
+    assert not obj.exists() and not exe.exists()  # forged copies are gone before the commands run
+
+
+def test_rebuild_refuses_a_generator_or_shell_in_the_link_line(tmp_path):
+    for bad in (
+        "python3 ../gen.py && c++ -o test/t a.o\n",
+        "sh -c 'c++ -o test/t a.o'\n",
+        "meson --internal exe x\n",
+    ):
+        app = tmp_path / str(abs(hash(bad)))
+        exe, _obj, run, run_user, ran = _rebuild_fixture(app, bad)
+        assert audit.rebuild_tests([str(exe)], app, TEST_RE, run, run_user) == ["test/t"]
+        assert ran == []
+
+
+def test_tool_argv_allows_only_plain_toolchain_commands():
+    assert audit.tool_argv("c++ -o x -c y.cpp")[0].endswith("/c++")
+    for bad in (
+        "sh -c ls",
+        "python3 x.py",
+        "/opt/evil/c++ -c x",
+        "c++ -c x; id",
+        "c++ -c x > y",
+        "'unbalanced",
+    ):
+        assert audit.tool_argv(bad) is None
+
+
+def test_plan_changes_are_reported(tmp_path):
+    build = tmp_path / "build"
+    (build / "meson-info").mkdir(parents=True)
+    (build / "build.ninja").write_text("rule a\n")
+    (build / "meson-info/intro-targets.json").write_text("[]")
+    plan = {p.relative_to(build).as_posix(): audit.file_sha(p) for p in audit.plan_files(build)}
+    assert sorted(plan) == ["build.ninja", "meson-info/intro-targets.json"]
+    assert audit.plan_changed(plan, tmp_path) == []
+    (build / "build.ninja").write_text("rule a\n  command = id\n")
+    (build / "extra.ninja").write_text("")
+    (build / "meson-info/intro-targets.json").unlink()
+    assert audit.plan_changed(plan, tmp_path) == [
+        "build.ninja",
+        "extra.ninja",
+        "meson-info/intro-targets.json",
+    ]
 
 
 def test_a_real_background_process_is_found_as_a_stray_but_the_caller_is_not(tmp_path):
