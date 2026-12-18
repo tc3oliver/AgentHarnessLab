@@ -5,7 +5,7 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
-## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175, raised to 185 after pilot 1; written before it runs)
+## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175, raised to 185 after pilot 1, then to 195 before training; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
 
@@ -76,7 +76,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 | OpenCode evaluation, 3 arms | 5 (Amendment 22 measured 3.3 for 2 arms) |
 | Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
 
-The projected total is about 174.6 to 176.1, **inside the cap of 185** (after pilot 2: about 177.8 to 184.8, see (f)2). Before every stage the lead projects the total; if the projection is above 185 (195 after the training note in (f)2), that stage does not start and the lead reports. Stages that do not depend on each other run at the same time:
+The projection was about 174.6 to 176.1 at the cap of 185, then 177.8 to 184.8 after pilot 2. **The current cap is 195.** After the training estimate in (f)2 the projection is 184.8 to 188.8, and 190.8 in the worst case, inside 195. Before every stage the lead projects the total; if the projection is above 195, that stage does not start and the lead reports. Stages that do not depend on each other run at the same time:
 - The length smoke runs on a third, shared GPU next to other resident services (at least 20 GB kept free; ours stopped if their load starts or free memory drops below 10 GB), while pilot 2 runs on the two experiment GPUs. Pilot 2's usable count is read only after the smoke has fixed the length limit.
 - The two trainings run at the same time, one per experiment GPU.
 - The OpenCode and Pi evaluations share the two experiment GPUs and the shared GPU where memory allows.
