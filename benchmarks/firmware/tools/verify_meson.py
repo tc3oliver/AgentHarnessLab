@@ -70,6 +70,7 @@ def main() -> None:
         base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
     except OSError:
         base_ref = ""
+    protected.kill_strays()  # background processes of the agent must not outlive its session
     if "protected" not in config:
         finish(0.0, "config_error", error="config.json has no protected section")
     if tampered := protected.find_tampering(app, base_ref, config["protected"], test_re):
@@ -88,7 +89,17 @@ def main() -> None:
     if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
         finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
-    run("rm -rf build", 120)
+    # Repo code runs during configure, build and test run (generators, custom targets, linked agent code).
+    # The restored tests and the protected files must come out of every step exactly as they went in.
+    watch = test_re + [re.compile(p) for p in config["protected"]["patterns"]]
+    before = protected.tree_state(app, watch)
+
+    def integrity(step: str) -> None:
+        if moved := protected.changed(before, protected.tree_state(app, watch)):
+            finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
+
+    if run("rm -rf build", 120).returncode != 0 or (app / "build").exists():
+        finish(0.0, "tampered", error="the build dir could not be removed")
     if (r := run(config["build"]["setup"], 600)).returncode != 0:
         finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
     # -j 4: the default job count lets parallel bmcweb compiles exceed the 16 GiB container limit (OOM kill).
@@ -97,12 +108,14 @@ def main() -> None:
         marks = ("FAILED", " error: ", "Killed")
         keys = [ln[:200] for ln in out.splitlines() if any(m in ln for m in marks)]
         finish(0.0, "build_failed", error="\n".join(keys[:8]) + "\n" + out[-1000:])
+    integrity("build")
 
     run(
         "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
         "meson test -C build --no-rebuild --num-processes 1'",
         1500,
     )
+    integrity("test run")
     results: dict[str, dict[str, object]] = {}
     testlog = app / "build/meson-logs/testlog.json"
     if testlog.exists():
@@ -169,6 +182,7 @@ def main() -> None:
             details.setdefault("f2p_output", {})[spec] = (
                 f"xml_ok={xml_ok} exit={proc.returncode} " + (proc.stdout + proc.stderr)[-600:]
             )
+    integrity("fail-to-pass run")
     solved = not p2p_bad and not f2p_bad
     finish(1.0 if solved else 0.0, "graded", fail_to_pass_failed=f2p_bad, pass_to_pass_failed=p2p_bad)
 
