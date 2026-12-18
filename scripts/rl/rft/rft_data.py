@@ -23,6 +23,13 @@ completion_tokens, trajectory_sha256), each trial holding `result.json`, `agent/
                       [--sensitivity verified_tail_dropped.jsonl]
   rft_data.py check   --data rft_data.jsonl --report candidates_report.json --model-dir DIR [--max-tokens 32768] [--trust-remote-code]
 
+Captured rollouts (a harness whose own session log cannot be re-rendered, OpenCode v2): `scripts/rl/screen_swe.py --purpose train --save-turns DIR`
+writes one `*.json` per rollout (the engine's own prompt and sampled token ids per model call, see `rollout_record`); one subcommand turns them into the same
+`rft_data.jsonl`, with nothing re-rendered and no tokenizer. Pi data stays on select/verify/build; a joint dataset is the two files concatenated (each row says its `source`).
+
+  rft_data.py captured --turns DIR --out-dir DIR [--exclude LABEL=FILE ...] [--exclude-repo SUBSTR ...] [--allowed FILE] [--cap 4] [--max-tokens 32768]
+                       [--max-model-calls N] [--harness NAME]
+
 An exclusion file holds one task id per line (blank lines and `#` comments are skipped); ids are compared after `norm`, so
 `swe-train/swe-smith-py__a__b.c.d`, `a__b.c.d` and `a__b-c-d` are the same task.
 """
@@ -612,6 +619,205 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
     return summary
 
 
+# ---------------------------------------------------------------- captured rollouts (no re-render)
+
+TURNS_FORMAT = 1
+BAD_FINISH = frozenset({"length", "error", "abort"})
+"""A turn that stopped for one of these did not end in a complete message of the model's: never trained on."""
+
+
+def turn_error(turn: Any) -> bool:
+    """A model call that cannot be trained on: discarded, its logprobs rejected at ingest, or cut off / failed."""
+    return bool(
+        getattr(turn, "discarded", False)
+        or not getattr(turn, "trainable", True)
+        or getattr(turn, "finish_reason", None) in BAD_FINISH
+    )
+
+
+def rollout_record(
+    *,
+    task_id: str,
+    attempt: int,
+    harness: str,
+    model: str,
+    reward: float | None,
+    flags: dict[str, Any] | None,
+    turns: Sequence[Any],
+    agent_roots: int,
+    capture_refused: str | None = None,
+) -> dict[str, Any]:
+    """One rollout as a JSON-able record, from OpenEnv's `HarborTurn`s (prompt_token_ids, completion_token_ids, loss_mask, finish_reason).
+
+    A turn's prompt normally extends the previous prompt plus completion, so it is stored as `shared` (the length of that
+    prefix) and `prompt_new` (the tokens after it); a prompt that does not extend it is stored whole with `shared` 0.
+    `completion_mask` is the part of the turn's loss mask over its own sampled tokens."""
+    seq: list[int] = []
+    out: list[dict[str, Any]] = []
+    for t in turns:
+        prompt = [int(x) for x in t.prompt_token_ids]
+        comp = [int(x) for x in t.completion_token_ids]
+        mask = list(t.loss_mask) if getattr(t, "loss_mask", None) is not None else None
+        comp_mask = (
+            [int(m) for m in mask[len(prompt) :]]
+            if mask and len(mask) == len(prompt) + len(comp)
+            else [1] * len(comp)
+        )
+        shared = len(seq) if seq and prompt[: len(seq)] == seq else 0
+        out.append(
+            {
+                "shared": shared,
+                "prompt_new": prompt[shared:],
+                "completion_token_ids": comp,
+                "completion_mask": comp_mask,
+                "finish_reason": getattr(t, "finish_reason", None),
+                "error": turn_error(t),
+            }
+        )
+        seq = prompt + comp
+    return {
+        "format": TURNS_FORMAT,
+        "task_id": task_id,
+        "attempt": attempt,
+        "harness": harness,
+        "model": model,
+        "reward": reward,
+        "flags": dict(flags or {}),
+        "agent_roots": agent_roots,
+        "capture_refused": capture_refused,
+        "model_calls": len(out),
+        "turns": out,
+    }
+
+
+def linearise(record: dict[str, Any]) -> tuple[list[int], list[list[int]]] | str:
+    """The token ids of one rollout as a single sequence and its trained spans, or the reason it is not one thread."""
+    seq: list[int] = []
+    spans: list[list[int]] = []
+    for i, t in enumerate(record["turns"]):
+        if t["shared"] != len(seq) or (i > 0 and t["shared"] == 0):
+            return "a turn's prompt does not extend the previous turn"
+        seq += t["prompt_new"]
+        comp, mask = t["completion_token_ids"], t["completion_mask"]
+        if len(mask) != len(comp):
+            return "completion mask and tokens differ in length"
+        start: int | None = None
+        for j, bit in enumerate([*mask, 0]):
+            if bit and start is None:
+                start = j
+            elif not bit and start is not None:
+                spans.append([len(seq) + start, len(seq) + j])
+                start = None
+        seq += comp
+    return seq, spans
+
+
+def judge_record(record: dict[str, Any]) -> str | None:
+    """Why a captured rollout is not a candidate (None: it is one)."""
+    if record.get("format") != TURNS_FORMAT:
+        return "unknown turns format"
+    reward = record.get("reward")
+    if reward is None or float(reward) < 1.0:
+        return "not solved"
+    if any(record["flags"].get(k) for k in ("forbidden", "suspicious", "verifier_failed")):
+        return "verifier flag"
+    if record.get("capture_refused"):
+        return "capture refused"
+    if record.get("agent_roots") != 1:
+        return "not a single agent conversation root"
+    if not record["turns"]:
+        return "no model call"
+    if any(t["error"] for t in record["turns"]):
+        return "error turn"
+    return None
+
+
+def captured(args: argparse.Namespace) -> dict[str, Any]:
+    if not (args.exclude or args.allowed):
+        raise ValueError(
+            "captured needs at least one --exclude (or --allowed): the held-out tasks must be named"
+        )
+    exclusions = [
+        (label, read_id_file(Path(path))) for label, path in (e.split("=", 1) for e in args.exclude)
+    ]
+    excluded = set().union(*(ids for _, ids in exclusions)) if exclusions else set()
+    allowed = read_id_file(Path(args.allowed)) if args.allowed else None
+    reasons: collections.Counter[str] = collections.Counter()
+    rows: list[dict[str, Any]] = []
+    files = sorted(Path(args.turns).glob("*.json"))
+    for path in files:
+        rec = json.loads(path.read_text())
+        key = key_of(rec["task_id"])
+        reason = judge_record(rec)
+        if reason is None and args.harness and rec.get("harness") != args.harness:
+            reason = "other harness"
+        if reason is None and any(v in key for v in args.exclude_repo):
+            reason = "validation repository"
+        if reason is None:
+            reason = next((f"{label} task" for label, ids in exclusions if key in ids), None)
+        if reason is None and allowed is not None and key not in allowed:
+            reason = "not in the allowed task list"
+        if reason is None:
+            lin = linearise(rec)
+            if isinstance(lin, str):
+                reason = lin
+            else:
+                ids, spans = lin
+                rows.append(
+                    {
+                        "dir": path.stem,
+                        "task_key": key,
+                        "source": rec["harness"],
+                        "model": rec["model"],
+                        "model_calls": rec["model_calls"],
+                        "n_tokens": len(ids),
+                        "n_trained_tokens": sum(e - s for s, e in spans),
+                        "input_ids": ids,
+                        "trained_spans": spans,
+                    }
+                )
+        if reason is not None:
+            reasons[reason] += 1
+    ok = [r for r in rows if r["n_tokens"] <= args.max_tokens]
+    reasons["over the token limit"] += len(rows) - len(ok)
+    if args.max_model_calls is not None:
+        reasons["over the model-call limit"] += sum(r["model_calls"] > args.max_model_calls for r in ok)
+        ok = [r for r in ok if r["model_calls"] <= args.max_model_calls]
+    sel = select_per_task(ok, args.cap)
+    reasons["over the cap per task"] += len(ok) - len(sel)
+    leaked = sorted({r["task_key"] for r in sel} & excluded)
+    if leaked:
+        raise ValueError(f"the selection holds excluded tasks: {leaked}")
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data = out_dir / "rft_data.jsonl"
+    data.write_text("".join(json.dumps(dataset_row(r)) + "\n" for r in sel))
+    per = collections.Counter(r["task_key"] for r in sel)
+    # the keys `check` reads, so the same `check --report` works on this output
+    report = {
+        "profile": "captured",
+        "excluded_task_ids": sorted(excluded),
+        "allowed_list": allowed is not None,
+    }
+    summary: dict[str, Any] = {
+        "rollouts": len(files),
+        "cap": args.cap,
+        "max_tokens": args.max_tokens,
+        "max_model_calls": args.max_model_calls,
+        "trajectories": len(sel),
+        "tasks": len(per),
+        "rejections": dict(reasons.most_common()),
+        "per_task_selected": dict(sorted(per.items())),
+        "tokens": sum(r["n_tokens"] for r in sel),
+        "trained_tokens": sum(r["n_trained_tokens"] for r in sel),
+        "model_calls_median": statistics.median(r["model_calls"] for r in sel) if sel else None,
+        "rft_data_sha1": hashlib.sha1(data.read_bytes()).hexdigest(),  # noqa: S324 - a file identity, not a secret
+    }
+    (out_dir / "candidates_report.json").write_text(json.dumps(report, indent=1) + "\n")
+    (out_dir / "rft_selection.json").write_text(json.dumps(summary, indent=1) + "\n")
+    return summary
+
+
 # ---------------------------------------------------------------- check
 
 
@@ -740,6 +946,24 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument(
         "--sensitivity", help="a `verify --drop-synthetic-tail` output; adds counts to the summary"
     )
+    k = sub.add_parser(
+        "captured", help="the dataset from rollouts saved by screen_swe.py --save-turns (no re-render)"
+    )
+    k.add_argument("--turns", required=True, type=Path)
+    k.add_argument("--out-dir", required=True)
+    k.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="LABEL=FILE",
+        help="task ids that must not be used (repeatable)",
+    )
+    k.add_argument("--exclude-repo", action="append", default=[], metavar="SUBSTR")
+    k.add_argument("--allowed", help="file of the task ids that may be used; any other is rejected")
+    k.add_argument("--harness", help="keep only rollouts of this harness")
+    k.add_argument("--cap", type=int, default=4)
+    k.add_argument("--max-tokens", type=int, default=32768)
+    k.add_argument("--max-model-calls", type=int, default=None)
     c = sub.add_parser("check", help="masks and spans of a dataset")
     c.add_argument("--data", required=True)
     c.add_argument("--report", required=True, help="the report of `select` (its excluded task ids)")
@@ -770,6 +994,9 @@ def run(args: argparse.Namespace) -> int:
         if not summary["floor"]["passed"]:
             print("below the floor: the run does not start; report", file=sys.stderr)
             return 2
+        return 0
+    if args.command == "captured":
+        print(json.dumps({k: v for k, v in captured(args).items() if k != "per_task_selected"}, indent=1))
         return 0
     problems = check(args)
     print(json.dumps({"problems": len(problems)}))
