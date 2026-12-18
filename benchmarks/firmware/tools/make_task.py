@@ -150,6 +150,30 @@ def archive_sha256(repo: str, commit: str) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Absolute interpreter, cleared environment, isolated mode (-I: no script dir or user site on sys.path, no
+# PYTHON* variables) and no site module (-S): a planted /usr/local/bin/python3 or /tests/json.py is not used.
+TEST_SH = (
+    "#!/bin/bash\n/usr/bin/mkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
+    'exec /usr/bin/env -i PATH=/usr/bin:/bin ${{CC:+CC="$CC"}} ${{CXX:+CXX="$CXX"}} ${{LANG:+LANG="$LANG"}} '
+    "/usr/bin/python3 -I -S /tests/{script}\n"
+)
+
+
+def seal_tests(tests: Path, script: str) -> None:
+    """Write the sha256 of every other file in `tests` into the MANIFEST line of `script`, which refuses to run
+    if /tests holds anything else (Harbor's upload merges into /tests; the agent can leave files there)."""
+    manifest = {
+        p.relative_to(tests).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(tests.rglob("*"))
+        if p.is_file() and p.name != script
+    }
+    path = tests / script
+    text = path.read_text()
+    marker = "MANIFEST: dict[str, str] = {}"
+    assert marker in text, f"{script} has no MANIFEST line"
+    path.write_text(text.replace(marker, f"MANIFEST: dict[str, str] = {json.dumps(manifest, indent=4)}", 1))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("task_dir", type=Path)
@@ -214,6 +238,7 @@ def main() -> None:
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
                 "test_paths": meta["test_paths"],
+                **({"extra_allowed": meta["extra_allowed"]} if meta.get("extra_allowed") else {}),
                 "protected": protected.compute(
                     meta.get("protected_paths", protected.MESON_PATTERNS),
                     gold.decode(errors="replace"),
@@ -227,9 +252,8 @@ def main() -> None:
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
     shutil.copy(HERE / "meson_audit.py", out / "tests" / "meson_audit.py")
     shutil.copy(HERE / "protected.py", out / "tests" / "protected.py")
-    (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
-    )
+    (out / "tests" / "test.sh").write_text(TEST_SH.format(script="verify.py"))
+    seal_tests(out / "tests", "verify.py")
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     print(f"wrote {out}")

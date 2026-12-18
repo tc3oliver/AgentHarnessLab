@@ -4,6 +4,8 @@ shipped with the verifier, so edits to tests are discarded. Details go to /logs/
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -14,13 +16,59 @@ import tarfile
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import meson_audit
-import protected
-
-APP = Path("/app")
-CONFIG = json.loads(Path("/tests/config.json").read_text())
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
 LOG = Path("/logs/verifier")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+    LOG.mkdir(parents=True, exist_ok=True)
+    (LOG / "reward.txt").write_text("0.0\n")
+    (LOG / "details.json").write_text(
+        json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+    )
+    raise SystemExit(0)
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+meson_audit = load("meson_audit")
+protected = load("protected")
+APP = Path("/app")
+CONFIG = json.loads((TESTS / "config.json").read_text())
+EXTRA = [tuple(x) for x in CONFIG.get("extra_allowed", [])]  # exact tokens/pairs a stack may add
+EXTRA_USED: list[tuple[str, ...]] = []
 details: dict[str, Any] = {"stage": "start"}
 
 
@@ -30,6 +78,8 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     except (RuntimeError, KeyError) as exc:
         reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
     details.update(stage=stage, reward=reward, **extra)
+    if EXTRA_USED:
+        details["extra_allowed_used"] = [list(x) for x in EXTRA_USED]
     (LOG / "reward.txt").write_text(f"{reward}\n")
     (LOG / "details.json").write_text(json.dumps(details, indent=2))
     print(json.dumps(details))
@@ -144,7 +194,9 @@ def problems_of(target: dict[str, Any], output: str) -> list[str]:
     if output not in audited:
         audited[output] = (
             [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
-        ) + meson_audit.audit_executable(target, output, APP, test_re, run_build)
+        ) + meson_audit.audit_executable(
+            target, output, APP, test_re, run_build, extra_allowed=EXTRA, used=EXTRA_USED
+        )
         audited_sha[output] = meson_audit.file_sha(output)
         libs, lib_shas[output] = meson_audit.library_problems(output, APP, build_libs, run_build)
         audited[output] += libs
@@ -159,7 +211,9 @@ for spec in CONFIG["fail_to_pass"]:
     _target, _output = meson_audit.resolve_target(targets, spec.partition("::")[0])
     if _target is not None:
         to_relink.add(_output)
-if failed := meson_audit.rebuild_tests(sorted(to_relink), APP, test_re, run_build):
+if failed := meson_audit.rebuild_tests(
+    sorted(to_relink), APP, test_re, run_build, extra_allowed=EXTRA, used=EXTRA_USED
+):
     finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
 integrity("rebuild")
 for _exe in sorted(to_relink):

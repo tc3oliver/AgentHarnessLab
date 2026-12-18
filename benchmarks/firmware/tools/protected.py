@@ -42,6 +42,7 @@ from pathlib import Path
 BASE_REF_FILE = "/opt/fw-base-ref"
 ALLOW_HOST_ENV = "FW_ALLOW_HOST"  # only unit tests set it
 BUILD_USER = "fwbuild"
+BUILD_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"  # not the verifier's own PATH
 FINALIZE = (
     f"RUN useradd --create-home --shell /usr/sbin/nologin --uid 19999 {BUILD_USER} \\\n"
     f" && git -C /app rev-parse HEAD > {BASE_REF_FILE}"
@@ -417,7 +418,7 @@ def kill_after_step(proc_root: Path = Path("/proc")) -> None:
 def build_command(cmd: str) -> str:
     """`cmd` as the unprivileged build user with a cleared environment."""
     env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "PATH": BUILD_PATH,
         "HOME": f"/home/{BUILD_USER}",
         "LC_ALL": "C.UTF-8",
     }

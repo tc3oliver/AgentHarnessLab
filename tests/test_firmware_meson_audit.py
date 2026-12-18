@@ -246,3 +246,26 @@ def test_audited_build_library_and_system_libraries_pass_and_are_pinned():
     bad = "\tlibx.so => /tmp/libx.so (0x1)\n\tlibgtest.so => not found\n"
     problems, _ = audit.library_problems(str(ELF), APP, set(), _ldso(bad))
     assert len(problems) == 2
+
+
+def test_extra_allowed_takes_exact_tokens_and_pairs_only_and_records_use():
+    used = []
+    line = COMPILE.replace("-Itest", "-U_FORTIFY_SOURCE -x assembler-with-cpp")
+    toks = __import__("shlex").split(line)
+    assert audit.compile_problems(toks, APP, TEST_RE) != []
+    extra = [("-U_FORTIFY_SOURCE",), ("-x", "assembler-with-cpp")]
+    assert audit.compile_problems(toks, APP, TEST_RE, extra, used) == []
+    assert used == [("-U_FORTIFY_SOURCE",), ("-x", "assembler-with-cpp")]
+    # no patterns, no half pairs: another -x value or another -U is still refused
+    other = __import__("shlex").split(line.replace("assembler-with-cpp", "c"))
+    assert audit.compile_problems(other, APP, TEST_RE, extra) != []
+    assert audit.compile_problems(__import__("shlex").split(COMPILE + " -U_GNU_SOURCE"), APP, TEST_RE, extra)
+    assert audit.compile_problems(__import__("shlex").split(COMPILE + " -x"), APP, TEST_RE, [("-x", "c")])
+
+
+def test_extra_allowed_in_the_link_line():
+    used = []
+    link = GOOD + " -Wl,--foo-unknown"
+    assert audit.check_link_line(link, BUILD, OWN, no_main)[0] != []
+    problems, _ = audit.check_link_line(link, BUILD, OWN, no_main, [("-Wl,--foo-unknown",)], used)
+    assert problems == [] and used == [("-Wl,--foo-unknown",)]

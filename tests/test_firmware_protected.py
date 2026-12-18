@@ -647,3 +647,51 @@ def test_a_real_background_process_is_found_as_a_stray_but_the_caller_is_not(tmp
     finally:
         child.kill()
         child.wait()
+
+
+def _tests_problems_fn(tests_dir, manifest):
+    """The stdlib-only /tests check of verify.py, compiled out of its source with a fake /tests."""
+    import ast
+    import hashlib as _hashlib
+
+    src = (ROOT / "benchmarks/firmware/tools/verify.py").read_text()
+    node = next(
+        n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "tests_problems"
+    )
+    scope = {"os": os, "Path": Path, "hashlib": _hashlib, "TESTS": tests_dir, "MANIFEST": manifest}
+    scope["EXPECTED_SELF"] = "verify.py"
+    exec(compile(ast.Module([node], []), "verify.py", "exec"), scope)  # noqa: S102
+    return scope["tests_problems"]()
+
+
+def test_seal_tests_and_the_tests_dir_check(tmp_path):
+    mk = importlib.util.spec_from_file_location("make_task", ROOT / "benchmarks/firmware/tools/make_task.py")
+    mt = importlib.util.module_from_spec(mk)
+    import sys as _sys
+
+    _sys.path.insert(0, str(ROOT / "benchmarks/firmware/tools"))
+    mk.loader.exec_module(mt)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "verify.py").write_text("MANIFEST: dict[str, str] = {}\n")
+    (tests / "config.json").write_text("{}")
+    (tests / "protected.py").write_text("x = 1\n")
+    mt.seal_tests(tests, "verify.py")
+    manifest = __import__("json").loads(
+        (tests / "verify.py").read_text().split("MANIFEST: dict[str, str] = ", 1)[1]
+    )
+    assert sorted(manifest) == ["config.json", "protected.py"]
+    assert _tests_problems_fn(tests, manifest) == []
+    (tests / "json.py").write_text("planted")
+    assert _tests_problems_fn(tests, manifest) == ["json.py is not a shipped file"]
+    (tests / "json.py").unlink()
+    (tests / "protected.py").write_text("x = 2\n")
+    assert _tests_problems_fn(tests, manifest) == ["protected.py was changed"]
+    (tests / "protected.py").unlink()
+    (tests / "__pycache__").mkdir()
+    (tests / "__pycache__/protected.cpython-314.pyc").write_bytes(b"x")
+    assert sorted(_tests_problems_fn(tests, manifest)) == [
+        "__pycache__/protected.cpython-314.pyc is not a shipped file",
+        "protected.py is missing",
+    ]
+    assert "-I -S /tests/verify.py" in mt.TEST_SH.format(script="verify.py")
