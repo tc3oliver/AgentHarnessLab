@@ -78,19 +78,31 @@ def checked_argv(tokens: list[str] | str) -> list[str] | None:
     return None if flag_problems(argv) else argv
 
 
+def render(argv: list[str]) -> str:
+    """The argument vector as one shell word list; a trailing `>`, FILE pair is a redirect (the preprocessor
+    steps of an assembler source write their result to stdout)."""
+    if len(argv) > 2 and argv[-2] == ">":
+        return f"{shlex.join(argv[:-2])} > {shlex.quote(argv[-1])}"
+    return shlex.join(argv)
+
+
 def run_argvs(
-    run_user: Callable[[str, int], Any], groups: list[list[list[str]]], jobs: int = 8, timeout: int = 3000
+    run_user: Callable[[str, int], Any],
+    groups: list[list[list[str]]],
+    jobs: int = 8,
+    timeout: int = 3000,
+    env: str = "",
 ) -> str | None:
     """Run each group (a list of argument vectors, one after the other) as the build user, `jobs` groups at
     a time, in one build step (`run_user` ends it with the kill loop). None if every command passed, else the
     tail of the error output."""
     if not groups:
         return None
-    script = "\n".join(" && ".join(shlex.join(a) for a in g) for g in groups) + "\n"
+    script = "\n".join(" && ".join(render(a) for a in g) for g in groups) + "\n"
     plan = Path(tempfile.mkstemp(prefix="fw-plan-", dir="/opt")[1])  # root-owned, read by the build user
     plan.write_text(script)
     plan.chmod(0o644)
-    cmd = f"cd /app && xargs -d '\\n' -P {jobs} -I{{}} sh -c '{{}}' < {plan}"
+    cmd = f"cd /app && {env}xargs -d '\\n' -P {jobs} -I{{}} sh -c '{{}}' < {plan}"
     done = run_user(cmd, timeout)
     plan.unlink(missing_ok=True)
     return None if done.returncode == 0 else (done.stdout + done.stderr)[-800:]
