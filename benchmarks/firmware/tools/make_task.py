@@ -51,7 +51,7 @@ RUN git clone -q https://github.com/NVIDIA/stdexec /opt/stdexec \\
 COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
 WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
@@ -215,7 +215,9 @@ def main() -> None:
                 "pass_to_pass": p2p,
                 "test_paths": meta["test_paths"],
                 "protected": protected.compute(
-                    meta.get("protected_paths", protected.MESON_PATTERNS), gold.decode(errors="replace")
+                    meta.get("protected_paths", protected.MESON_PATTERNS),
+                    gold.decode(errors="replace"),
+                    protected.ls_tree(a.clone / ".git", src["base_commit"]),
                 ),
             },
             indent=2,

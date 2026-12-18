@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -13,14 +14,18 @@ GOLD = (
     "@@ -1 +1 @@\n-a\n+b\ndiff --git a/src/x.cpp b/src/x.cpp\n"
 )
 EXEMPT = [re.compile(r"^test/")]
+IMAGE_ONLY = "subprojects/dep/meson.build"  # added by the image build, not in the upstream base
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
-def git(app, *args):
-    subprocess.run(  # noqa: S603
+def git(app, *args, check=True):
+    return subprocess.run(  # noqa: S603
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],  # noqa: S607
         cwd=app,
-        check=True,
+        check=check,
         capture_output=True,
+        text=True,
+        env={**os.environ, **GIT_ENV},
     )
 
 
@@ -28,66 +33,68 @@ def make_image(tmp_path):
     app = tmp_path / "app"
     for rel, text in {
         "meson.build": "project('x')\n",
+        "Makefile": "all:\n",
         "src/meson.build": "a\n",
         "src/x.cpp": "int x;\n",
         "test/meson.build": "t\n",
         "test/a.cpp": "t\n",
         ".gitignore": "site-local/\nbuild/\n",
-        "subprojects/dep/meson.build": "d\n",
+        IMAGE_ONLY: "d\n",
     }.items():
         (app / rel).parent.mkdir(parents=True, exist_ok=True)
         (app / rel).write_text(text)
     git(app, "init", "-q")
     (app / "site-local").mkdir()
-    (app / "site-local/keep.mk").write_text("k\n")  # ignored file that exists in the image
+    (app / "site-local/keep.mk").write_text("k\n")  # ignored file of the image
     git(app, "add", "-A", "-f")
     git(app, "commit", "-qm", "Image state")
-    base = subprocess.run(
-        ["git", "rev-parse", "HEAD"],  # noqa: S607
-        cwd=app,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return app, base
+    base = git(app, "rev-parse", "HEAD").stdout.strip()
+    upstream = {p: v for p, v in protected.ls_tree(app / ".git", base).items() if p != IMAGE_ONLY}
+    cfg = protected.compute(protected.MESON_PATTERNS, GOLD, upstream)
+    return app, base, cfg
 
 
-def check(app, base):
-    cfg = protected.compute(protected.MESON_PATTERNS, GOLD)
+def check(app, base, cfg):
     return protected.find_tampering(app, base, cfg, EXEMPT)
 
 
-def test_compute_allows_only_protected_files_the_gold_patch_touches():
-    assert protected.compute(protected.MESON_PATTERNS, GOLD)["allowed"] == ["src/meson.build"]
+def test_compute_pins_protected_upstream_files_and_the_gold_allowed_set(tmp_path):
+    _, _, cfg = make_image(tmp_path)
+    assert cfg["allowed"] == ["src/meson.build"]
+    assert sorted(cfg["files"]) == [
+        "Makefile",
+        "meson.build",
+        "site-local/keep.mk",
+        "src/meson.build",
+        "test/meson.build",
+    ]
 
 
-def test_clean_tree_and_a_source_edit_pass(tmp_path):
-    app, base = make_image(tmp_path)
-    assert check(app, base) == []
+def test_clean_tree_and_source_edits_pass(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    assert check(app, base, cfg) == []
     (app / "src/x.cpp").write_text("int y;\n")
     (app / "src/new.cpp").write_text("new\n")
-    assert check(app, base) == []
+    assert check(app, base, cfg) == []
 
 
 def test_allowed_gold_file_may_change_but_others_may_not(tmp_path):
-    app, base = make_image(tmp_path)
+    app, base, cfg = make_image(tmp_path)
     (app / "src/meson.build").write_text("b\n")
-    assert check(app, base) == []
+    assert check(app, base, cfg) == []
     (app / "meson.build").write_text("meson.override_dependency('gtest', fake)\n")
-    assert check(app, base) == ["meson.build"]
+    assert check(app, base, cfg) == ["meson.build"]
 
 
-def test_untracked_ignored_staged_and_deleted_paths_are_found(tmp_path):
-    app, base = make_image(tmp_path)
-    (app / "subprojects/new.wrap").write_text("w\n")  # untracked
+def test_untracked_ignored_deleted_and_image_added_paths_are_found(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "subprojects/new.wrap").write_text("w\n")
     (app / "site-local/evil.mk").write_text("e\n")  # new and git-ignored
     (app / "site-local/keep.mk").write_text("changed\n")  # ignored file of the image, modified
-    (app / "subprojects/dep/meson.build").unlink()  # deleted
-    (app / "cmake").mkdir()
-    (app / "cmake/x.cmake").write_text("c\n")
-    git(app, "add", "-f", "cmake/x.cmake")  # staged only
-    assert check(app, base) == [
-        "cmake/x.cmake",
+    (app / "Makefile").unlink()
+    (app / IMAGE_ONLY).write_text("tampered\n")  # compared with the image commit
+    assert check(app, base, cfg) == [
+        "Makefile",
         "site-local/evil.mk",
         "site-local/keep.mk",
         "subprojects/dep/meson.build",
@@ -95,22 +102,79 @@ def test_untracked_ignored_staged_and_deleted_paths_are_found(tmp_path):
     ]
 
 
-def test_committed_change_is_still_a_change_against_the_image_state(tmp_path):
-    app, base = make_image(tmp_path)
-    (app / "meson.build").write_text("x\n")
+def test_mode_change_is_found(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "Makefile").chmod(0o755)
+    assert check(app, base, cfg) == ["Makefile"]
+
+
+def test_skip_worktree_and_assume_unchanged_do_not_hide_a_change(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "Makefile").write_text("evil:\n")
+    (app / "meson.build").write_text("evil\n")
+    git(app, "update-index", "--skip-worktree", "Makefile")
+    git(app, "update-index", "--assume-unchanged", "meson.build")
+    assert git(app, "status", "--porcelain").stdout.strip() == ""  # git itself sees nothing
+    assert check(app, base, cfg) == ["Makefile", "meson.build"]
+
+
+def test_attributes_clean_filter_does_not_hide_a_change(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / ".git/info/attributes").write_text("Makefile filter=hide\n")
+    git(app, "config", "filter.hide.clean", "cat >/dev/null; printf 'all:\\n'")
+    (app / "Makefile").write_text("evil:\n")
+    assert git(app, "diff").stdout == ""  # git's own diff shows nothing
+    assert check(app, base, cfg) == ["Makefile"]
+
+
+def test_fsmonitor_and_hooks_in_the_repo_config_do_not_run(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    marker = tmp_path / "ran"
+    script = tmp_path / "hook.sh"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    script.chmod(0o755)
+    git(app, "config", "core.fsmonitor", str(script))
+    git(app, "config", "core.hooksPath", str(tmp_path))
+    git(app, "config", "core.attributesFile", str(script))
+    (app / "Makefile").write_text("evil:\n")
+    assert check(app, base, cfg) == ["Makefile"]
+    assert not marker.exists()
+
+
+def test_symlink_replacing_a_file_or_a_parent_directory_is_found(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "Makefile").unlink()
+    (app / "Makefile").symlink_to(tmp_path / "other")
+    (app / "subprojects").rename(tmp_path / "moved")
+    (app / "subprojects").symlink_to(tmp_path / "moved")
+    assert check(app, base, cfg) == ["Makefile", "subprojects", IMAGE_ONLY]
+
+
+def test_moved_head_or_branch_does_not_change_what_is_compared(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "meson.build").write_text("evil\n")
+    git(app, "commit", "-qam", "agent")  # HEAD and the branch now contain the change
+    assert check(app, base, cfg) == ["meson.build"]
+
+
+def test_rewritten_base_ref_pointing_to_an_agent_commit_is_refused(tmp_path):
+    app, _, cfg = make_image(tmp_path)
+    (app / "meson.build").write_text("evil\n")
     git(app, "commit", "-qam", "agent")
-    assert check(app, base) == ["meson.build"]
+    new_ref = git(app, "rev-parse", "HEAD").stdout.strip()  # what an agent would write to /opt/fw-base-ref
+    assert check(app, new_ref, cfg) == ["<base ref is not the root image commit>"]
+    assert check(app, "main", cfg) == ["<base ref is not a commit id>"]
 
 
 def test_test_paths_and_the_build_dir_are_not_compared(tmp_path):
-    app, base = make_image(tmp_path)
-    (app / "test/meson.build").write_text("agent's own test registration\n")
+    app, base, cfg = make_image(tmp_path)
+    (app / "test/meson.build").write_text("the agent's own test registration\n")
     (app / "build").mkdir()
     (app / "build/meson.build").write_text("generated\n")
-    assert check(app, base) == []
+    assert check(app, base, cfg) == []
 
 
-def test_missing_base_ref_refuses(tmp_path):
-    app, _ = make_image(tmp_path)
-    result = check(app, "")
+def test_unreadable_repository_refuses(tmp_path):
+    app, _, cfg = make_image(tmp_path)
+    result = check(app, "0" * 40, cfg)
     assert result and result[0].startswith("<cannot compare")
