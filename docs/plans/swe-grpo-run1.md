@@ -43,13 +43,13 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
 2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more.
    **Pilot 1 result and second pilot (2026-12-18, owner's decision after the gate failed).**
-   - Pilot 1 solved 3 of 12, below the gate of 4. Two settings drove this: the seam's default limit of 64 model calls per rollout, which 7 of the 9 failures hit; and the 32,768-token length limit, which one of the 3 solved trajectories exceeds (44,812 tokens), so only 2 of 12 were usable.
-   - On the owner's decision, two collection settings change. The model call limit is raised to **100**, the turn budget of the Pi runs. The trajectory length limit of (b) 4 is raised to **49,152 tokens**, but only if a one-step training smoke on a trajectory of that length fits in GPU memory; otherwise it stays at 32,768.
+   - Pilot 1 solved 3 of 12, below the gate of 4. Two settings drove this: the seam's default limit of 64 model calls per rollout, which 8 of the 9 failures used up (one of them rejected for low trajectory coverage at 64 calls); and the 32,768-token length limit, which one of the 3 solved trajectories exceeds (44,812 tokens), so only 2 of 12 were usable.
+   - On the owner's decision, two collection settings change. The model call limit is raised to **100**, the turn budget of the Pi runs. The trajectory length limit of (b) 4 is raised to **49,152 tokens**, but only if a one-step training smoke on a trajectory of that length fits in GPU memory; otherwise it stays at 32,768. The smoke runs before pilot 2, so the length limit is known before any pilot 2 rollout is graded.
    - **Pilot 2** runs 12 tasks with these settings, one attempt each. The tasks are the first 12 by task id of the 26 mid-band tasks that pilot 1 did not use, chosen before any rollout of pilot 2.
-   - The gate is at least 4 of 12 solved **and** at least 4 of 12 usable, where usable means solved, single-rooted and within the length limit. At about 180 collection trials (longer rollouts at 100 calls, within the same 7 GPU-hours), a usable rate of one third reaches the floor of 60. If the gate fails, RQ2 stops here and is reported as not run, with the reason.
+   - The gate is at least 4 of 12 solved **and** at least 4 of 12 usable, where usable means solved, single-rooted and within the length limit. At about 180 collection trials (longer rollouts at 100 calls, within the same 7 GPU-hours), a usable rate of one third reaches the floor of 60. If the gate fails, RQ2 stops; the lead reports and the owner decides whether to continue.
    - Pilot 2's rollouts count as collection data. Pilot 1's rollouts, made under the 64-call limit, are not used.
    - No third pilot.
-3. **Collection.** Collection stops at 7 GPU-hours (estimate: about 240 trials, about 3.5 per task) or when every task has 4 attempts.
+3. **Collection.** Collection stops at 7 GPU-hours (estimate after pilot 1: about 180 trials at the 100-call limit, about 2.6 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
 5. **Training.** The stop rules of Amendment 20 (c).
 6. **Merge smoke.** As in (c).
@@ -67,10 +67,11 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 | OpenCode evaluation, 3 arms | 5 (Amendment 22 measured 3.3 for 2 arms) |
 | Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
 
-The projected total is about 173.2 to 174.3, **inside the new cap of 175** by a small margin; the worst case above (at the 5-hour wall limits of the evaluations) is not inside it. Before every stage the lead projects the total. If the projection is above 175, that stage does not start and the lead asks the owner. Pi A is the last stage, so it is the one most likely dropped.
+The projected total is about 173.2 to 174.3, **inside the new cap of 175** by a small margin; the worst case above (at the 5-hour wall limits of the evaluations) is not inside it. Before every stage the lead projects the total. If the projection is above 175, that stage does not start and the lead asks the owner. Pi A is the last stage, so it is the one most likely dropped. **Update after pilot 1:** used so far about 150.9 (smokes and pilot 1 about 0.6). Added: pilot 2 about 0.5 and the length smoke about 0.2. Training at up to 49,152 tokens is estimated at 4.0 to 5.5 instead of 3.3 to 4.4. The projected total becomes about 174.6 to 176.1, so Pi A may not fit inside 175; the rule above applies (the lead asks before Pi A starts).
 
 **(h) Confounds and not claimed.**
 - `q4-joint1` sees more optimiser steps and more data than either single adapter.
+- Collection caps a rollout at 100 model calls and uses the seam's other settings; the OpenCode evaluation has no call limit. The training data therefore favours trajectories that finish within 100 calls, while evaluated OpenCode runs can be longer.
 - The OpenCode training data is sampled at T 0.8, top_p 1.0, top_k -1, because the training seam requires the full vocabulary. The evaluations use top_k 20, so the adapters are trained on slightly broader samples than they are evaluated on.
 - `q4-merge1` is rank 64 and `q4-joint1` rank 32, so their capacity differs; the 0.5 / 0.5 weights also halve each component's delta.
 - Every engine in this amendment runs with `--max-lora-rank 64` to load the merged module, unlike the rank-32 setting of the earlier runs. This changes the engines' memory and speed, not the arithmetic of a rank-32 adapter.
