@@ -13,6 +13,7 @@ Facts read from upstream source, model/dataset cards and package metadata on **2
 | vLLM | 0.34.0 | `d51a5147` | Apache-2.0 |
 | SkyRL | 0.5.0 | `2f9e5e84` | Apache-2.0 |
 | PEFT | 0.22.0 | not read | Apache-2.0 |
+| transformers (Qwen4 trainer image only) | 5.27.0 (`qwen4_moe` needs >= 5.26) | modeling code read | Apache-2.0 |
 | Pi (`@earendil-works/pi-coding-agent`) | 1.6.0 | not read | MIT |
 | OpenCode v1 (`opencode-ai`) / v2 (`@opencode/cli`) | 1.19.6 / 2.4.1 | not read | MIT |
 
