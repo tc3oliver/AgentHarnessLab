@@ -138,8 +138,15 @@ def main() -> None:
     except ValueError:
         targets, tests = [], []
     by_output = {f: t for t in targets for f in t.get("filename", [])}
+    build_libs = {
+        Path(f).resolve().as_posix()
+        for t in targets
+        if t.get("type") in meson_audit.LIB_TARGET_TYPES
+        for f in t.get("filename", [])
+    }
     audited: dict[str, list[str]] = {}
     audited_sha: dict[str, str] = {}
+    lib_shas: dict[str, dict[str, str]] = {}
 
     def problems_of(target: dict[str, Any], output: str) -> list[str]:
         """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
@@ -148,6 +155,8 @@ def main() -> None:
                 [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
             ) + meson_audit.audit_executable(target, output, app, test_re, run)
             audited_sha[output] = meson_audit.file_sha(output)
+            libs, lib_shas[output] = meson_audit.library_problems(output, app, build_libs, run_build)
+            audited[output] += libs
         return audited[output]
 
     # The step that built the tests ran repository code: it could have swapped a linked test binary for a
@@ -212,7 +221,9 @@ def main() -> None:
             continue
         report = Path("/tmp") / f"fw-{secrets.token_hex(16)}.xml"  # noqa: S108 (random name)
         argv = f"'{output}' --gtest_filter='{case}' --gtest_output=xml:{report}"
-        if meson_audit.file_sha(output) != audited_sha[output]:  # swapped between the audit and the run
+        if meson_audit.file_sha(output) != audited_sha[output] or any(
+            meson_audit.file_sha(lib) != sha for lib, sha in lib_shas.get(output, {}).items()
+        ):  # swapped between the audit and the run
             f2p_bad.append(spec)
             details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
             continue
