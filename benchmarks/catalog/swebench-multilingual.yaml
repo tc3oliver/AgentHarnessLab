@@ -1,0 +1,79 @@
+name: swebench-multilingual
+title: SWE-bench Multilingual (repository issues in 8 languages)
+domain: general-coding
+coverage: direct
+level: agent
+status: available
+verification: SWE-bench fail-to-pass and pass-to-pass tests in a Harbor verifier; no LLM judge
+dataset: configs/datasets/swebench-multilingual.yaml
+image_lock: benchmarks/locks/swebench-multilingual.yaml
+verifier_prep: uv-offline
+license: MIT
+notes: >-
+  298 tasks (300 minus two excluded by the validity rule below), 42 repositories, Ruby, Java, Rust, JavaScript, PHP, Go, C and C++, from the Harbor adapter
+  `swebench_multilingual` (harbor-datasets commit 37db108). Licence MIT is the SWE-bench Multilingual dataset
+  card; each repository keeps its own licence and harbor-datasets declares none. Each task builds on the
+  upstream image `swebench/sweb.eval.x86_64.<repo>_<n>:latest`, a mutable tag, so the environment is pinned by
+  the task files plus benchmarks/locks/swebench-multilingual.yaml, which holds the digest of the base image of each smoke and quick task (resolved 2026-12-14): `benchmark run` refuses to start when the registry tag points at another digest, and records the digests in the manifest. Tasks outside smoke and quick are not pinned (a warning is printed). Images are large and are pulled per task. The network is needed only for the
+  image build and pull; the trials run with sandbox_network inference_only. Quick (20 tasks): stratified by language (last tag of task.toml),
+  proportional with largest remainder, inside a language ordered by sha256("agentlab-quick-v1:" + task id); chosen
+  without looking at any model result. Smoke: the 3 tasks with the lowest hash rank among the first of each
+  language. Two replacement rules, both independent of any model result. (1) Environment: apache__druid-15402, apache__lucene-12626, briannesbitt__carbon-2813 and caddyserver__caddy-4943 (picked
+  by that rule) cannot pass the verifier without network (they fetch dependencies at test time, which the offline
+  layer does not cover; this favours vendored dependencies, so the quick list is not repository-balanced, and Java
+  is lombok only) and were replaced by the next task of the same language (gohugoio__hugo-12171,
+  phpoffice__phpspreadsheet-4114, projectlombok__lombok-3479, projectlombok__lombok-3697). (2) Validity: a task is dropped when a FAIL_TO_PASS test name (whole words) appears in
+  the gold patch but not in the test patch (src/agent_harness_lab/benchmark/validity.py; PASS_TO_PASS tests already
+  exist before the fix, so they are not checked), because an agent can then only pass by guessing that name. It
+  is a heuristic, not a proof that the other 298 tasks are valid: it reads every
+  FAIL_TO_PASS name of 178 of the 300 tasks (all names literally in the test patch) and is silent on the other
+  122 for at least one name (derived names); 182 tasks have at least one readable name (178 with all names
+  readable plus 4 with only some). A self-consistency check built with the rule's own name extraction (those 182
+  tasks, one readable identifier each: the name moved from the test patch to the gold patch, all 182 flagged) only shows that matching
+  is consistent with itself; it does not measure extraction errors or recall, which are unmeasured on real invalid
+  tasks. A gold line that is not a test (a changelog) holding the name flags a valid task. It flags 2 of the
+  300 tasks, jekyll__jekyll-8761 and jekyll__jekyll-8771 (cucumber scenarios added by the gold
+  patch); both are excluded from every profile through `exclude_task_names` in the dataset config. The quick quotas are computed over all 300
+  tasks; exclusions only apply when a task is picked, so the quotas did not move. jekyll-8761 was
+  in the quick list and is replaced by fluent__fluentd-3917 (next Ruby task by hash rank). Control on the 20 quick
+  tasks, run on the prepared images against the locked digests with `docker run --network none` (the solution
+  script, then the task's tests/test.sh; not the Harbor path, which has no oracle for prebuilt images): oracle 20 of
+  20 solved, nop 0 of 20, the verifier marker printed in all 40 runs. An earlier control with open network,
+  before the locks, also gave 20 of 20 / 0 of 20 on the first selection. Full (the 298 valid tasks) is pinned by hash; its oracle control was not run.
+  Verifier: its test.sh runs `uv run parser.py`, which downloads Python and swebench packages, so under
+  sandbox_network inference_only every trial scored 0 (oracle 0 of 20). `verifier_prep: uv-offline` adds a layer to
+  each task image at build time (network allowed then) that runs `uv run` once on the script header taken from the
+  task's own test.sh (requires-python and dependencies) and sets UV_OFFLINE=1. The layer sits on top of the locked
+  base, so the lock check (a layer-prefix comparison) still holds. The dataset's verifier_marker makes a trial whose
+  verifier printed no parsed result a verifier_error instead of a model failure.
+profiles:
+  smoke:
+    - axios__axios-5892
+    - jqlang__jq-2658
+    - prometheus__prometheus-15142
+  quick:
+    - axios__axios-5892
+    - facebook__docusaurus-8927
+    - fluent__fluentd-3917
+    - fmtlib__fmt-3863
+    - gohugoio__hugo-12171
+    - jqlang__jq-2658
+    - laravel__framework-48573
+    - micropython__micropython-13039
+    - phpoffice__phpspreadsheet-3463
+    - phpoffice__phpspreadsheet-4114
+    - preactjs__preact-3010
+    - projectlombok__lombok-3479
+    - projectlombok__lombok-3594
+    - projectlombok__lombok-3697
+    - prometheus__prometheus-15142
+    - rubocop__rubocop-13627
+    - rubocop__rubocop-13668
+    - sharkdp__bat-2835
+    - tokio-rs__tokio-6603
+    - uutils__coreutils-6682
+  full: all
+hashes:
+  smoke: sha256:9b09102d3815224294a863a1f3898bbc301bab197ee595b7cf26bb255b5c4543
+  quick: sha256:ac1e38af2fc76445f26f74979af808340944564c1b6b151038a8b75001616fa4
+  full: sha256:79fac8c41aa46ec98a9cd4ce8d49d65563220741abb7b2a7381f19c8f58057d1

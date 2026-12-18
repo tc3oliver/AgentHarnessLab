@@ -107,6 +107,8 @@ class Cell(BaseModel):
     n_timeouts: int
     n_solved: int
     solve_rate: float | None
+    strict_solve_rate: float | None
+    """Solved over graded trials plus verifier errors: every verifier error counted as a failure."""
     wilson_low: float | None
     wilson_high: float | None
     latency_median_s: float | None
@@ -232,6 +234,7 @@ def _cell(
     graded = [t for t in results if t.outcome.graded]
     solved = sum(t.outcome is Outcome.SOLVED for t in graded)
     interval = wilson(solved, len(graded))
+    verifier_errors = sum(t.outcome is Outcome.VERIFIER_ERROR for t in results)
     costs = [t.cost_usd for t in results]
     unknown_cost = sum(c is None for c in costs)
     latencies = [t.latency_s for t in graded if t.latency_s is not None]
@@ -247,6 +250,7 @@ def _cell(
         n_timeouts=sum(t.outcome is Outcome.TIMEOUT for t in results),
         n_solved=solved,
         solve_rate=solved / len(graded) if graded else None,
+        strict_solve_rate=solved / (len(graded) + verifier_errors) if graded or verifier_errors else None,
         wilson_low=interval[0] if interval else None,
         wilson_high=interval[1] if interval else None,
         latency_median_s=percentile(latencies, 0.5),

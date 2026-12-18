@@ -23,10 +23,16 @@ class HistoryEntry(BaseModel):
     profile: str | None
     mode: str | None
     status: str
+    network: str | None = None
+    """`sandbox_network` of the run; `open` results are not comparable with `inference_only` ones."""
     created_at: datetime
     n_graded: int | None
     solve_rate: float | None
     """Solved / graded over first attempts; None when the results cannot be read or nothing was graded."""
+    n_verifier_errors: int | None = None
+    """First attempts whose verifier gave no verdict (left out of `solve_rate`)."""
+    strict_solve_rate: float | None = None
+    """The same with every verifier error counted as a failure."""
     manifest_hash: str
 
 
@@ -54,10 +60,12 @@ def history(
         if model and manifest.config.model.id != model:
             continue
         try:
-            first = [r for r in read_results(run_dir) if r.attempt == 1 and r.outcome.graded]
+            every = [r for r in read_results(run_dir) if r.attempt == 1]
         except RunError as exc:
             warn(f"{run_dir.name}: solve rate unknown: {exc}")
-            first = []
+            every = []
+        first = [r for r in every if r.outcome.graded]
+        invalid = sum(r.outcome is Outcome.VERIFIER_ERROR for r in every)
         solved = sum(r.outcome is Outcome.SOLVED for r in first)
         entries.append(
             HistoryEntry(
@@ -68,9 +76,12 @@ def history(
                 profile=info.profile if info else None,
                 mode=info.mode if info else None,
                 status=manifest.status,
+                network=getattr(manifest.config.runner, "sandbox_network", None),
                 created_at=manifest.created_at,
                 n_graded=len(first) if first else None,
                 solve_rate=solved / len(first) if first else None,
+                n_verifier_errors=invalid if every else None,
+                strict_solve_rate=solved / (len(first) + invalid) if first or invalid else None,
                 manifest_hash=manifest.config_hash,
             )
         )

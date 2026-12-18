@@ -155,6 +155,7 @@ def test_history_lists_filters_and_resolves_names(
         rows[0].solve_rate == pytest.approx(1 / 3)
         and rows[0].manifest_hash == manifest(config, "old").config_hash
     )
+    assert rows[0].n_verifier_errors == 0 and rows[0].strict_solve_rate == pytest.approx(1 / 3)
     assert len(history(tmp_path)) == 2 and history(tmp_path, model="nope") == []
     assert resolve_run("old", tmp_path) == tmp_path / "old"
     with pytest.raises(RunError, match="not a run directory"):
@@ -272,3 +273,47 @@ def test_a_manifest_without_mode_loads_as_unlabelled(config: EvalConfig) -> None
     old = Manifest.model_validate(data)
     assert old.benchmark is not None and old.benchmark.mode is None
     assert verdict(old, manifest(config, "b", info())).comparable
+
+
+@pytest.mark.parametrize(
+    "harness", [{"name": "pi", "version": "1.5.2"}, {"name": "opencode", "version": "1.6.0"}]
+)
+def test_a_different_harness_name_or_version_is_not_comparable(
+    tasks: Path, tmp_path: Path, config: EvalConfig, harness: dict[str, str]
+) -> None:
+    base = EvalConfig.model_validate(
+        eval_dict(tasks, tmp_path, harnesses=[{"name": "pi", "version": "1.6.0"}])
+    )
+    other = EvalConfig.model_validate(eval_dict(tasks, tmp_path, harnesses=[harness]))
+    v = verdict(manifest(base, "a", info()), manifest(other, "b", info()))
+    assert not v.comparable and {d.category for d in v.blocking} == {"harness"}
+
+
+def test_open_and_inference_only_runs_are_not_comparable_and_the_report_says_which(
+    tasks: Path, tmp_path: Path
+) -> None:
+    from agent_harness_lab.reporting.writers import render_run
+
+    def cfg(mode: str) -> EvalConfig:
+        return EvalConfig.model_validate(
+            eval_dict(
+                tasks,
+                tmp_path,
+                inference={"backend": "openai_compatible", "base_url": "http://h:1/v1"},
+                model={"id": "m", "revision_unpinned": True},
+                runner={"type": "harbor", "version": "0.27.0", "sandbox_network": mode},
+            )
+        )
+
+    a, b = manifest(cfg("open"), "a", info()), manifest(cfg("inference_only"), "b", info())
+    v = verdict(a, b)
+    assert not v.comparable and any("sandbox_network" in d.base + d.candidate for d in v.blocking)
+    assert "Sandbox network: **open**" in render_run(a, [])
+    assert "Sandbox network: inference_only" in render_run(b, [])
+
+
+def test_history_strict_rate_counts_a_verifier_error_as_a_failure(tmp_path: Path, config: EvalConfig) -> None:
+    rows = [real("t0"), real("t1", "failed"), real("t2", "verifier_error", error="no marker")]
+    save(tmp_path, manifest(config, "v", info()), rows)
+    row = history(tmp_path)[0]
+    assert (row.solve_rate, row.n_verifier_errors, row.strict_solve_rate) == (0.5, 1, pytest.approx(1 / 3))

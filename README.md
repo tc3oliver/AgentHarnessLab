@@ -70,10 +70,35 @@ uv run agentlab benchmark info --suite general-coding
 uv run agentlab benchmark run --suite general-coding --profile quick --model MODEL_ID \
   --base-url http://HOST:8000/v1 --harness pi-reference --mode controlled
 uv run agentlab benchmark history --suite general-coding
+# Terminal-Bench needs an open sandbox network and is its own suite: --suite terminal-bench-only
 uv run agentlab compare PAST_RUN_NAME NEW_RUN_NAME
 ```
 
 `compare` refuses runs that differ in suite, profile, tasks, harness or configuration, and says which.
+Baselines use `--harness pi-reference` (Pi 1.5.2) so that they compare with each other.
+
+Reproducibility of the general-coding benchmarks:
+
+- Task lists are pinned by commit and by `tasks_hash` per profile. SWE-bench Multilingual tasks build `FROM`
+  a mutable `:latest` image; `benchmarks/locks/swebench-multilingual.yaml` holds its digest for the smoke and
+  quick tasks, `benchmark run` refuses to start when the tag points at another digest and records the digests in the
+  manifest, and `compare` warns when two runs used other digests. Tasks outside smoke and quick are not pinned.
+- Residual limits of the SWE-bench Multilingual verifier layer (`verifier_prep: uv-offline`): the uv cache is
+  writable by the agent (it is root in the container), so an agent could break the verifier's environment; such
+  a trial prints no result and is a `verifier_error`, which `pass@1` leaves out and `strict` counts as a failure
+  (both are shown). The dependencies of the layer's own packages are resolved when the image is built, not
+  pinned beforehand; the `task_images` hash in the manifest shows when an image changed.
+- Quick profiles are chosen by a fixed rule (strata by category or language, hash order), never by looking at
+  a model's results. A task the rule picked is replaced by the next task of its stratum when it fails a control or
+  a validity check. Terminal-Bench 2.1: `build-cython-ext`, `qemu-alpine-ssh`, `qemu-startup` and
+  `torch-pipeline-parallelism` failed the oracle control on Harbor 0.27.0 in our sandbox. SWE-bench Multilingual:
+  `apache__druid-15402`, `apache__lucene-12626`, `briannesbitt__carbon-2813` and `caddyserver__caddy-4943` need
+  the network at test time (environmental criterion: tasks that fetch dependencies when the verifier runs are
+  dropped, which favours vendored dependencies, so the quick list is not repository-balanced and Java is lombok
+  only); `jekyll__jekyll-8761` fails the validity rule. Validity rule (applied to all 300 tasks, see
+  `agent_harness_lab/benchmark/validity.py`): a task is excluded when a FAIL_TO_PASS test name appears in the gold
+  patch but not in the test patch, because an agent could only pass it by guessing the name (a heuristic on names: it cannot judge derived names and its recall on real invalid tasks is not measured, see the catalog notes); it flags
+  `jekyll__jekyll-8761` and `jekyll__jekyll-8771`, excluded from every profile via `exclude_task_names`.
 
 ## Research questions
 

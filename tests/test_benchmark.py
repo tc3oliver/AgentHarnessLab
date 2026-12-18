@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from agent_harness_lab.benchmark.build import build_config, dataset_data, harness_config, select
-from agent_harness_lab.benchmark.spec import Catalog
+from agent_harness_lab.benchmark.spec import PROFILES, Catalog
 from agent_harness_lab.cli import app
 from agent_harness_lab.core.config import DatasetConfig, EvalConfig
 from agent_harness_lab.core.manifest import BenchmarkInfo, Manifest, new_manifest
@@ -29,7 +30,7 @@ def test_suites_expand_without_duplicates(catalog: Catalog) -> None:
 def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog) -> None:
     selection = select(catalog, "all", "quick")
     assert "firmware-bios" not in [b.name for b in selection.included]
-    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc", "terminal-bench-2.1"}
+    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc"}
     assert selection.info().skipped
 
 
@@ -57,7 +58,7 @@ def test_build_config_pins_tasks_and_marks_unpinned_model(
 ) -> None:
     monkeypatch.chdir(ROOT)
     config = build_config(
-        select(catalog, "general-coding", "quick"),
+        select(catalog, "swebench-multilingual-only", "quick"),
         name="t",
         model="some-model",
         base_url="http://127.0.0.1:9/v1",
@@ -65,8 +66,77 @@ def test_build_config_pins_tasks_and_marks_unpinned_model(
         harnesses=["pi-reference"],
     )
     assert config.model.revision is None and config.model.revision_unpinned
-    assert config.datasets[0].task_names == catalog.benchmarks["devbench"].profiles["quick"]
+    assert config.datasets[0].task_names == catalog.benchmarks["swebench-multilingual"].profiles["quick"]
     assert config.runner.type == "harbor" and config.runner.sandbox_network == "inference_only"
+    assert config.runner.verifier_prep == "uv-offline" and not config.runner.declared_images
+
+
+def _config(catalog: Catalog, suite: str):  # type: ignore[no-untyped-def]
+    return build_config(
+        select(catalog, suite, "quick"),
+        name="t",
+        model="m",
+        base_url="http://127.0.0.1:9/v1",
+        agent_base_url=None,
+        harnesses=["pi-reference"],
+    )
+
+
+def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    tb = _config(catalog, "terminal-bench-only")
+    assert tb.runner.sandbox_network == "open" and tb.runner.declared_images
+    assert _config(catalog, "general-coding").runner.sandbox_network == "inference_only"
+    open_sel = select(catalog, "terminal-bench-only", "quick")
+    closed_sel = select(catalog, "general-coding", "quick")
+    mixed = dataclasses.replace(open_sel, included=[*closed_sel.included, *open_sel.included])
+    with pytest.raises(ConfigError, match=r"different sandbox networks.*terminal-bench-2.1"):
+        build_config(
+            mixed,
+            name="t",
+            model="m",
+            base_url="http://127.0.0.1:9/v1",
+            agent_base_url=None,
+            harnesses=["pi-reference"],
+        )
+
+
+# suite/profile pairs that legitimately select nothing: the only member has no such profile
+EXPECTED_EMPTY = {("pipeline-check", "quick"), ("pipeline-check", "full")}
+
+
+def test_every_suite_and_profile_builds_a_config(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here, not for a user."""
+    monkeypatch.chdir(ROOT)
+    built = planned_only = 0
+    empty: set[tuple[str, str]] = set()
+    for suite in sorted(catalog.suites):
+        if all(b.status != "available" for b in catalog.expand(suite)):
+            planned_only += len(PROFILES)  # every member is planned: nothing can run yet
+            continue
+        for profile in PROFILES:
+            try:
+                selection = select(catalog, suite, profile)
+            except ConfigError as err:
+                assert "nothing to run" in str(err) and (suite, profile) in EXPECTED_EMPTY, (
+                    f"{suite}/{profile}: {err}"
+                )
+                empty.add((suite, profile))
+                continue
+            config = build_config(
+                selection,
+                name="t",
+                model="m",
+                base_url="http://127.0.0.1:9/v1",
+                agent_base_url=None,
+                harnesses=["pi-reference"],
+            )
+            assert config.datasets, f"{suite}/{profile}"
+            built += 1
+    assert empty == EXPECTED_EMPTY
+    assert built == len(catalog.suites) * len(PROFILES) - planned_only - len(EXPECTED_EMPTY)
 
 
 def test_catalog_rejects_a_misnamed_entry(tmp_path: Path) -> None:
