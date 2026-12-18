@@ -24,7 +24,7 @@ import re
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -107,10 +107,31 @@ def defines_main(path: Path) -> bool:
     return any(re.search(r"\sT\s+main$", ln) for ln in proc.stdout.splitlines())
 
 
+Exempt = Sequence[Sequence[str]]
+
+
+def exempted(tokens: list[str], i: int, extra: Exempt, used: list[tuple[str, ...]] | None) -> int:
+    """How many tokens starting at `tokens[i]` a stack explicitly allows (0: none): an exact single token such
+    as ("-U_FORTIFY_SOURCE",) or an exact pair such as ("-x", "assembler-with-cpp"). No patterns."""
+    for item in extra:
+        n = len(item)
+        if tuple(tokens[i : i + n]) == tuple(item) and n in (1, 2):
+            if used is not None and tuple(item) not in used:
+                used.append(tuple(item))
+            return n
+    return 0
+
+
 def check_link_line(
-    line: str, build: Path, own_dir: str, nm_main: Callable[[Path], bool] = defines_main
+    line: str,
+    build: Path,
+    own_dir: str,
+    nm_main: Callable[[Path], bool] = defines_main,
+    extra_allowed: Exempt = (),
+    used: list[tuple[str, ...]] | None = None,
 ) -> tuple[list[str], list[Path]]:
-    """Return (problems, object files). `own_dir` is the target's `<name>.p` dir relative to the build dir."""
+    """Return (problems, object files). `own_dir` is the target's `<name>.p` dir relative to the build dir.
+    `extra_allowed`: exact tokens or token pairs a stack may add to the allow-list (recorded in `used`)."""
     problems: list[str] = []
     objects: list[Path] = []
     build_dirs: list[Path] = []
@@ -120,6 +141,9 @@ def check_link_line(
         return [f"link command does not start with a known compiler: {tokens[:1]}"], objects
     i = 1
     while i < len(tokens):
+        if n := exempted(tokens, i, extra_allowed, used):
+            i += n
+            continue
         tok = tokens[i]
         i += 1
         if tok == "-o":
@@ -170,12 +194,18 @@ def compile_map(lines: list[str]) -> dict[str, tuple[str, list[str]]]:
     return out
 
 
-def compile_problems(tokens: list[str], app: Path, test_re: list[re.Pattern[str]]) -> list[str]:
+def compile_problems(
+    tokens: list[str],
+    app: Path,
+    test_re: list[re.Pattern[str]],
+    extra_allowed: Exempt = (),
+    used: list[tuple[str, ...]] | None = None,
+) -> list[str]:
     """Allow-list for the compile command of a test object: a plain compiler, known warning/optimisation/
     language flags, `-D` macros that do not redefine gtest, `-I`/`-isystem` directories under /app or /usr,
     `-include` only of a restored test file, and `-o`, `-MF`, `-c` paths inside the build or source tree.
     Everything else (-B, -wrapper, -specs, -fplugin, -x, @file, --sysroot, -iprefix, -imacros, -U ...) is a
-    problem."""
+    problem, except the exact tokens or token pairs in `extra_allowed` (recorded in `used`)."""
     build = (app / "build").resolve()
     root = app.resolve()
     problems = []
@@ -194,6 +224,9 @@ def compile_problems(tokens: list[str], app: Path, test_re: list[re.Pattern[str]
 
     i = 1
     while i < len(tokens):
+        if n := exempted(tokens, i, extra_allowed, used):
+            i += n
+            continue
         tok = tokens[i]
         i += 1
         value = ""
@@ -211,7 +244,10 @@ def compile_problems(tokens: list[str], app: Path, test_re: list[re.Pattern[str]
         elif tok in ("-I", "-isystem"):
             ok = bool(value) and dir_ok(value)
         elif tok == "-include":
-            ok = inside(value, build, root) and is_test_path(relpath(build / value, app), test_re)
+            generated = (app / "build" / value).parent == app / "build" and value.endswith(".h")  # config.h
+            ok = generated or (
+                inside(value, build, root) and is_test_path(relpath(build / value, app), test_re)
+            )
         elif tok.startswith("-D"):
             ok = len(tok) > 2 and not BAD_DEFINE.match(tok)
         else:
@@ -241,6 +277,8 @@ def audit_executable(
     test_re: list[re.Pattern[str]],
     run: Run,
     nm_main: Callable[[Path], bool] = defines_main,
+    extra_allowed: Exempt = (),
+    used: list[tuple[str, ...]] | None = None,
 ) -> list[str]:
     """Problems found with one executable target; an empty list means the executable can be trusted."""
     build = app / "build"
@@ -258,7 +296,7 @@ def audit_executable(
     if proc.returncode != 0 or not lines:
         return [f"ninja gives no commands for {out_rel}"]
     link = lines[-1]
-    problems, objects = check_link_line(link, build, f"{out_rel}.p", nm_main)
+    problems, objects = check_link_line(link, build, f"{out_rel}.p", nm_main, extra_allowed, used)
     compiled = compile_map(lines[:-1])
     for obj in objects:
         orel = obj.relative_to(build).as_posix()
@@ -271,7 +309,9 @@ def audit_executable(
         if not in_tests and nm_main(obj):
             problems.append(f"{orel} defines main but is not compiled from a test file")
         if in_tests:
-            problems.extend(f"{orel} {why}" for why in compile_problems(src[1], app, test_re))
+            problems.extend(
+                f"{orel} {why}" for why in compile_problems(src[1], app, test_re, extra_allowed, used)
+            )
             deps = depfile_headers(app, src[1])
             if deps is None:
                 problems.append(f"{orel} has no depfile")
@@ -302,8 +342,10 @@ def tool_argv(line: str) -> list[str] | None:
 
 
 def plan_files(build: Path) -> list[Path]:
-    """The files that tell ninja and meson what to run: every *.ninja file, meson-info/ and meson-private/."""
+    """The files that tell ninja and meson what to run: every *.ninja file, the headers directly in build/
+    (a compile may `-include` one) and meson-info/ and meson-private/."""
     files = [p for p in build.rglob("*.ninja") if not p.is_dir()]
+    files.extend(p for p in build.glob("*.h") if not p.is_dir())  # e.g. config.h, which `-include` may name
     for sub in ("meson-info", "meson-private"):
         files.extend(p for p in (build / sub).rglob("*") if not p.is_dir())
     return sorted(set(files))
@@ -396,7 +438,14 @@ def ninja_commands(run_user: Run, out_rel: str) -> subprocess.CompletedProcess[s
     return run_user(["ninja", "-C", "build", "-t", "commands", out_rel], 120)
 
 
-def rebuild_tests(outputs: list[str], app: Path, test_re: list[re.Pattern[str]], run_user: Run) -> list[str]:
+def rebuild_tests(
+    outputs: list[str],
+    app: Path,
+    test_re: list[re.Pattern[str]],
+    run_user: Run,
+    extra_allowed: Exempt = (),
+    used: list[tuple[str, ...]] | None = None,
+) -> list[str]:
     """Replace each test executable and each of its test-source objects with a fresh build done by the
     verifier after every process of the build step is dead: delete them, then run only the
     compile commands of those objects and the link command, taken from the frozen build plan with
@@ -427,7 +476,7 @@ def rebuild_tests(outputs: list[str], app: Path, test_re: list[re.Pattern[str]],
             ):
                 objects.append(tok)
                 steps.insert(len(objects) - 1, shlex.join(compiled[tok][1]))
-                bad = bad or bool(compile_problems(compiled[tok][1], app, test_re))
+                bad = bad or bool(compile_problems(compiled[tok][1], app, test_re, extra_allowed, used))
         argvs = [tool_argv(step) for step in steps]
         if bad or any(a is None for a in argvs):
             failed.append(out_rel)
