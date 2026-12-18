@@ -56,6 +56,10 @@ def main() -> None:
     details: dict[str, Any] = {"stage": "start"}
 
     def finish(reward: float, stage: str, **extra: object) -> None:
+        try:  # nothing the build user started may outlive this point: the reward is written as root, last
+            protected.kill_build_user()
+        except (RuntimeError, KeyError) as exc:
+            reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
         details.update(stage=stage, reward=reward, **extra)
         (log_dir / "reward.txt").write_text(f"{reward}\n")
         (log_dir / "details.json").write_text(json.dumps(details, indent=2))
@@ -65,12 +69,25 @@ def main() -> None:
     def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
         return run_shell(cmd, app, timeout)
 
+    def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+        """Repository code (configure, build, tests) runs as the unprivileged build user; whatever that user
+        left running is killed afterwards (a daemon could restore a file or swap a binary later)."""
+        result = run(protected.build_command(cmd), timeout)
+        try:
+            protected.kill_build_user()
+        except (RuntimeError, KeyError) as exc:
+            finish(0.0, "env_error", error=f"cannot stop the build user: {exc}")
+        return result
+
     test_re = [re.compile(p) for p in config["test_paths"]]
     try:
         base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
     except OSError:
         base_ref = ""
-    protected.kill_strays()  # background processes of the agent must not outlive its session
+    try:
+        protected.kill_strays()  # background processes of the agent must not outlive its session
+    except RuntimeError as exc:
+        finish(0.0, "env_error", error=str(exc))
     if "protected" not in config:
         finish(0.0, "config_error", error="config.json has no protected section")
     if tampered := protected.find_tampering(app, base_ref, config["protected"], test_re):
@@ -98,19 +115,19 @@ def main() -> None:
         if moved := protected.changed(before, protected.tree_state(app, watch)):
             finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
 
-    if run("rm -rf build", 120).returncode != 0 or (app / "build").exists():
-        finish(0.0, "tampered", error="the build dir could not be removed")
-    if (r := run(config["build"]["setup"], 600)).returncode != 0:
+    if failed := protected.prepare_sandbox(app, run):
+        finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
+    if (r := run_build(config["build"]["setup"], 600)).returncode != 0:
         finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
     # -j 4: the default job count lets parallel bmcweb compiles exceed the 16 GiB container limit (OOM kill).
-    if (r := run("ninja -j 4 -C build", 1500)).returncode != 0:
+    if (r := run_build("ninja -j 4 -C build", 1500)).returncode != 0:
         out = r.stdout + r.stderr
         marks = ("FAILED", " error: ", "Killed")
         keys = [ln[:200] for ln in out.splitlines() if any(m in ln for m in marks)]
         finish(0.0, "build_failed", error="\n".join(keys[:8]) + "\n" + out[-1000:])
     integrity("build")
 
-    run(
+    run_build(
         "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
         "meson test -C build --no-rebuild --num-processes 1'",
         1500,
@@ -131,6 +148,7 @@ def main() -> None:
     except ValueError:
         targets, tests = [], []
     audited: dict[str, list[str]] = {}
+    audited_sha: dict[str, str] = {}
 
     def problems_of(target: dict[str, Any], output: str) -> list[str]:
         """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
@@ -138,6 +156,7 @@ def main() -> None:
             audited[output] = (
                 [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
             ) + meson_audit.audit_executable(target, output, app, test_re, run)
+            audited_sha[output] = meson_audit.file_sha(output)
         return audited[output]
 
     by_output = {f: t for t in targets for f in t.get("filename", [])}
@@ -173,7 +192,11 @@ def main() -> None:
             continue
         report = Path("/tmp") / f"fw-{secrets.token_hex(16)}.xml"  # noqa: S108 (random name)
         argv = f"'{output}' --gtest_filter='{case}' --gtest_output=xml:{report}"
-        proc = run(
+        if meson_audit.file_sha(output) != audited_sha[output]:  # swapped between the audit and the run
+            f2p_bad.append(spec)
+            details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
+            continue
+        proc = run_build(
             f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300
         )
         xml_ok = report.is_file() and gtest_xml_passed(report.read_text(), case)
