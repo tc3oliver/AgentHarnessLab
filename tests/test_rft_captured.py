@@ -245,3 +245,13 @@ def test_save_turns_keeps_agent_turns_and_drops_discarded(
     rec = json.loads((tmp_path / "a__b-1.a1.json").read_text())
     assert rec["model_calls"] == 2 and rec["agent_roots"] == 1
     assert not any(t["error"] for t in rec["turns"])
+
+
+def test_screen_sampling_defaults_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    screen = screen_module(monkeypatch)
+    assert screen.screen_sampling({}) == {"temperature": 1.0, "top_p": 1.0, "top_k": -1}
+    assert screen.screen_sampling({"SCREEN_TEMPERATURE": "0.8", "SCREEN_TOP_K": "20"}) == {
+        "temperature": 0.8,
+        "top_p": 1.0,
+        "top_k": 20,
+    }
