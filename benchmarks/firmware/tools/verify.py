@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -35,20 +36,23 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
-    """A command that exceeds its time limit has failed (exit 124); it does not crash the verifier."""
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
     try:
-        return subprocess.run(
-            cmd, shell=True, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
 
-def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run repository code (configure, build, tests) as the unprivileged build user, then stop everything
     that user left running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
-    result = run(protected.build_command(cmd), timeout)
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
+    )
     try:
         protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
@@ -81,7 +85,7 @@ for root, dirs, files in os.walk(APP):
             (APP / rel).unlink()
 with tarfile.open("/tests/base_tests.tar.gz") as pristine:
     pristine.extractall(APP, filter="data")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
 # Repo code runs during the build and the test run (generator scripts, custom targets, linked agent code).
@@ -105,7 +109,10 @@ if failed := protected.prepare_sandbox(APP, run):
 setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
 if (r := run_build(setup, 600)).returncode != 0:
     finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
-plan.update(meson_audit.freeze_plan(APP, run))  # what ninja and meson run is fixed from here on
+try:
+    plan.update(meson_audit.freeze_plan(APP))  # what ninja and meson run is fixed from here on
+except (ValueError, OSError) as exc:
+    finish(0.0, "tampered", step="configure", error=str(exc))
 if (r := run_build("ninja -C build", 1500)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
 integrity("build")
@@ -113,8 +120,11 @@ integrity("build")
 targets: list[dict[str, Any]] = []
 tests: list[dict[str, Any]] = []
 try:
-    targets = json.loads(run("meson introspect build --targets", 120).stdout)
-    tests = json.loads(run("meson introspect build --tests", 120).stdout)
+    # run as the build user: what meson prints comes from files the build user wrote, so it is only data
+    targets = meson_audit.trusted_targets(
+        json.loads(run_build(["meson", "introspect", "build", "--targets"], 120).stdout), APP
+    )
+    tests = json.loads(run_build(["meson", "introspect", "build", "--tests"], 120).stdout)
 except ValueError:
     pass
 by_output = {f: t for t in targets for f in t.get("filename", [])}
@@ -134,7 +144,7 @@ def problems_of(target: dict[str, Any], output: str) -> list[str]:
     if output not in audited:
         audited[output] = (
             [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
-        ) + meson_audit.audit_executable(target, output, APP, test_re, run)
+        ) + meson_audit.audit_executable(target, output, APP, test_re, run_build)
         audited_sha[output] = meson_audit.file_sha(output)
         libs, lib_shas[output] = meson_audit.library_problems(output, APP, build_libs, run_build)
         audited[output] += libs
@@ -149,13 +159,18 @@ for spec in CONFIG["fail_to_pass"]:
     _target, _output = meson_audit.resolve_target(targets, spec.partition("::")[0])
     if _target is not None:
         to_relink.add(_output)
-if failed := meson_audit.rebuild_tests(sorted(to_relink), APP, test_re, run, run_build):
+if failed := meson_audit.rebuild_tests(sorted(to_relink), APP, test_re, run_build):
     finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
 integrity("rebuild")
 for _exe in sorted(to_relink):
     if _exe in by_output:
         problems_of(by_output[_exe], _exe)  # audited and pinned now; rechecked right before it is run
-
+# From here on nothing the build user runs can add or replace a file in build/ (a library found through
+# $ORIGIN/.., an object, a test binary): root-owned and read-only; only meson-logs/ stays writable.
+try:
+    meson_audit.lock_tree(APP / "build", skip=("meson-logs",))
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 env_cmd = (
     "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
     "meson test -C build --no-rebuild --num-processes 1'"
@@ -209,6 +224,11 @@ for spec in CONFIG["fail_to_pass"]:
     ):  # swapped between the audit and the run
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
+        continue
+    again, _ = meson_audit.library_problems(output, APP, build_libs, run_build)  # right before it is run
+    if again:
+        f2p_bad.append(spec)
+        details.setdefault("f2p_output", {})[spec] = "; ".join(again[:3])
         continue
     argv = f"'{output}' --gtest_filter='{case}'"
     proc = run_build(

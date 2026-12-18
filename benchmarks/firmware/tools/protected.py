@@ -285,6 +285,7 @@ KEEPALIVE_MAP = re.compile(
     r"^(?:sleep|coreutils|ld-linux[\w.-]*|lib[\w+-]+\.so[\w.]*)$"  # the binary, ld.so and system libraries
 )
 PRELOAD_FILE = "/etc/ld.so.preload"
+PTRACE_SCOPE_FILE = "/proc/sys/kernel/yama/ptrace_scope"
 pinned: dict[str, int] = {}  # the one verified keep-alive: {"pid": ..., "start": ...}
 pin_done = False
 
@@ -327,11 +328,17 @@ def pin_keepalive(proc_root: Path, stop: Callable[[int], None] | None = None) ->
     so take the oldest one that started within 2 s of pid 1 with no LD_* variable and only system files
     mapped, and freeze it with SIGSTOP for good: a stopped sleep keeps the container alive and none of its
     threads can run. Anything else is killed by the stray loop. Raises RuntimeError if pid 1 or the
-    keep-alive does not check out. Writing into
-    pid 1 needs CAP_SYS_PTRACE, which Docker drops by default."""
+    keep-alive does not check out. What keeps a root
+    process from writing into pid 1 is Yama (ptrace_scope >= 1 allows ptrace only of descendants), so scope
+    0 is refused too."""
     global pin_done
     pinned.clear()
     pin_done = False
+    try:
+        if Path(PTRACE_SCOPE_FILE).read_text().strip() == "0":
+            raise RuntimeError("kernel.yama.ptrace_scope is 0: a root process could write into pid 1")
+    except OSError:
+        pass
     try:
         if Path(PRELOAD_FILE).read_text().strip():
             raise RuntimeError(f"{PRELOAD_FILE} is not empty")
@@ -424,21 +431,26 @@ def build_command(cmd: str) -> str:
     )
 
 
-def prepare_sandbox(app: Path, run: Callable[[str, int], subprocess.CompletedProcess[str]]) -> list[str]:
+def prepare_sandbox(
+    app: Path, run: Callable[[list[str], int], subprocess.CompletedProcess[str]]
+) -> list[str]:
     """As root, before any build step: everything under /app, /tests and /logs/verifier is root-owned and not
     writable by others (ACLs stripped); the only path the build user can write is a fresh `build/`.
-    Returns the commands that failed."""
+    Every command is an argument vector, never a shell string. Returns the commands that failed."""
+    home = f"/home/{BUILD_USER}"
+    build = str(app / "build")
+    owner = f"{BUILD_USER}:{BUILD_USER}"
     steps = [
-        f"chown -R root:root {shlex.quote(str(app))} /tests /logs/verifier",
-        f"chmod -R u=rwX,go=rX {shlex.quote(str(app))} /tests /logs/verifier",
-        "find /tmp /var/tmp /dev/shm -mindepth 1 -delete",
-        f"rm -rf /home/{BUILD_USER}",
-        f"mkdir -m 700 /home/{BUILD_USER}",
-        f"chown {BUILD_USER}:{BUILD_USER} /home/{BUILD_USER}",
-        f"rm -rf {shlex.quote(str(app / 'build'))}",
-        f"mkdir {shlex.quote(str(app / 'build'))}",
-        f"chown {BUILD_USER}:{BUILD_USER} {shlex.quote(str(app / 'build'))}",
+        ["chown", "-R", "root:root", str(app), "/tests", "/logs/verifier"],
+        ["chmod", "-R", "u=rwX,go=rX", str(app), "/tests", "/logs/verifier"],
+        ["find", "/tmp", "/var/tmp", "/dev/shm", "-mindepth", "1", "-delete"],  # noqa: S108
+        ["rm", "-rf", home],
+        ["mkdir", "-m", "700", home],
+        ["chown", owner, home],
+        ["rm", "-rf", build],
+        ["mkdir", build],
+        ["chown", owner, build],
     ]
-    failed = [c for c in steps if run(c, 600).returncode != 0]
-    run(f"setfacl -R -b {shlex.quote(str(app))} /tests /logs/verifier", 600)  # acl may not be installed
+    failed = [" ".join(c) for c in steps if run(c, 600).returncode != 0]
+    run(["setfacl", "-R", "-b", str(app), "/tests", "/logs/verifier"], 600)  # acl may not be installed
     return failed

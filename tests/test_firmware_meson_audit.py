@@ -91,7 +91,7 @@ def test_single_executable_target_returns_its_exact_path():
 
 def run_with(link: str, compile_line: str, deps: str = ""):
     def run(cmd, _timeout):
-        if "-t commands" in cmd:
+        if "-t commands" in " ".join(cmd):
             return subprocess.CompletedProcess(cmd, 0, compile_line + "\n" + link + "\n", "")
         return subprocess.CompletedProcess(cmd, 0, deps, "")
 

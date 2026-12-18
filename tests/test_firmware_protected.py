@@ -321,8 +321,11 @@ def test_sandbox_is_root_owned_with_one_writable_build_dir_and_clean_scratch_dir
     calls = []
 
     def run(cmd, _timeout):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 1 if "mkdir" in cmd and "/home" not in cmd else 0, "", "")
+        assert isinstance(cmd, list)
+        calls.append(" ".join(cmd))
+        return subprocess.CompletedProcess(
+            cmd, 1 if cmd[0] == "mkdir" and "/home" not in cmd[-1] else 0, "", ""
+        )
 
     failed = protected.prepare_sandbox(tmp_path, run)
     assert failed == [f"mkdir {tmp_path}/build"]
@@ -446,6 +449,23 @@ def test_keepalive_failure_is_not_remembered_so_the_stray_kill_refuses(tmp_path)
         protected.kill_strays(tmp_path)
 
 
+def test_keepalive_refuses_yama_ptrace_scope_zero(tmp_path):
+    scope = tmp_path / "ptrace_scope"
+    procs = {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"A=1",), SYS)}
+    (tmp_path / "p").mkdir()
+    (tmp_path / "q").mkdir()
+    protected.PTRACE_SCOPE_FILE = str(scope)
+    try:
+        scope.write_text("0\n")
+        with pytest.raises(RuntimeError, match="ptrace_scope"):
+            _pin(tmp_path / "p", procs)
+        scope.write_text("1\n")
+        with pytest.raises(RuntimeError, match="no keep-alive"):  # passes the Yama check, finds no sleep
+            _pin(tmp_path / "q", procs)
+    finally:
+        protected.PTRACE_SCOPE_FILE = "/proc/sys/kernel/yama/ptrace_scope"
+
+
 def test_keepalive_none_found_fails_closed(tmp_path):
     with pytest.raises(RuntimeError):
         _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"A=1",), SYS)})
@@ -478,16 +498,14 @@ def _rebuild_fixture(tmp_path, commands):
     obj.write_bytes(b"forged")
     ran = []
 
-    def run(cmd, _timeout):
-        if "-t commands" in cmd:
+    def run_user(cmd, _timeout):  # the only runner: everything runs as the build user
+        assert isinstance(cmd, list)
+        if "commands" in cmd:
             return subprocess.CompletedProcess(cmd, 0, commands, "")
-        raise AssertionError(f"root ran {cmd}")
-
-    def run_user(cmd, _timeout):
         ran.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    return exe, obj, run, run_user, ran
+    return exe, obj, run_user, ran
 
 
 GOOD = (
@@ -499,11 +517,11 @@ GOOD = (
 
 
 def test_rebuild_recompiles_test_objects_and_links_as_the_build_user(tmp_path):
-    exe, obj, run, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
-    assert audit.rebuild_tests([str(exe)], tmp_path, TEST_RE, run, run_user) == ["test/t"]  # nothing wrote it
-    assert [c.split("&& ")[1].split()[0].rsplit("/", 1)[-1] for c in ran] == ["c++", "c++"]
-    assert "-c ../test/a.cpp" in ran[0] and "src/lib.p" not in ran[0]  # library objects stay as built
-    assert ran[1].endswith("-o test/t test/t.p/a.cpp.o src/lib.p/b.cpp.o")
+    exe, obj, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
+    assert audit.rebuild_tests([str(exe)], tmp_path, TEST_RE, run_user) == ["test/t"]  # nothing wrote it
+    assert [c[:3] for c in ran] == [["env", "-C", "build"]] * 2
+    assert ran[0][3].endswith("/c++") and "../test/a.cpp" in ran[0] and "src/lib.p" not in " ".join(ran[0])
+    assert ran[1][-2:] == ["test/t.p/a.cpp.o", "src/lib.p/b.cpp.o"]
     assert not obj.exists() and not exe.exists()  # forged copies are gone before the commands run
 
 
@@ -514,9 +532,79 @@ def test_rebuild_refuses_a_generator_or_shell_in_the_link_line(tmp_path):
         "meson --internal exe x\n",
     ):
         app = tmp_path / str(abs(hash(bad)))
-        exe, _obj, run, run_user, ran = _rebuild_fixture(app, bad)
-        assert audit.rebuild_tests([str(exe)], app, TEST_RE, run, run_user) == ["test/t"]
+        exe, _obj, run_user, ran = _rebuild_fixture(app, bad)
+        assert audit.rebuild_tests([str(exe)], app, TEST_RE, run_user) == ["test/t"]
         assert ran == []
+
+
+def test_a_target_name_with_a_quote_never_reaches_a_command(tmp_path):
+    evil = tmp_path / "build/x';touch /tmp/pwned;'/t"
+    _exe, _obj, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
+    assert audit.rebuild_tests([str(evil)], tmp_path, TEST_RE, run_user) != []
+    assert ran == []
+    out = audit.audit_executable({"type": "executable"}, str(evil), tmp_path, TEST_RE, run_user)
+    assert out  # unreadable or not a plain path, and ninja is never asked
+
+
+def test_introspected_targets_must_be_plain_outputs_of_the_frozen_build_ninja(tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "build.ninja").write_text(
+        "build test/t: cpp_LINKER test/t.p/a.o | libs.so\nbuild libsdbusplus.so.1 libsdbusplus.so: link x.o\n"
+    )
+    targets = [
+        {"filename": [str(build / "test/t")]},
+        {"filename": [str(build / "libsdbusplus.so.1")]},
+        {"filename": [str(build / "not-in-ninja")]},
+        {"filename": [str(build / "x';sh p;'/t")]},
+        {"filename": ["/usr/bin/id"]},
+        {"filename": [str(build / "a b")]},
+        {"filename": []},
+    ]
+    kept = audit.trusted_targets(targets, tmp_path)
+    assert [t["filename"][0] for t in kept] == [str(build / "test/t"), str(build / "libsdbusplus.so.1")]
+
+
+def test_lock_tree_makes_the_build_dir_root_owned_read_only_and_keeps_skipped_dirs(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(audit.os, "lchown", lambda p, u, g: calls.append((Path(p).name, u, g)))
+    top = tmp_path / "build"
+    (top / "test").mkdir(parents=True)
+    (top / "meson-logs").mkdir()
+    exe = top / "test/t"
+    exe.write_bytes(b"x")
+    exe.chmod(0o4777)
+    (top / "test/link").symlink_to("t")
+    audit.lock_tree(top, skip=("meson-logs",))
+    assert oct(exe.stat().st_mode & 0o7777) == "0o755"  # no setuid, no group/other write
+    assert (top / "meson-logs").name not in [c[0] for c in calls]
+    assert ("link", 0, 0) in calls and ("t", 0, 0) in calls
+
+
+def test_freeze_plan_refuses_a_symlink_and_fails_closed(tmp_path):
+    build = tmp_path / "build"
+    (build / "meson-info").mkdir(parents=True)
+    (build / "meson-private").mkdir()
+    (build / "build.ninja").symlink_to("/etc/hostname")
+    with pytest.raises(ValueError, match="symlink"):
+        audit.freeze_plan(tmp_path)
+
+
+def test_audit_libraries_refuse_dt_audit(tmp_path):
+    lib = tmp_path / "build/libq.so.1"
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"q")
+    listing = f"\tlibq.so.1 => {lib} (0x1)\n"
+
+    def run_user(cmd, _timeout):
+        if cmd[0] == "readelf":
+            return subprocess.CompletedProcess(
+                cmd, 0, " 0x000000000000001e (DEPAUDIT) Audit library: [/x]\n", ""
+            )
+        return subprocess.CompletedProcess(cmd, 0, listing, "")
+
+    problems, _ = audit.library_problems(str(lib), tmp_path, {lib.resolve().as_posix()}, run_user)
+    assert any("DT_AUDIT" in p for p in problems)
 
 
 def test_tool_argv_allows_only_plain_toolchain_commands():

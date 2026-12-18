@@ -61,7 +61,9 @@ refuses with stage `env_error`). The keep-alive is pinned once, at the start: th
 child of pid 1 that started within 2 s of pid 1, with no `LD_*` variable, no non-system file mapped and no
 `/etc/ld.so.preload`; it is stopped with SIGSTOP and never continued (a stopped child keeps the container up
 and none of its threads can run), and every lookalike is killed. If pid 1 or the keep-alive do not check
-out the verifier stops with `env_error`. Writing into pid 1 would need CAP_SYS_PTRACE, which Docker drops. It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
+out, or `kernel.yama.ptrace_scope` is 0, the verifier stops with `env_error`: what keeps a root process in
+the container from writing into pid 1 is Yama (scope 1 allows ptrace of descendants only), not
+CAP_SYS_PTRACE. It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
 writable by others, empties `/tmp`, `/var/tmp`, `/dev/shm` and `/home/fwbuild`, and runs configure, build
 and every test run as the unprivileged user `fwbuild` (created in the Dockerfile) with a cleared
 environment, no supplementary groups, `no_new_privs` and an empty capability bounding set, so a setuid or
@@ -80,14 +82,22 @@ compile flags of the test objects are an allow-list (known `-W`/`-O`/`-std`/`-f`
 `-x`, `--sysroot`, `-U` and the rest are refused), also for a plan edited while `meson setup` ran, and the
 gtest header check reads the compiler's own depfile, not `.ninja_deps`. `ld.so --list` then resolves every
 library of each test executable as the build user: gtest and gmock must come from `/usr`, every other
-library under `build/` must be an audited library target (its sha is rechecked before the run). The
-executables are audited and their sha recorded right after that, before any test runs. A binary or a test
+library under `build/` must be an audited library target (its sha is rechecked before the run); a test executable or build library with `DT_AUDIT` or `DT_DEPAUDIT`
+is refused. The verifier treats everything under `build/` (introspection JSON, `*.ninja`) as untrusted data:
+the root-owned verifier runs no shell string at all, `meson introspect` and `ninja -t commands` run as
+`fwbuild`, and a target is used only if its output is a plain path (`[\w./+-]`) and an output of the frozen
+`build.ninja`. The
+executables are audited and their sha recorded right after that, before any test runs; then `build/` is made
+root-owned and read-only (only `meson-logs/` stays writable), so a test cannot drop a library or object into
+it later, and the libraries are resolved again right before each F2P run. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
 the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository
 code that runs inside a step and rewrites a generated header or an object of agent (non-test) library code while that step runs, which
 the audit of link lines and `main` only partly covers; agent code
-linked into the test binary that prints a pass in-process; and the root-phase risks below.
+linked into the test binary that prints a pass in-process, including agent headers that redefine gtest macros
+for the whole test binary; and the root-phase risks below (a `/etc/ld.so.preload` written during the root phase
+counts as a toolchain change; the verifier refuses a non-empty one only as a check on the keep-alive).
 Other residual risk: as root, during its own phase, the agent could change the toolchain or the kernel
 settings of the container, or build a new root commit that reproduces every pinned blob and also
 holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is

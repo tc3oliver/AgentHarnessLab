@@ -19,6 +19,7 @@ Residual risk: a system library the agent rewrote under /usr; a flag this list d
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shlex
 import shutil
@@ -27,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-Run = Callable[[str, int], "subprocess.CompletedProcess[str]"]
+Run = Callable[[list[str], int], "subprocess.CompletedProcess[str]"]  # argv lists only: never a shell string
 
 COMPILER = re.compile(r"^(?:/usr/bin/)?(?:g\+\+|c\+\+|gcc|cc|clang\+\+|clang)(?:-\d+)?$")
 SAFE_FLAG = re.compile(
@@ -250,7 +251,9 @@ def audit_executable(
                 return [f"{out_rel} is not an ELF executable"]
     except OSError:
         return [f"{out_rel} cannot be read"]
-    proc = run(f"ninja -C build -t commands '{out_rel}'", 120)
+    if not SAFE_PATH.match(out_rel):
+        return [f"{out_rel} is not a plain path"]
+    proc = ninja_commands(run, out_rel)
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     if proc.returncode != 0 or not lines:
         return [f"ninja gives no commands for {out_rel}"]
@@ -300,39 +303,102 @@ def tool_argv(line: str) -> list[str] | None:
 
 def plan_files(build: Path) -> list[Path]:
     """The files that tell ninja and meson what to run: every *.ninja file, meson-info/ and meson-private/."""
-    files = [p for p in build.rglob("*.ninja") if p.is_file()]
+    files = [p for p in build.rglob("*.ninja") if not p.is_dir()]
     for sub in ("meson-info", "meson-private"):
-        files.extend(p for p in (build / sub).rglob("*") if p.is_file())
+        files.extend(p for p in (build / sub).rglob("*") if not p.is_dir())
     return sorted(set(files))
 
 
-def freeze_plan(app: Path, run: Run) -> dict[str, str]:
+def safe_sha(path: Path) -> str:
+    try:
+        return file_sha(path)
+    except OSError:
+        return "unreadable"
+
+
+def lock_tree(top: Path, skip: tuple[str, ...] = ()) -> None:
+    """Make `top` root-owned and not writable by others, without following symlinks and without running a
+    program: owner root, setuid/setgid and write bits of group and others cleared, directories searchable.
+    Top-level entries named in `skip` are left alone."""
+    for dirpath, dirs, files in os.walk(top):
+        if Path(dirpath) == top:
+            dirs[:] = [d for d in dirs if d not in skip]
+            files[:] = [f for f in files if f not in skip]
+        for name in [*dirs, *files, "."]:
+            path = Path(dirpath) / name
+            os.lchown(path, 0, 0)
+            if not path.is_symlink():
+                mode = path.lstat().st_mode & 0o755
+                path.chmod(mode | 0o555 if path.is_dir() else mode)
+
+
+def freeze_plan(app: Path) -> dict[str, str]:
     """Right after configure (all its processes dead): record the sha of the build plan and make it root-owned
-    and read-only, so a reconfigure during the build fails and any rewrite is visible in `plan_changed`."""
+    and read-only, so a reconfigure during the build fails and any rewrite is visible in `plan_changed`.
+    A symlink among the plan files is refused (ValueError)."""
     build = app / "build"
-    plan = {p.relative_to(build).as_posix(): file_sha(p) for p in plan_files(build)}
-    q = shlex.quote(str(build))
-    run(
-        f"chown -R root:root {q}/meson-info {q}/meson-private; chmod -R a-w {q}/meson-info {q}/meson-private",
-        120,
-    )
-    for p in plan_files(build):
-        run(f"chown root:root {shlex.quote(str(p))}; chmod a-w {shlex.quote(str(p))}", 60)
+    files = plan_files(build)
+    if links := [p for p in files if p.is_symlink()]:
+        raise ValueError(f"symlink in the build plan: {links[0].relative_to(build)}")
+    plan = {p.relative_to(build).as_posix(): safe_sha(p) for p in files}
+    for sub in ("meson-info", "meson-private"):
+        lock_tree(build / sub)
+    for p in files:
+        os.chown(p, 0, 0)
+        p.chmod(p.stat().st_mode & 0o755 & ~0o222)
     return plan
 
 
 def plan_changed(plan: dict[str, str], app: Path) -> list[str]:
     """Files of the frozen build plan that were replaced, edited, added or deleted since `freeze_plan`."""
     build = app / "build"
-    now = {p.relative_to(build).as_posix(): file_sha(p) for p in plan_files(build)}
+    now = {p.relative_to(build).as_posix(): safe_sha(p) for p in plan_files(build)}
     return sorted(k for k in plan.keys() | now.keys() if plan.get(k) != now.get(k))
 
 
-def rebuild_tests(
-    outputs: list[str], app: Path, test_re: list[re.Pattern[str]], run: Run, run_user: Run
-) -> list[str]:
+SAFE_PATH = re.compile(r"^[\w./+-]+$")
+NINJA_BUILD = re.compile(r"^build ([^:\n$]+):", re.M)
+
+
+def ninja_outputs(build: Path) -> set[str]:
+    """Output paths of the edges in the (frozen) build.ninja, read as data."""
+    try:
+        text = (build / "build.ninja").read_text(errors="replace")
+    except OSError:
+        return set()
+    return {out for m in NINJA_BUILD.finditer(text) for out in m.group(1).split() if out != "|"}
+
+
+def trusted_targets(targets: list[dict[str, Any]], app: Path) -> list[dict[str, Any]]:
+    """What `meson introspect` printed is data from the build dir: keep only targets whose every output is a
+    plain path (no quote, space or shell character) inside the build dir and an output of the frozen
+    build.ninja."""
+    build = app / "build"
+    known = ninja_outputs(build)
+    kept = []
+    for t in targets:
+        names = t.get("filename")
+        if not isinstance(names, list) or not names:
+            continue
+        ok = True
+        for name in names:
+            if not isinstance(name, str) or not SAFE_PATH.match(name):
+                ok = False
+                break
+            rel = relpath(name, build)
+            ok = ok and not Path(rel).is_absolute() and not rel.startswith("..") and rel in known
+        if ok:
+            kept.append(t)
+    return kept
+
+
+def ninja_commands(run_user: Run, out_rel: str) -> subprocess.CompletedProcess[str]:
+    return run_user(["ninja", "-C", "build", "-t", "commands", out_rel], 120)
+
+
+def rebuild_tests(outputs: list[str], app: Path, test_re: list[re.Pattern[str]], run_user: Run) -> list[str]:
     """Replace each test executable and each of its test-source objects with a fresh build done by the
-    verifier after every process of the build step is dead: delete them (`run`, root), then run only the
+    verifier after every process of the build step is dead: delete them, then run only the
     compile commands of those objects and the link command, taken from the frozen build plan with
     `ninja -t commands` (nothing is built by ninja, so no generator or reconfigure runs), as the build user
     (`run_user`), each one checked to be a plain toolchain command. Generated headers and library objects
@@ -341,7 +407,10 @@ def rebuild_tests(
     build = app / "build"
     for output in outputs:
         out_rel = relpath(output, build)
-        cmds = run(f"ninja -C build -t commands '{out_rel}'", 120)
+        if not SAFE_PATH.match(out_rel):
+            failed.append(out_rel)
+            continue
+        cmds = ninja_commands(run_user, out_rel)
         lines = [ln for ln in cmds.stdout.splitlines() if ln.strip()]
         if cmds.returncode != 0 or not lines:
             failed.append(out_rel)
@@ -371,7 +440,7 @@ def rebuild_tests(
         ]
         for path in stale:
             Path(path).unlink(missing_ok=True)
-        ok = all(run_user(f"cd build && {shlex.join(a)}", 900).returncode == 0 for a in argvs if a)
+        ok = all(run_user(["env", "-C", "build", *a], 900).returncode == 0 for a in argvs if a)
         if not ok or not Path(output).is_file():
             failed.append(out_rel)
     return failed
@@ -398,11 +467,14 @@ def library_problems(
     gmock must come from /usr, any other library under the build dir must be an audited library target.
     Returns (problems, sha of each build library it uses) so they can be rechecked right before the run."""
     build = (app / "build").resolve()
-    proc = run_user(f"{shlex.quote(loader())} --list {shlex.quote(output)}", 120)
+    proc = run_user([loader(), "--list", output], 120)
     if proc.returncode != 0:
         return [f"cannot list the libraries of {relpath(output, build)}"], {}
     problems: list[str] = []
     shas: dict[str, str] = {}
+    audit_hooks = run_user(["readelf", "-d", output], 120).stdout
+    if re.search(r"\((?:AUDIT|DEPAUDIT)\)", audit_hooks):
+        problems.append(f"{relpath(output, build)} has an audit library (DT_AUDIT/DT_DEPAUDIT)")
     for line in proc.stdout.splitlines():
         if m := NOT_FOUND.match(line):
             problems.append(f"library {m.group(1)} not found")
@@ -414,6 +486,10 @@ def library_problems(
                     problems.append(f"{name} resolves to {path}, which is not an audited library target")
                 else:
                     shas[real.as_posix()] = file_sha(real)
+                    if re.search(
+                        r"\((?:AUDIT|DEPAUDIT)\)", run_user(["readelf", "-d", str(real)], 120).stdout
+                    ):
+                        problems.append(f"{real.name} has an audit library (DT_AUDIT/DT_DEPAUDIT)")
             elif not real.as_posix().startswith("/usr/"):
                 problems.append(f"{name} resolves to {path}, outside /usr and the build dir")
     return problems, shas
