@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -89,12 +90,23 @@ def run_make(tmp_path: Path, extra: dict) -> Path:
     return tmp_path / "out" / ("openbmc__demo-" + gold[:8])
 
 
+def unsealed(path):
+    """The verifier with its MANIFEST (filled in by make_task.seal_tests) put back to the empty template."""
+    return re.sub(
+        r"(MANIFEST: dict\[str, str\] = )\{.*?\}(  # sha256)",
+        r"\1{}\2",
+        path.read_text(),
+        count=1,
+        flags=re.S,
+    )
+
+
 def test_default_profile_keeps_sdbusplus_template(tmp_path):
     out = run_make(tmp_path, {})
     dockerfile = (out / "environment/Dockerfile").read_text()
     assert "g++-15 gcc-15 meson ninja-build pkg-config git ca-certificates python3 \\\n" in dockerfile
     assert "libboost-dev" in dockerfile and "libboost-all-dev" not in dockerfile
-    assert (out / "tests/verify.py").read_bytes() == (TOOLS / "verify.py").read_bytes()
+    assert unsealed(out / "tests/verify.py") == (TOOLS / "verify.py").read_text()
     assert "build" not in json.loads((out / "tests/config.json").read_text())
 
 
@@ -121,4 +133,4 @@ def test_meson_profile_vendors_and_configures(tmp_path):
     assert json.loads((out / "tests/config.json").read_text())["build"] == {
         "setup": "meson setup build -Db_lto=false"
     }
-    assert (out / "tests/verify.py").read_bytes() == (TOOLS / "verify_meson.py").read_bytes()
+    assert unsealed(out / "tests/verify.py") == (TOOLS / "verify_meson.py").read_text()
