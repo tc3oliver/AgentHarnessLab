@@ -11,7 +11,9 @@ Environment: SCREEN_MODEL (the served model or LoRA module to screen, default th
 harness; its rows then carry `harness`, and its agent timeout and step limit come from `HARNESS_AGENT_TIMEOUT_SEC` /
 `HARNESS_AGENT_STEP_LIMIT` (`name=value`) if they name it. Pi rows are unchanged.
 `--purpose train` runs the rollouts as the trainer's (the harness's training seam settings, training sampling and capture; rows say `purpose`).
-Usage: screen_swe.py [--harness NAME] [--purpose eval|train] OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
+`--save-turns DIR` (opt-in) also writes one `<task>.a<attempt>.json` per graded rollout there: the engine's prompt and sampled token ids of every model call
+with the reward, harness, model-call count and an error flag per call (`rft_data.rollout_record`); `rft_data.py captured` builds the RFT dataset from them.
+Usage: screen_swe.py [--harness NAME] [--purpose eval|train] [--save-turns DIR] OPENENV_URL STAGED_TASKS_DIR_AS_SERVED OUT.jsonl ATTEMPTS CONCURRENCY (at most 16)
 """
 
 import json
@@ -33,9 +35,55 @@ MODEL = (
 )  # S3c screens the reference policy: SCREEN_MODEL=pi-adapted (a module the engine serves)
 
 
-def main() -> None:
+def take_option(argv: list[str], name: str) -> tuple[list[str], str | None]:
+    """`name VALUE` removed from argv (None when absent)."""
+    if name not in argv:
+        return argv, None
+    i = argv.index(name)
+    if i + 1 >= len(argv):
+        sys.exit(f"{name} needs a directory")
+    return argv[:i] + argv[i + 2 :], argv[i + 1]
+
+
+def save_turns(directory: str, task_id: str, attempt: int, harness: str, reward, flags, result) -> None:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rft"))
+    from rft_data import rollout_record
+
+    roots = sum(1 for c in getattr(result, "conversations", None) or [] if c.role == "agent")
+    refused = next(
+        (str(f) for f in getattr(result, "findings", None) or [] if str(f).startswith("[FATAL")), None
+    )
+    record = rollout_record(
+        task_id=task_id,
+        attempt=attempt,
+        harness=harness,
+        model=MODEL,
+        reward=reward,
+        flags=flags,
+        # as openenv_scripted_check.py: the agent's own calls; a discarded retry is not trained on and not an error
+        turns=[t for t in getattr(result, "turns", None) or [] if t.role == "agent" and not t.discarded],
+        agent_roots=roots,
+        capture_refused=refused,
+    )
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, f"{task_id}.a{attempt}.json")
+    with open(path + ".tmp", "w") as f:
+        json.dump(record, f)
+    os.replace(path + ".tmp", path)
+
+
+def try_save_turns(*a) -> None:
+    """A failure to write the turns must not turn a graded rollout into an infra_error row."""
     try:
-        rest, purpose = screen_purpose(sys.argv[1:])
+        save_turns(*a)
+    except Exception as exc:
+        print(f"--save-turns failed for {a[1]} attempt {a[2]}: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
+def main() -> None:
+    argv, turns_dir = take_option(sys.argv[1:], "--save-turns")
+    try:
+        rest, purpose = screen_purpose(argv)
         args, harness, timeout_sec, step_limit = screen_options(rest, os.environ, RUN)
     except ValueError as exc:
         sys.exit(str(exc))
@@ -86,6 +134,10 @@ def main() -> None:
                 reward = session.verify([]).env_reward
                 rewards = getattr(session.result, "rewards", None) or {}
                 flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
+                if turns_dir and reward is not None:
+                    try_save_turns(
+                        turns_dir, task_id, attempt, harness or "pi", reward, flags, session.result
+                    )
                 # A train-purpose rollout whose capture the trainer would refuse (a FATAL finding) is dropped there: say so, exit 1 alone cannot tell it from a timeout
                 refused = next(
                     (
