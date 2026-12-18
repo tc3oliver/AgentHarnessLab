@@ -15,57 +15,6 @@ def load():
     return module
 
 
-def make_binary(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("#!/bin/sh\n")
-    path.chmod(0o755)
-    return path
-
-
-def target(app: Path, binary: str, sources: list[str], *, kind: str = "executable", sub: str = "test"):
-    return {
-        "type": kind,
-        "filename": [str(app / "build" / sub / binary)],
-        "defined_in": str(app / "test/meson.build"),
-        "target_sources": [{"sources": [str(app / s) for s in sources]}],
-    }
-
-
-def test_picks_the_introspected_path_not_a_same_named_file(tmp_path):
-    module = load()
-    real = make_binary(tmp_path / "build/test/foo_test")
-    make_binary(tmp_path / "build/decoy/foo_test")  # a file with the same name from another target
-    decoy = target(tmp_path, "foo_test", ["gen/fake.cpp"], kind="custom", sub="decoy")
-    path, why = module.pick_f2p_target(
-        [decoy, target(tmp_path, "foo_test", ["test/foo_test.cpp"])], "foo_test", tmp_path, TEST_RE
-    )
-    assert (path, why) == (real, "")
-
-
-def test_two_executable_targets_with_one_name_are_refused(tmp_path):
-    module = load()
-    make_binary(tmp_path / "build/test/foo_test")
-    make_binary(tmp_path / "build/decoy/foo_test")
-    targets = [
-        target(tmp_path, "foo_test", ["test/foo_test.cpp"]),
-        target(tmp_path, "foo_test", ["test/foo_test.cpp"], sub="decoy"),
-    ]
-    path, why = module.pick_f2p_target(targets, "foo_test", tmp_path, TEST_RE)
-    assert path is None and "expected exactly one" in why
-
-
-def test_executable_built_from_non_test_sources_is_refused_unless_defined_in_a_test_meson_file(tmp_path):
-    module = load()
-    make_binary(tmp_path / "build/test/foo_test")
-    stand_in = target(tmp_path, "foo_test", ["src/fake.cpp"])
-    stand_in["defined_in"] = str(tmp_path / "meson.build")  # root meson.build is the agent's
-    path, why = module.pick_f2p_target([stand_in], "foo_test", tmp_path, TEST_RE)
-    assert path is None and "not built from files under the test paths" in why
-    linked = target(tmp_path, "foo_test", ["test/foo_test.cpp", "src/lib.cpp"])  # defined in test/meson.build
-    path, _ = module.pick_f2p_target([linked], "foo_test", tmp_path, TEST_RE)
-    assert path == tmp_path / "build/test/foo_test"
-
-
 REPORT = (
     '<testsuites><testsuite name="S"><testcase name="C" status="run" classname="S"{body}/>'
     "</testsuite></testsuites>"

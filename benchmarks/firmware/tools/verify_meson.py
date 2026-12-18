@@ -1,6 +1,6 @@
 """Grade a meson/gtest repository in /app. Same rules as verify.py: every file under the test paths is
-replaced by the pristine base-commit copy, an F2P executable must be built from test files (or from a target
-defined in a pristine test meson file), and the reward is 1.0 only if every F2P and P2P passes.
+replaced by the pristine base-commit copy, every executable whose result is trusted (F2P and the test behind
+each P2P suite) passes `meson_audit`, and the reward is 1.0 only if every F2P and P2P passes.
 `build.setup` in config.json is the configure command. Each F2P executable is run with
 `--gtest_output=xml` and the verifier requires its own XML report to list the case as run without failure,
 so an executable that prints the pass line and exits early does not count. Details go to
@@ -13,46 +13,14 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import tarfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-
-def sources_ok(target: dict[str, Any], app: Path, test_re: list[re.Pattern[str]]) -> bool:
-    """The target compiles only files under the test paths, or is defined in a meson file under the test paths
-    (such a file was restored from the pristine copy, so it cannot be swapped for a stand-in)."""
-    sources = [Path(f) for group in target.get("target_sources", []) for f in group.get("sources", [])]
-    rels = [f.resolve().relative_to(app).as_posix() if f.is_absolute() else f.as_posix() for f in sources]
-    if rels and all(any(rx.search(r) for rx in test_re) for r in rels):
-        return True
-    defined = Path(target.get("defined_in", ""))
-    if defined.is_absolute() and defined.is_relative_to(app):
-        return any(rx.search(defined.relative_to(app).as_posix()) for rx in test_re)
-    return False
-
-
-def pick_f2p_target(
-    targets: list[dict[str, Any]], binary: str, app: Path, test_re: list[re.Pattern[str]]
-) -> tuple[Path | None, str]:
-    """The one executable target that produces `binary`: returns its introspected path, or (None, reason).
-    The path that gets run is the target's own filename, never a file found by name under build/, so a
-    same-named file produced by another target cannot stand in for it."""
-    found = [
-        t
-        for t in targets
-        if t.get("type") == "executable" and any(Path(f).name == binary for f in t.get("filename", []))
-    ]
-    if len(found) != 1:
-        return None, f"{len(found)} executable targets named {binary}, expected exactly one"
-    target = found[0]
-    if not sources_ok(target, app, test_re):
-        return None, f"{binary} is not built from files under the test paths"
-    paths = [Path(f) for f in target["filename"] if Path(f).name == binary]
-    path = paths[0] if paths[0].is_absolute() else app / "build" / paths[0]
-    if not (path.is_file() and os.access(path, os.X_OK)):
-        return None, f"{path} is not an executable file"
-    return path, ""
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import meson_audit
 
 
 def gtest_xml_passed(report: str, case: str) -> bool:
@@ -135,23 +103,54 @@ def main() -> None:
                 results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
 
     details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
-    p2p_bad = [
-        n for n in config["pass_to_pass"] if results.get(n.split(":", 1)[-1], {}).get("result") != "OK"
-    ]
     try:
         targets = json.loads(run("meson introspect build --targets", 120).stdout)
+        tests = json.loads(run("meson introspect build --tests", 120).stdout)
     except ValueError:
-        targets = []
+        targets, tests = [], []
+    audited: dict[str, list[str]] = {}
+
+    def problems_of(target: dict[str, Any], output: str) -> list[str]:
+        """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
+        if output not in audited:
+            audited[output] = (
+                [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
+            ) + meson_audit.audit_executable(target, output, app, test_re, run)
+        return audited[output]
+
+    by_output = {f: t for t in targets for f in t.get("filename", [])}
+    p2p_bad = []
+    for name in config["pass_to_pass"]:
+        key = name.split(":", 1)[-1]
+        if results.get(key, {}).get("result") != "OK":
+            p2p_bad.append(name)
+            continue
+        cmd = next((t["cmd"] for t in tests if t.get("name") == key), None)
+        exe = cmd[0] if cmd else ""
+        if exe in by_output:
+            why = problems_of(by_output[exe], exe)
+        elif meson_audit.is_test_path(meson_audit.relpath(exe, app), test_re):
+            why = []  # a script from the pristine test files
+        else:
+            why = [f"{exe} is not a built test"]
+        if why:
+            p2p_bad.append(name)
+            details.setdefault("p2p_untrusted", {})[name] = why[:3]
     f2p_bad = []
     for spec in config["fail_to_pass"]:
         binary, _, case = spec.partition("::")
-        path, why = pick_f2p_target(targets, binary, app, test_re)
-        if path is None:
+        target, output = meson_audit.resolve_target(targets, binary)
+        if target is None:
             f2p_bad.append(spec)
-            details.setdefault("f2p_output", {})[spec] = why
+            details.setdefault("f2p_output", {})[spec] = output
+            continue
+        why = problems_of(target, output)
+        if why:  # the build files are the agent's: refuse a stand-in executable
+            f2p_bad.append(spec)
+            details.setdefault("f2p_output", {})[spec] = "; ".join(why[:3])
             continue
         report = Path("/tmp") / f"fw-{secrets.token_hex(16)}.xml"  # noqa: S108 (random name)
-        argv = f"'{path}' --gtest_filter='{case}' --gtest_output=xml:{report}"
+        argv = f"'{output}' --gtest_filter='{case}' --gtest_output=xml:{report}"
         proc = run(
             f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300
         )
