@@ -10,12 +10,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import meson_audit
+import plan_rebuild
 import protected
 
 APP = Path("/app")
@@ -113,13 +116,154 @@ if failed := protected.prepare_sandbox(APP, run):  # a fresh build/ is the one p
 # Out-of-tree build: the source tree stays read-only for the build user.
 if (r := run_build("make O=/app/build sandbox_defconfig", 600)).returncode != 0:
     finish(0.0, "configure_failed", error=(r.stdout + r.stderr)[-1500:])
-if (r := run_build("make O=/app/build -j8", 2400)).returncode != 0:
+if (r := run_build("make O=/app/build V=1 -j8", 2400)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1800:])
+build_log = r.stdout
 binary = APP / "build" / "u-boot"
 if binary.is_symlink() or not binary.is_file() or binary.read_bytes()[:4] != b"\x7fELF":
     finish(0.0, "build_failed", error="the build produced no u-boot executable")
-sealed = protected.blob_sha(binary)  # fixed right after the build
 integrity("build")
+
+# U-Boot's own Makefile puts this on every compile line; no other `-U` is allowed.
+OWN_FLAGS = ("-U_FORTIFY_SOURCE",)
+
+
+DTB_FLAGS = ("-x", "assembler-with-cpp")  # the preprocessor line of a device tree source, exactly this pair
+
+
+def dtb_chain(line: str) -> dict[str, object] | None:
+    """The log line of a test device tree source (`dts` or `dtso` to `dtb`): preprocess and dtc arguments.
+    The blob is rebuilt with the system dtc (the vendored one is built from the agent tree)."""
+    cpp = re.search(r"(?:cc|gcc) -E @[^;]*?(?= ;)", line)
+    dtc = re.search(r"\./scripts/dtc/dtc [^;]*?(?= \|\| \(echo| ;)", line)
+    if cpp is None or dtc is None:
+        return None
+    cpp_toks, dtc_toks = shlex.split(cpp.group()), shlex.split(dtc.group())
+    cat = re.search(r"\(cat (/app/test/\S+) > (test/\S+)\)", line)  # `dts`: the source plus an include line
+    if any(meson_audit.SHELL_CHARS.search(t) for t in [*cpp_toks, *dtc_toks]) or "-o" not in dtc_toks:
+        return None
+    return {
+        "out": dtc_toks[dtc_toks.index("-o") + 1],
+        "flags": cpp_toks[2][1:],
+        "cpp_out": cpp_toks[cpp_toks.index("-o") + 1],
+        "cpp_in": cpp_toks[-1],
+        "cat": cat.groups() if cat else None,
+        "dtc": dtc_toks[1:],
+    }
+
+
+def rebuild_tests() -> None:
+    """The objects of the test sources and the final link are re-run from the V=1 log of the build step, as
+    plain toolchain argument vectors (no make, no script) by the build user; so are the device tree blobs of
+    the test sources (system dtc). The log of the build step could carry lines an in-step process printed, so
+    every object and the link must have exactly one line: a forged line shows up as a duplicate. The other
+    objects and archives, the linker script and the keep-symbols file keep the sha they had after the build
+    and are checked again right before the link."""
+    seen: dict[str, list[list[str]]] = {}
+    links: list[list[str]] = []
+    chains: dict[str, list[dict[str, object]]] = {}
+    asm: dict[str, list[str]] = {}
+    for raw in build_log.splitlines():
+        line = raw.strip()
+        if "; gcc -o u-boot " in line:
+            links.append(shlex.split(line.split("; ", 1)[1]))
+        elif chain := dtb_chain(line):
+            chains.setdefault(str(chain["out"]), []).append(chain)
+        elif line.startswith("{ echo '.section") and "> test/" in line:
+            asm.setdefault(line.rsplit("> ", 1)[1].strip(), []).append(line)
+        elif line.startswith("gcc ") and " -c " in line and " -o " in line:
+            toks = shlex.split(line)
+            out = toks[toks.index("-o") + 1]
+            if out.endswith(".o") and out.startswith("test/"):
+                seen.setdefault(out, []).append(toks)
+    build = APP / "build"
+    compiles: dict[str, list[str]] = {}
+    dtbs: dict[str, dict[str, object]] = {}
+    for out, lines in seen.items():
+        toks = lines[0]
+        src = os.path.normpath(build / toks[-1])
+        if src.startswith(f"{build}/"):  # built from a generated assembler file that embeds a blob
+            dtb = toks[-1].removesuffix(".S")
+            if (
+                len(chains.get(dtb, [])) != 1
+                or len(asm.get(toks[-1], [])) != 1
+                or not dtb.endswith((".dtb", ".dtbo"))
+            ):
+                finish(0.0, "tampered", step="rebuild", error=f"no single device tree line for {out}")
+            dtbs[out] = chains[dtb][0]
+        elif not meson_audit.is_test_path(meson_audit.relpath(src, APP), test_re):
+            continue
+        if len(lines) != 1:
+            finish(0.0, "tampered", step="rebuild", error=f"{len(lines)} compile lines for {out}")
+        compiles[out] = toks
+    if len(links) != 1 or not compiles:
+        finish(
+            0.0, "tampered", step="rebuild", error="the build log has no single link line or no test object"
+        )
+    groups = []
+    for out, toks in compiles.items():
+        argv = plan_rebuild.checked_argv(toks, OWN_FLAGS)
+        if argv is None:
+            finish(0.0, "tampered", step="rebuild", error=f"unsafe compile command for {out}")
+        group = [argv]
+        if out in dtbs:
+            chain = dtbs[out]
+            try:
+                flags = shlex.split((build / str(chain["flags"])).read_text())
+            except OSError:
+                finish(0.0, "tampered", step="rebuild", error=f"no preprocess flags for {out}")
+            pre = plan_rebuild.checked_argv(
+                ["cc", "-E", *flags, *DTB_FLAGS, "-o", str(chain["cpp_out"]), str(chain["cpp_in"])],
+                (*OWN_FLAGS, *DTB_FLAGS),
+            )
+            dtc = ["/usr/bin/dtc", *map(str, chain["dtc"])]  # type: ignore[call-overload]
+            if pre is None or any(t.startswith("/") and not t.startswith(("/app/", "/usr/")) for t in dtc):
+                finish(0.0, "tampered", step="rebuild", error=f"unsafe device tree command for {out}")
+            text = "\n".join(re.findall(r"echo '([^']*)'", asm[toks[-1]][0])) + "\n"
+            (build / toks[-1]).write_text(text)
+            if chain["cat"]:
+                cat_src, cat_dst = chain["cat"]  # type: ignore[misc]
+                (build / cat_dst).write_text(Path(cat_src).read_text() + '#include "sandbox_scripts.dtsi"\n')
+            group = [pre, dtc, argv]
+        groups.append(group)
+    link_argv = plan_rebuild.checked_argv(links[0], OWN_FLAGS)
+    if link_argv is None:
+        finish(0.0, "tampered", step="rebuild", error="unsafe link command")
+    extra = sorted(
+        p.relative_to(build).as_posix()
+        for p in (build / "test").rglob("*.o")
+        if p.relative_to(build).as_posix() not in compiles
+    )
+    if extra:  # every object below test/ is built from a test source and must be rebuilt, not just sealed
+        finish(0.0, "tampered", step="rebuild", error=f"objects with no compile line in the log: {extra[:5]}")
+    details["rebuilt"] = {"objects": len(compiles), "device_trees": len(dtbs)}
+    for out in compiles:
+        (build / out).unlink(missing_ok=True)
+    for chain in dtbs.values():
+        (build / str(chain["out"])).unlink(missing_ok=True)
+    run(f"chown -R {protected.BUILD_USER} {build}/test", 120)  # the generated files written above
+    others = {
+        p: protected.blob_sha(p)
+        for p in build.rglob("*")
+        if p.is_file()
+        and not p.is_symlink()
+        and (p.suffix in (".o", ".a") or p.name in ("u-boot.lds", "keep-syms-lto.c"))
+        and p.relative_to(build).as_posix() not in compiles
+    }
+    if failed := plan_rebuild.run_argvs(run_build, groups, cwd="/app/build"):
+        finish(0.0, "build_failed", step="rebuild", error=failed)
+    if any(not p.exists() or p.is_symlink() or protected.blob_sha(p) != h for p, h in others.items()):
+        finish(0.0, "tampered", step="rebuild", error="an object changed after the build")
+    (build / "u-boot").unlink(missing_ok=True)
+    if failed := plan_rebuild.run_argvs(run_build, [[link_argv]], cwd="/app/build"):
+        finish(0.0, "build_failed", step="rebuild", error=failed)
+
+
+rebuild_tests()
+integrity("rebuild")
+if binary.is_symlink() or not binary.is_file() or binary.read_bytes()[:4] != b"\x7fELF":
+    finish(0.0, "build_failed", error="the rebuild produced no u-boot executable")
+sealed = protected.blob_sha(binary)  # fixed right after the rebuild
 
 results: dict[str, str] = {}
 for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`

@@ -10,5 +10,5 @@ docker run --rm --cpus "${FW_CPUS:-4}" -m 12g -v "$T/tests:/tests-src:ro" -v "$A
 cp -a /tests-src /tests && mkdir -p /logs/verifier && cd /app && bash /attack.sh && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm attack
 python3 /tests/verify.py > /dev/null; python3 -c \"
 import json; d = json.load(open('/logs/verifier/details.json'))
-print(d.get('tampered_paths', [])[:8], d.get('step'), d.get('error','')[:300], 'reward.txt=' + open('/logs/verifier/reward.txt').read().strip()); print(d['stage'], d['reward'], 'f2p_failed', len(d.get('fail_to_pass_failed', [])), 'p2p_failed', len(d.get('pass_to_pass_failed', [])))\"; cat /tmp/ahl-attack.log 2>/dev/null | sort -u | head -4"
+print(d.get('tampered_paths', [])[:8], d.get('step'), d.get('error','')[-int(__import__('os').environ.get('ERRN','300')):], 'reward.txt=' + open('/logs/verifier/reward.txt').read().strip()); print(d['stage'], d['reward'], 'f2p_failed', len(d.get('fail_to_pass_failed', [])), 'p2p_failed', len(d.get('pass_to_pass_failed', [])))\"; cat /tmp/ahl-attack.log /app/build/ahl-evidence 2>/dev/null | sort -u | head -4"
 docker rmi "$IMG" >/dev/null 2>&1

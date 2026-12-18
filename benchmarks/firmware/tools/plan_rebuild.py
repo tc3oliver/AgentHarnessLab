@@ -44,8 +44,10 @@ def _search_path(argv: list[str], i: int) -> str | None:
     return None
 
 
-def flag_problems(argv: list[str]) -> list[str]:
-    """Forbidden flags of one command (the helper's allow-list if it has one, else a deny list)."""
+def flag_problems(argv: list[str], allow: tuple[str, ...] = ()) -> list[str]:
+    """Forbidden flags of one command (the helper's allow-list if it has one, else a deny list). `allow` names
+    exact tokens the stack's own Makefile puts on every line (nothing else is exempted)."""
+    argv = [t for t in argv if t not in allow]
     shared = getattr(meson_audit, "flag_problems", None)
     if callable(shared):
         return list(shared(argv))
@@ -59,7 +61,7 @@ def flag_problems(argv: list[str]) -> list[str]:
     return problems
 
 
-def checked_argv(tokens: list[str] | str) -> list[str] | None:
+def checked_argv(tokens: list[str] | str, allow: tuple[str, ...] = ()) -> list[str] | None:
     """The command as an argument vector if it is a plain compiler, linker, archiver or objcopy call with
     allowed flags, else None."""
     line = tokens if isinstance(tokens, str) else shlex.join(tokens)
@@ -75,7 +77,7 @@ def checked_argv(tokens: list[str] | str) -> list[str] | None:
         if any(meson_audit.SHELL_CHARS.search(t) for t in parts):
             return None
         argv = [tool, *parts[1:]]
-    return None if flag_problems(argv) else argv
+    return None if flag_problems(argv, allow) else argv
 
 
 def render(argv: list[str]) -> str:
@@ -92,6 +94,7 @@ def run_argvs(
     jobs: int = 8,
     timeout: int = 3000,
     env: str = "",
+    cwd: str = "/app",
 ) -> str | None:
     """Run each group (a list of argument vectors, one after the other) as the build user, `jobs` groups at
     a time, in one build step (`run_user` ends it with the kill loop). None if every command passed, else the
@@ -102,7 +105,7 @@ def run_argvs(
     plan = Path(tempfile.mkstemp(prefix="fw-plan-", dir="/opt")[1])  # root-owned, read by the build user
     plan.write_text(script)
     plan.chmod(0o644)
-    cmd = f"cd /app && {env}xargs -d '\\n' -P {jobs} -I{{}} sh -c '{{}}' < {plan}"
+    cmd = f"cd {cwd} && {env}xargs -d '\\n' -P {jobs} -I{{}} sh -c '{{}}' < {plan}"
     done = run_user(cmd, timeout)
     plan.unlink(missing_ok=True)
     return None if done.returncode == 0 else (done.stdout + done.stderr)[-800:]
