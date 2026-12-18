@@ -4,7 +4,7 @@ A running log, newest first. Every result names its run directory (under
 `$AGENTLAB_EXPERIMENTS_DIR`, not in git), config and commit. Large logs, checkpoints and weights are
 never committed.
 
-## Current state (2026-12-17)
+## Current state (2026-12-18)
 
 | Area | Status |
 |---|---|
@@ -14,7 +14,7 @@ never committed.
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
 | Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)). **S3c** (GRPO from the reference adapter, 38-task band) ran 15 steps and stopped on its duration rule; the dev gate said go (final 14/36 against the reference's 13/36, CI spanning 0). An **RFT baseline** (2 epochs on the reference's own solved band rollouts) was evaluated on stratum A (below). The stratum A evaluation was interrupted by a host outage (2026-12-04 09:54Z to 2026-12-07) and rerun; **final (282 trials per arm): s3c - reference +4.3 pp, CI [0.0, +8.5] on A and +6.3 pp, CI [+1.6, +12.7] on B; the primary test (at least +5 pp with a CI excluding 0) and the +20% cost guard are not met on A**; s3c - base is +16.0 pp. RFT - reference is -0.7 pp (not significant). OpenCode (48 tasks, one attempt each, file watcher off, 34 of 93 graded trials hit the 1,800 s cap): reference - base +4.2 pp, CI [-8.3, +16.7], not significant. The joint Pi + OpenCode run `joint-g1` stopped on its duration rule after 10 steps; its dev evaluation found no difference from the reference (below). The larger screen is frozen at a 50-task band; S3d was cancelled. See the 2026-12-09 to 2026-12-11 entry |
-| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate**. **`q4-r1` trained 24 of 24 steps on its fifth attempt (2026-12-16)** with **no improvement shown over Qwen4 base**: -0.7 pp on A, CI [-5.0, +3.9]; 0.0 on B; still about 100 tool calls per trial (below). **`q4-rft1`** (rejection-sampling fine-tuning on Qwen4's own short solved trajectories, Amendment 20): no improvement shown in solve rate (+2.1 pp on A, CI [-2.8, +7.1]), but **fewer calls shown**: tool calls per task -16.4% [-21.5, -11.5], median input tokens -45% on A; not "compact" by the pre-registered 20% rule (below) |
+| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate**. **`q4-r1` trained 24 of 24 steps on its fifth attempt (2026-12-16)** with **no improvement shown over Qwen4 base**: -0.7 pp on A, CI [-5.0, +3.9]; 0.0 on B; still about 100 tool calls per trial (below). **`q4-rft1`** (rejection-sampling fine-tuning on Qwen4's own short solved trajectories, Amendment 20): no improvement shown in solve rate (+2.1 pp on A, CI [-2.8, +7.1]), but **fewer calls shown**: tool calls per task -16.4% [-21.5, -11.5], median input tokens -45% on A; not "compact" by the pre-registered 20% rule; H3 supported on A (one repository, base not time-paired), not on B. **Under OpenCode** (48 tasks, time-paired with base): -8.3 pp, CI [-16.7, -2.1], harm shown on 4 tasks, H3 not supported (below) |
 
 ## Environment status (2026-12-02)
 
@@ -117,9 +117,40 @@ never committed.
 | #107 | `q4-rft1` logged | `797311b` |
 | #108, #109, #111 | RFT trainer, RFT data pipeline and its `--max-model-calls` option in the repo | `abb3fdf`, `dccb416`, `de64332` |
 | #110 | Amendment 21: `q4-rft2` (stopped, see the log) | `02daf4b` |
+| #112, #113 | `q4-rft2` stop logged, README status; Amendment 22: `q4-rft1` and Qwen4 base under OpenCode | `728ed71`, `b7f6cbf` |
 | — | #63 (an eval-side `maxTokens` option) was closed unmerged | — |
 
 ## Log
+
+### 2026-12-18: `q4-rft1` under OpenCode: harm shown on 4 tasks; H3 supported on Pi stratum A only
+
+**OpenCode (Amendment 22).** `q4-rft1` (the Pi-trained RFT adapter) and Qwen4 base ran at the same time on the same two engines: 48 frozen OpenCode tasks (all dask/dask), one attempt each, OpenCode 2.2.7 with the file watcher off, 1,800 s per trial. Both runs completed; no infra errors and no trials without a model call.
+
+| | Qwen4 base | `q4-rft1` | Difference [95% CI] | Better / worse / ties |
+|---|---|---|---|---|
+| Solved (48 tasks, paired, bootstrap 10,000) | 16 (33.3%) | 12 (25.0%) | **-8.3 pp [-16.7, -2.1]** | 0 / 4 / 44 |
+
+- By the pre-registered rule (upper bound below 0) this reads **harm shown**. The whole difference is 4 tasks won by base and none by the adapter; the exact sign test on them is p = 0.125, one attempt, one repository.
+- Per trial the adapter is cheaper (medians: tool calls 90 to 65, input tokens -26%, output tokens -31%; wall time about equal); both arms have 3 timeouts.
+- **H3 under OpenCode: not supported.** On the 12 tasks solved by both, no median falls with a CI excluding 0. Cost per solved task over all 48 has point estimates above 1 with intervals that include 1 (tokens ratio 1.54 [0.86, 2.85], tool calls 1.37 [0.90, 2.25]): the adapter's per-trial medians are lower, but its totals are higher (tokens about 252M against 218M, +15%; tool calls +3%; a heavy tail) and it solved 4 fewer tasks.
+- Endings inferred from token counts (OpenCode logs no explicit event): 5 to 6 trials per arm had a step input of 120,000 tokens or more (close to the engine's 131,072-token limit); none of them solved.
+- Data note: 16 result rows (5 base, 11 adapter) had null tool and model call counts although the trials ran; they were recounted from OpenCode's event log, whose tool-use counts equal the result rows exactly where both exist (model calls within 1). `agentlab analyze` skips such rows.
+- Confounds: the adapter was trained on Pi trajectories only (other system prompt, tools and context management); the LoRA path is slower; no repeat run, so no run-to-run noise was measured; the paired interval resolves about ±12 pp.
+
+**H3 on the existing Pi results (CPU only).** H3 from RESEARCH.md: on tasks solved by both arms, median tool calls or tokens fall with a CI excluding 0, and cost per solved task over all tasks does not rise. The operational details (per-task means, strict "does not rise") were written after the Pi solve rates were known.
+
+| Arm | Stratum | Solved by both | A median falls (CI < 0) | Cost per solved does not rise | H3 |
+|---|---|---|---|---|---|
+| `q4-rft1` | A | 51 | tool calls, input and output tokens | yes (tokens -27.8%, calls -20.9%) | supported (limits below) |
+| `q4-rft1` | B | 37 | none | yes (tokens -37.2%, calls -18.3%) | not supported |
+| `q4-r1` | A | 50 | none | no (calls +0.2%, strict reading) | not supported |
+| `q4-r1` | B | 37 | none | no | not supported |
+
+Limits of the stratum A reading: all 141 tasks are one repository (dask/dask); the base arm ran on other days and without the LoRA path; three metrics are read with "or", and the tool-call interval's upper bound is -1.0, close to 0.
+
+**Reading for the research questions.** For Qwen4, one Pi-trained adapter does not improve both harnesses (RQ1): on Pi no change in solve rate is shown and calls fall; under OpenCode it solves 4 fewer of 48 tasks and its cost per solved task is not lower. On Qwen3.8 a different adapter (the reference, not RFT) was +4.2 pp [-8.3, +16.7] under OpenCode; this is not the same method on two generations, so it says little about RQ4. Joint against merged training (RQ2) is not run on Qwen4.
+
+GPU time: about 3.3 GPU-hours (engines 1.64 h on 2 GPUs, smoke included). Total about 150.3 against the cap of 160. Reports: `rl/qwen4/Q4RFT1-OPENCODE-EVAL.md`, `rl/qwen4/H3-Q4.md`.
 
 ### 2026-12-17: `q4-rft2` stopped; the work goes back to the cross-harness questions
 
