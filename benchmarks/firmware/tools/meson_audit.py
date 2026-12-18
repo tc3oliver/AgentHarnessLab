@@ -42,9 +42,16 @@ SAFE_WL = re.compile(
     r"|--as-needed|-Bsymbolic)$"
 )
 SYSTEM_LIB_DIRS = ("/usr/lib/", "/lib/", "/usr/local/lib/", "/usr/lib64/", "/lib64/")
-BAD_COMPILE_FLAG = re.compile(
-    r"^(?:-include|-imacros)$|^-D(?:main|TEST|TEST_F|TEST_P|TYPED_TEST|EXPECT_\w*|ASSERT_\w*|FAIL|SUCCEED"
+BAD_DEFINE = re.compile(
+    r"^-D(?:main|TEST|TEST_F|TEST_P|TYPED_TEST|EXPECT_\w*|ASSERT_\w*|FAIL|SUCCEED"
     r"|RUN_ALL_TESTS|GTEST_(?!HAS_PTHREAD\b)\w*)(?!\w)"
+)
+SAFE_COMPILE_FLAG = re.compile(
+    r"^(?:-pthread|-pipe|-MD|-w|-pedantic|-g\d?|-ggdb\d?|-O[0-3sgz]?|-std=[\w+:.]+|-m(?:64|32)|-m(?:arch|tune)=[\w-]+"
+    r"|-W[a-zA-Z][\w+=-]*|-f(?:PIC|PIE|pic|pie|visibility=\w+|visibility-inlines-hidden|diagnostics-color=\w+"
+    r"|no-strict-aliasing|stack-protector(?:-strong|-all)?|no-omit-frame-pointer|sanitize=[\w,]+|function-sections"
+    r"|data-sections|coroutines|no-semantic-interposition|no-plt|exceptions|no-exceptions|rtti|no-rtti"
+    r"|permissive|ext-numeric-literals))$"
 )
 
 
@@ -162,6 +169,70 @@ def compile_map(lines: list[str]) -> dict[str, tuple[str, list[str]]]:
     return out
 
 
+def compile_problems(tokens: list[str], app: Path, test_re: list[re.Pattern[str]]) -> list[str]:
+    """Allow-list for the compile command of a test object: a plain compiler, known warning/optimisation/
+    language flags, `-D` macros that do not redefine gtest, `-I`/`-isystem` directories under /app or /usr,
+    `-include` only of a restored test file, and `-o`, `-MF`, `-c` paths inside the build or source tree.
+    Everything else (-B, -wrapper, -specs, -fplugin, -x, @file, --sysroot, -iprefix, -imacros, -U ...) is a
+    problem."""
+    build = (app / "build").resolve()
+    root = app.resolve()
+    problems = []
+    if not tokens or not COMPILER.match(tokens[0]):
+        return [f"compile command does not start with a known compiler: {tokens[:1]}"]
+
+    def inside(value: str, base: Path, top: Path) -> bool:
+        return not Path(value).is_absolute() and (base / value).resolve().is_relative_to(top)
+
+    def dir_ok(value: str) -> bool:
+        if value.startswith("/usr/"):
+            return ".." not in Path(value).parts
+        return (Path(value).is_absolute() and Path(value).resolve().is_relative_to(root)) or inside(
+            value, build, root
+        )
+
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        value = ""
+        if tok in ("-o", "-MF", "-MQ", "-MT", "-c", "-I", "-isystem", "-include"):
+            value = tokens[i] if i < len(tokens) else ""
+            i += 1
+        elif tok.startswith("-I") or tok.startswith("-isystem"):
+            tok, value = ("-isystem", tok[8:]) if tok.startswith("-isystem") else ("-I", tok[2:])
+        if tok in ("-o", "-MF"):
+            ok = inside(value, build, build)
+        elif tok == "-c":
+            ok = inside(value, build, root)
+        elif tok in ("-MQ", "-MT"):
+            ok = bool(value)
+        elif tok in ("-I", "-isystem"):
+            ok = bool(value) and dir_ok(value)
+        elif tok == "-include":
+            ok = inside(value, build, root) and is_test_path(relpath(build / value, app), test_re)
+        elif tok.startswith("-D"):
+            ok = len(tok) > 2 and not BAD_DEFINE.match(tok)
+        else:
+            ok = bool(SAFE_COMPILE_FLAG.match(tok))
+        if not ok:
+            problems.append(f"compiled with {tok} {value}".rstrip() if value else f"compiled with {tok}")
+    return problems
+
+
+def depfile_headers(app: Path, tokens: list[str]) -> list[str] | None:
+    """Headers the compiler recorded in the object's `-MF` depfile (None if there is none): the verifier's own
+    compile wrote it, so unlike .ninja_deps the build user could not have edited it."""
+    if "-MF" not in tokens:
+        return None
+    path = app / "build" / tokens[tokens.index("-MF") + 1]
+    try:
+        text = path.read_text().replace("\\\n", " ")
+    except OSError:
+        return None
+    return [t for t in text.split()[1:] if not t.endswith(":")]
+
+
 def audit_executable(
     target: dict[str, Any],
     output: str,
@@ -197,15 +268,13 @@ def audit_executable(
         if not in_tests and nm_main(obj):
             problems.append(f"{orel} defines main but is not compiled from a test file")
         if in_tests:
-            for tok in src[1]:
-                if BAD_COMPILE_FLAG.match(tok):
-                    problems.append(f"{orel} compiled with {tok}")
-            deps = run(f"ninja -C build -t deps '{orel}'", 120).stdout
-            for dep in deps.splitlines():
-                if re.search(
-                    r"/(?:gtest|gmock)/(?:gtest|gmock)\.h$", dep.strip()
-                ) and not dep.strip().startswith("/usr/"):
-                    problems.append(f"{orel} includes {dep.strip()} instead of the system header")
+            problems.extend(f"{orel} {why}" for why in compile_problems(src[1], app, test_re))
+            deps = depfile_headers(app, src[1])
+            if deps is None:
+                problems.append(f"{orel} has no depfile")
+            for dep in deps or []:
+                if re.search(r"/(?:gtest|gmock)/(?:gtest|gmock)\.h$", dep) and not dep.startswith("/usr/"):
+                    problems.append(f"{orel} includes {dep} instead of the system header")
     return problems
 
 
@@ -280,6 +349,7 @@ def rebuild_tests(
         compiled = compile_map(lines[:-1])
         steps = [lines[-1]]
         objects: list[str] = []
+        bad = False
         for tok in shlex.split(lines[-1]):
             if (
                 tok.endswith(".o")
@@ -288,13 +358,62 @@ def rebuild_tests(
             ):
                 objects.append(tok)
                 steps.insert(len(objects) - 1, shlex.join(compiled[tok][1]))
+                bad = bad or bool(compile_problems(compiled[tok][1], app, test_re))
         argvs = [tool_argv(step) for step in steps]
-        if any(a is None for a in argvs):
+        if bad or any(a is None for a in argvs):
             failed.append(out_rel)
             continue
-        for path in [output, *(str(build / o) for o in objects)]:
+        stale = [output, *(str(build / o) for o in objects)]
+        stale += [
+            str(build / compiled[o][1][compiled[o][1].index("-MF") + 1])
+            for o in objects
+            if "-MF" in compiled[o][1]
+        ]
+        for path in stale:
             Path(path).unlink(missing_ok=True)
         ok = all(run_user(f"cd build && {shlex.join(a)}", 900).returncode == 0 for a in argvs if a)
         if not ok or not Path(output).is_file():
             failed.append(out_rel)
     return failed
+
+
+LIB_TARGET_TYPES = ("shared library", "static library", "shared module")
+RESOLVED = re.compile(r"^\s*(\S+) => (\S+) \(0x[0-9a-f]+\)\s*$")
+NOT_FOUND = re.compile(r"^\s*(\S+) => not found\s*$")
+
+
+def loader() -> str:
+    """The dynamic loader of this machine (`ld.so --list` shows how each NEEDED library resolves)."""
+    for pattern in ("/lib64/ld-linux-*.so.*", "/lib/*/ld-linux-*.so.*", "/lib/ld-linux-*.so.*"):
+        found = sorted(Path("/").glob(pattern.lstrip("/")))
+        if found:
+            return found[0].as_posix()
+    return "ld.so"
+
+
+def library_problems(
+    output: str, app: Path, build_libs: set[str], run_user: Run
+) -> tuple[list[str], dict[str, str]]:
+    """Resolve every library the executable needs under a cleared environment (as the build user): gtest and
+    gmock must come from /usr, any other library under the build dir must be an audited library target.
+    Returns (problems, sha of each build library it uses) so they can be rechecked right before the run."""
+    build = (app / "build").resolve()
+    proc = run_user(f"{shlex.quote(loader())} --list {shlex.quote(output)}", 120)
+    if proc.returncode != 0:
+        return [f"cannot list the libraries of {relpath(output, build)}"], {}
+    problems: list[str] = []
+    shas: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if m := NOT_FOUND.match(line):
+            problems.append(f"library {m.group(1)} not found")
+        elif m := RESOLVED.match(line):
+            name, path = m.groups()
+            real = Path(path).resolve()
+            if real.is_relative_to(build):
+                if real.as_posix() not in build_libs or re.match(r"^lib(?:gtest|gmock)", real.name):
+                    problems.append(f"{name} resolves to {path}, which is not an audited library target")
+                else:
+                    shas[real.as_posix()] = file_sha(real)
+            elif not real.as_posix().startswith("/usr/"):
+                problems.append(f"{name} resolves to {path}, outside /usr and the build dir")
+    return problems, shas

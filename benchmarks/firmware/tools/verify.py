@@ -118,8 +118,15 @@ try:
 except ValueError:
     pass
 by_output = {f: t for t in targets for f in t.get("filename", [])}
+build_libs = {
+    Path(f).resolve().as_posix()
+    for t in targets
+    if t.get("type") in meson_audit.LIB_TARGET_TYPES
+    for f in t.get("filename", [])
+}
 audited: dict[str, list[str]] = {}
 audited_sha: dict[str, str] = {}
+lib_shas: dict[str, dict[str, str]] = {}
 
 
 def problems_of(target: dict[str, Any], output: str) -> list[str]:
@@ -129,6 +136,8 @@ def problems_of(target: dict[str, Any], output: str) -> list[str]:
             [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
         ) + meson_audit.audit_executable(target, output, APP, test_re, run)
         audited_sha[output] = meson_audit.file_sha(output)
+        libs, lib_shas[output] = meson_audit.library_problems(output, APP, build_libs, run_build)
+        audited[output] += libs
     return audited[output]
 
 
@@ -195,7 +204,9 @@ for spec in CONFIG["fail_to_pass"]:
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = "; ".join(why[:3])
         continue
-    if meson_audit.file_sha(output) != audited_sha[output]:  # swapped between the audit and the run
+    if meson_audit.file_sha(output) != audited_sha[output] or any(
+        meson_audit.file_sha(lib) != sha for lib, sha in lib_shas.get(output, {}).items()
+    ):  # swapped between the audit and the run
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
         continue

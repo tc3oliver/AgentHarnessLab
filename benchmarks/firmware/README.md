@@ -57,7 +57,11 @@ targets, agent code linked into a test), and could leave a daemon that restores 
 or rewrites the reward later. The verifier therefore first kills every process left in the container
 except its own ancestors and the container's `sleep infinity` keep-alive (freeze with SIGSTOP, then SIGKILL,
 until none is left; Harbor 0.27.0 does not clean up before it runs the verifier; outside a container it
-refuses with stage `env_error`). It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
+refuses with stage `env_error`). The keep-alive is pinned once, at the start: the oldest `sleep infinity`
+child of pid 1 that started within 2 s of pid 1, with no `LD_*` variable, no non-system file mapped and no
+`/etc/ld.so.preload`; it is stopped with SIGSTOP and never continued (a stopped child keeps the container up
+and none of its threads can run), and every lookalike is killed. If pid 1 or the keep-alive do not check
+out the verifier stops with `env_error`. Writing into pid 1 would need CAP_SYS_PTRACE, which Docker drops. It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
 writable by others, empties `/tmp`, `/var/tmp`, `/dev/shm` and `/home/fwbuild`, and runs configure, build
 and every test run as the unprivileged user `fwbuild` (created in the Dockerfile) with a cleared
 environment, no supplementary groups, `no_new_privs` and an empty capability bounding set, so a setuid or
@@ -71,6 +75,12 @@ the verifier trusts anything. Every test executable and the objects of its own t
 and rebuilt by the verifier as `fwbuild`: only the compile commands of those objects and the link command
 from `ninja -t commands` run (ninja never builds, so no generator or reconfigure runs), and each command must
 be a plain compiler or linker under `/usr/bin` with no shell wrapper, script or `meson --internal`. The
+compile flags of the test objects are an allow-list (known `-W`/`-O`/`-std`/`-f` flags, `-I`/`-isystem` under
+`/app` or `/usr`, `-include` only of a restored test file; `-B`, `-wrapper`, `-specs`, `-fplugin`, `@file`,
+`-x`, `--sysroot`, `-U` and the rest are refused), also for a plan edited while `meson setup` ran, and the
+gtest header check reads the compiler's own depfile, not `.ninja_deps`. `ld.so --list` then resolves every
+library of each test executable as the build user: gtest and gmock must come from `/usr`, every other
+library under `build/` must be an audited library target (its sha is rechecked before the run). The
 executables are audited and their sha recorded right after that, before any test runs. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after

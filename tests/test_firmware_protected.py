@@ -336,21 +336,119 @@ def test_sandbox_is_root_owned_with_one_writable_build_dir_and_clean_scratch_dir
     assert f"chown fwbuild:fwbuild {tmp_path}/build" in calls
 
 
-def test_keepalive_is_only_the_real_sleep_child_of_a_sh_c_pid_1(tmp_path):
-    def proc(pid, cmd, ppid, exe):
+def _fake_proc(tmp_path, procs):
+    """procs: pid -> (cmdline, ppid, exe, start ticks, environ, mapped files)."""
+    for pid, (cmd, ppid, exe, start, environ, maps) in procs.items():
         d = tmp_path / str(pid)
         d.mkdir()
         (d / "cmdline").write_bytes(cmd.replace(" ", "\0").encode() + b"\0")
         (d / "status").write_text(f"Name: x\nPPid: {ppid}\n")
         (d / "exe").symlink_to(exe)
-
-    proc(1, "sh -c sleep infinity", 0, "/usr/bin/dash")
+        (d / "stat").write_text(f"{pid} (x) S {ppid} " + " ".join(["0"] * 17) + f" {start} 0\n")
+        (d / "environ").write_bytes(b"\0".join(environ))
+        lines = [f"7f00-7f01 r-xp 0 00:00 1 {m}" for m in maps] + ["7ffd-7ffe rw-p 0 00:00 0 [stack]"]
+        (d / "maps").write_text("\n".join(lines) + "\n")
     (tmp_path / "1/cmdline").write_bytes(b"sh\0-c\0sleep infinity\0")
-    proc(7, "sleep infinity", 1, "/usr/bin/sleep")  # the keep-alive
-    proc(8, "sleep infinity", 1, "/usr/bin/python3")  # a daemon that only renamed itself
-    proc(9, "sleep infinity", 42, "/usr/bin/sleep")  # not a child of pid 1
-    proc(10, "sleep infinity", 1, "/usr/lib/cargo/bin/coreutils/sleep")  # where Ubuntu 26.04 keeps it
-    assert protected.keepalive(tmp_path) == {7, 10}
+
+
+SYS = ["/usr/bin/dash", "/usr/lib/x86_64-linux-gnu/libc.so.6"]
+SLEEP_MAPS = [
+    "/usr/bin/sleep",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+]
+
+
+def _pin(tmp_path, procs):
+    protected.PRELOAD_FILE = str(tmp_path / "no-such-ld.so.preload")
+    _fake_proc(tmp_path, procs)
+    stopped = []
+    protected.pin_done = False
+    protected.pin_keepalive(tmp_path, stopped.append)
+    return stopped
+
+
+def test_keepalive_pin_picks_the_real_sleep_and_stops_it(tmp_path):
+    k = (b"PATH=/usr/bin",)
+    stopped = _pin(
+        tmp_path,
+        {
+            1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, k, SYS),
+            7: ("sleep infinity", 1, "/usr/bin/sleep", 100, k, SLEEP_MAPS),  # the keep-alive
+            8: ("sleep infinity", 1, "/usr/bin/python3", 100, k, SLEEP_MAPS),  # only renamed itself
+            9: ("sleep infinity", 42, "/usr/bin/sleep", 100, k, SLEEP_MAPS),  # not a child of pid 1
+            11: ("sleep infinity", 1, "/usr/bin/sleep", 5000, k, SLEEP_MAPS),  # started long after pid 1
+        },
+    )
+    assert stopped == [7] and protected.keepalive(tmp_path) == {7}
+    (tmp_path / "7/stat").write_text("7 (x) S 1 " + " ".join(["0"] * 17) + " 999 0\n")  # pid reused
+    assert protected.keepalive(tmp_path) == set()
+
+
+def test_a_lookalike_started_in_the_same_window_loses_to_the_older_real_one(tmp_path):
+    k = (b"PATH=/usr/bin",)
+    stopped = _pin(
+        tmp_path,
+        {
+            1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, k, SYS),
+            7: ("sleep infinity", 1, "/usr/bin/sleep", 100, k, SLEEP_MAPS),
+            28: ("sleep infinity", 1, "/usr/bin/sleep", 150, (b"LD_PRELOAD=/opt/x.so",), SLEEP_MAPS),
+        },
+    )
+    assert stopped == [7] and protected.keepalive(tmp_path) == {
+        7
+    }  # the lookalike is not kept: it gets killed
+
+
+def test_keepalive_on_ubuntu_26_04_lives_in_the_coreutils_dir(tmp_path):
+    k = (b"PATH=/usr/bin",)
+    maps = ["/usr/lib/cargo/bin/coreutils/sleep", *SLEEP_MAPS[1:]]
+    stopped = _pin(
+        tmp_path,
+        {
+            1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, k, SYS),
+            10: ("sleep infinity", 1, "/usr/lib/cargo/bin/coreutils/sleep", 101, k, maps),
+        },
+    )
+    assert stopped == [10]
+
+
+@pytest.mark.parametrize(
+    ("environ", "maps"),
+    [
+        ((b"LD_PRELOAD=/opt/x.so",), SLEEP_MAPS),  # preloaded through the environment
+        ((b"PATH=/usr/bin",), [*SLEEP_MAPS, "/opt/x.so"]),  # a library mapped from outside the system dirs
+        ((b"PATH=/usr/bin",), [*SLEEP_MAPS, "/usr/lib/evil.so"]),  # system dir but not sleep/libc/ld.so
+        ((b"PATH=/usr/bin",), [*SLEEP_MAPS, "/memfd:x (deleted)"]),
+    ],
+)
+def test_keepalive_lookalike_with_preload_fails_closed(tmp_path, environ, maps):
+    with pytest.raises(RuntimeError):
+        _pin(
+            tmp_path,
+            {
+                1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"PATH=/usr/bin",), SYS),
+                7: ("sleep infinity", 1, "/usr/bin/sleep", 100, environ, maps),
+            },
+        )
+
+
+def test_keepalive_pid1_with_ld_variable_or_foreign_library_fails_closed(tmp_path):
+    with pytest.raises(RuntimeError):
+        _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"LD_AUDIT=/x",), SYS)})
+
+
+def test_keepalive_failure_is_not_remembered_so_the_stray_kill_refuses(tmp_path):
+    with pytest.raises(RuntimeError):
+        _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"LD_AUDIT=/x",), SYS)})
+    assert protected.pin_done is False
+    with pytest.raises(RuntimeError):
+        protected.kill_strays(tmp_path)
+
+
+def test_keepalive_none_found_fails_closed(tmp_path):
+    with pytest.raises(RuntimeError):
+        _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"A=1",), SYS)})
 
 
 def test_planted_setuid_binary_cannot_raise_privileges_under_build_command(tmp_path):
