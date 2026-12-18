@@ -42,6 +42,13 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 **(f) Gates and stop rules.** Each gate below that fails stops the run there; the lead reports and asks.
 1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
 2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 240 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 31% or more.
+   **Pilot 1 result and second pilot (2026-12-18, owner's decision after the gate failed).**
+   - Pilot 1 solved 3 of 12, below the gate of 4. Two settings drove this: the seam's default limit of 64 model calls per rollout, which 7 of the 9 failures hit; and the 32,768-token length limit, which one of the 3 solved trajectories exceeds (44,812 tokens), so only 2 of 12 were usable.
+   - On the owner's decision, two collection settings change. The model call limit is raised to **100**, the turn budget of the Pi runs. The trajectory length limit of (b) 4 is raised to **49,152 tokens**, but only if a one-step training smoke on a trajectory of that length fits in GPU memory; otherwise it stays at 32,768.
+   - **Pilot 2** runs 12 tasks with these settings, one attempt each. The tasks are the first 12 by task id of the 26 mid-band tasks that pilot 1 did not use, chosen before any rollout of pilot 2.
+   - The gate is at least 4 of 12 solved **and** at least 4 of 12 usable, where usable means solved, single-rooted and within the length limit. At about 180 collection trials (longer rollouts at 100 calls, within the same 7 GPU-hours), a usable rate of one third reaches the floor of 60. If the gate fails, RQ2 stops here and is reported as not run, with the reason.
+   - Pilot 2's rollouts count as collection data. Pilot 1's rollouts, made under the 64-call limit, are not used.
+   - No third pilot.
 3. **Collection.** Collection stops at 7 GPU-hours (estimate: about 240 trials, about 3.5 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
 5. **Training.** The stop rules of Amendment 20 (c).
