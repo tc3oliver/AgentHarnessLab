@@ -25,11 +25,15 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import protected
+
 HERE = Path(__file__).resolve().parent
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 STDEXEC_COMMIT = "fc5937a544db908edbde37c9aa67b8d308e6a788"
 
-DOCKERFILE = """\
+DOCKERFILE = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -47,10 +51,13 @@ RUN git clone -q https://github.com/NVIDIA/stdexec /opt/stdexec \\
 COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
 WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
+    + protected.FINALIZE
+    + "\n"
+)
 
 TASK_TOML = """\
 schema_version = "1.4"
@@ -207,12 +214,19 @@ def main() -> None:
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
                 "test_paths": meta["test_paths"],
+                "protected": protected.compute(
+                    meta.get("protected_paths", protected.MESON_PATTERNS),
+                    gold.decode(errors="replace"),
+                    protected.ls_tree(a.clone / ".git", src["base_commit"]),
+                ),
             },
             indent=2,
         )
         + "\n"
     )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
+    shutil.copy(HERE / "meson_audit.py", out / "tests" / "meson_audit.py")
+    shutil.copy(HERE / "protected.py", out / "tests" / "protected.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
     )
