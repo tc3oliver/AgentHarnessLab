@@ -92,12 +92,12 @@ def render_extras(
         *_table(
             ["Run", *CLASSES],
             [
-                [name, *failure_counts(rs).values()]
+                [name, *("N/A" if v is None else v for v in failure_counts(rs).values())]
                 for name, rs in ((comparison.base, base), (comparison.candidate, candidate))
             ],
         ),
         "",
-        "Classes come from the recorded outcome. `Tool` is never assigned (no field separates a tool "
+        "Classes come from the recorded outcome. `Tool` is N/A (no field separates a tool "
         "failure); `unclassified` is an outcome this table does not know.",
         "",
     ]

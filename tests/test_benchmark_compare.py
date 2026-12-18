@@ -121,7 +121,7 @@ def test_failure_classes_follow_the_recorded_outcome() -> None:
         "verifier_error": "Invalid",
     }
     counts = failure_counts([real("a", "failed"), real("b", "failed"), real("c")])
-    assert counts["Model"] == 2 and counts["Tool"] == 0 and counts["unclassified"] == 0
+    assert counts["Model"] == 2 and counts["Tool"] is None and counts["unclassified"] == 0
 
 
 def test_extras_report_intervals_and_na_without_common_tasks(
@@ -263,6 +263,8 @@ def test_jsonl_lines_parse_and_allow_mismatch_is_visible_in_the_report(
     records = [json.loads(line) for line in lines.read_text().splitlines()]
     assert records[0]["type"] == "comparison" and records[0]["comparable"] is False
     assert {r["type"] for r in records} <= {"comparison", "cell", "pair"} and len(records) > 1
+    assert all(f["Tool"] is None and f["Model"] is not None for f in records[0]["failures"].values())
+    assert "N/A" in out.read_text()
 
 
 def test_a_manifest_without_mode_loads_as_unlabelled(config: EvalConfig) -> None:

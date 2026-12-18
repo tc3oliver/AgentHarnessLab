@@ -18,8 +18,8 @@ uv run agentlab benchmark run --suite general-coding --profile quick \
   --mode controlled --name my-model-quick --dry-run     # drop --dry-run to run
 ```
 
-Use `--harness pi-reference` (Pi 1.5.2, the version the reference release used) for every baseline, so that
-results are comparable with the earlier baselines; `compare` refuses runs whose harness name or version differs.
+`pi-reference` (`configs/harnesses/pi-reference.yaml`) is the harness the published baselines use. A run with
+another harness config, such as `pi`, is a different harness to `compare`.
 
 `general-coding` runs under the default `inference_only` sandbox network. Terminal-Bench tasks need an open network, so
 they are a separate suite with the same options: `--suite terminal-bench-only`. A run has one network mode, so the
@@ -28,7 +28,8 @@ two are never mixed; scores are reported per suite.
 The sandbox cannot reach `localhost` (`sandbox_network` defaults to `inference_only`). If the endpoint is
 local, add `--agent-base-url http://ADDRESS_REACHABLE_FROM_THE_SANDBOX:8000/v1`.
 
-Result: `runs/my-model-quick/` with `manifest.json`, `results.jsonl` (one line per trial) and `report.md`.
+Result: `runs/my-model-quick/` with `manifest.json`, `results.jsonl` (one line per trial) and `report.md`. The manifest records the run's `pid` and `host` (the machine's name) so a run still marked `running` can be
+checked for being alive; `host` is not copied into reports, so do not publish `manifest.json` without looking at it.
 
 `--mode` is a label you declare, never inferred:
 

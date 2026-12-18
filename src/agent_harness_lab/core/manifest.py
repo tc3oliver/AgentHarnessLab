@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 import subprocess
@@ -107,6 +108,11 @@ class Manifest(BaseModel):
     """Set by `agentlab benchmark run`; absent for runs made from a config file."""
     endpoint: EndpointInfo | None = None
     """What the serving endpoint reported at run start; absent for simulated runs and older manifests."""
+    pid: int | None = None
+    host: str | None = None
+    """Process and machine of the run, so a reader can tell a killed run (SIGKILL cannot be caught) from a
+    live one when the status is still `running`. Absent in older manifests. `host` is the machine's own name:
+    it stays in manifest.json and is not written to report.md or any other published output."""
 
     @model_validator(mode="before")
     @classmethod
@@ -250,4 +256,6 @@ def new_manifest(
         runtime=runtime,
         benchmark=benchmark,
         endpoint=endpoint,
+        pid=os.getpid(),
+        host=platform.node(),
     )

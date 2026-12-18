@@ -114,9 +114,22 @@ never committed.
 | #96 | Amendment 19: the reset cause, attempt 5 | `82293ae` |
 | #97, #98 | `q4-r1` logged; its evaluation logged | `ffb8dc5`, `8a6367f` |
 | #99 | Amendment 20: rejection-sampling fine-tuning of Qwen4 (`q4-rft1`), cap 160 GPU-hours | `afbbb83` |
+| #107 | `q4-rft1` logged | `797311b` |
+| #108, #109, #111 | RFT trainer, RFT data pipeline and its `--max-model-calls` option in the repo | `abb3fdf`, `dccb416`, `de64332` |
+| #110 | Amendment 21: `q4-rft2` (stopped, see the log) | `02daf4b` |
 | — | #63 (an eval-side `maxTokens` option) was closed unmerged | — |
 
 ## Log
+
+### 2026-12-17: `q4-rft2` stopped; the work goes back to the cross-harness questions
+
+`q4-rft2` (Amendment 21: RFT on the 87 trajectories of 30 model calls or fewer, 3 epochs) passed its smoke and was stopped at 23:58Z after 4 of 33 steps, on the owner's decision. It has no `final/` adapter and is not evaluated; its output is kept as a stopped run. GPU time about 0.2 (smoke about 0.05, 10 minutes of training).
+
+Why: since the base model changed to Qwen4, every training run and evaluation used Pi only, and the work had turned into finding a cheaper Pi adapter. The project's questions are cross-harness (README: one adapter for Pi and OpenCode, joint against merged training, cost, and transfer to another model generation). The next steps are:
+- the H3 cost analysis of `q4-rft1` as defined in RESEARCH.md (tasks solved by both arms, and cost per solved task over all tasks) on the existing Pi results, CPU only;
+- `q4-rft1` and Qwen4 base under OpenCode, time-paired, to see whether a Pi-trained Qwen4 adapter transfers to the other harness (RQ1, RQ4), under a new amendment within the remaining budget.
+
+Before the repo trainer was used for `q4-rft2`, its GPU smoke on the `q4-rft1` data matched the experiment trainer's one-step result exactly (step-0 negative log-likelihood 0.23952442, gradient norm 0.1252). Total about 147.0 GPU-hours against the cap of 160.
 
 ### 2026-12-17: `q4-rft1` (RFT on Qwen4): fewer calls shown, no change in solve rate shown
 
