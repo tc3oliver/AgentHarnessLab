@@ -148,7 +148,7 @@ never committed.
 
 Limits of the stratum A reading: all 141 tasks are one repository (dask/dask); the base arm ran on other days and without the LoRA path; three metrics are read with "or", and the tool-call interval's upper bound is -1.0, close to 0.
 
-**Reading for the research questions.** For Qwen4, one Pi-trained adapter does not improve both harnesses (RQ1): on Pi it keeps the solve rate and cuts calls; under OpenCode it solves 4 fewer of 48 tasks and its cost per solved task rises. On Qwen3.8 a different adapter (the reference, not RFT) was +4.2 pp [-8.3, +16.7] under OpenCode; this is not the same method on two generations, so it says little about RQ4. Joint against merged training (RQ2) is not run on Qwen4.
+**Reading for the research questions.** For Qwen4, one Pi-trained adapter does not improve both harnesses (RQ1): on Pi no change in solve rate is shown and calls fall; under OpenCode it solves 4 fewer of 48 tasks and its cost per solved task is not lower. On Qwen3.8 a different adapter (the reference, not RFT) was +4.2 pp [-8.3, +16.7] under OpenCode; this is not the same method on two generations, so it says little about RQ4. Joint against merged training (RQ2) is not run on Qwen4.
 
 GPU time: about 3.3 GPU-hours (engines 1.64 h on 2 GPUs, smoke included). Total about 150.3 against the cap of 160. Reports: `rl/qwen4/Q4RFT1-OPENCODE-EVAL.md`, `rl/qwen4/H3-Q4.md`.
 
