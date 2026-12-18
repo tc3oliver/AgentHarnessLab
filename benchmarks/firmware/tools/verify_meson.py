@@ -57,7 +57,7 @@ def main() -> None:
 
     def finish(reward: float, stage: str, **extra: object) -> None:
         try:  # nothing the build user started may outlive this point: the reward is written as root, last
-            protected.kill_build_user()
+            protected.kill_after_step()
         except (RuntimeError, KeyError) as exc:
             reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
         details.update(stage=stage, reward=reward, **extra)
@@ -74,7 +74,7 @@ def main() -> None:
         left running is killed afterwards (a daemon could restore a file or swap a binary later)."""
         result = run(protected.build_command(cmd), timeout)
         try:
-            protected.kill_build_user()
+            protected.kill_after_step()
         except (RuntimeError, KeyError) as exc:
             finish(0.0, "env_error", error=f"cannot stop the build user: {exc}")
         return result
@@ -127,6 +127,22 @@ def main() -> None:
         finish(0.0, "build_failed", error="\n".join(keys[:8]) + "\n" + out[-1000:])
     integrity("build")
 
+    try:
+        targets = json.loads(run("meson introspect build --targets", 120).stdout)
+        tests = json.loads(run("meson introspect build --tests", 120).stdout)
+    except ValueError:
+        targets, tests = [], []
+    by_output = {f: t for t in targets for f in t.get("filename", [])}
+    # The step that built the tests ran repository code: it could have swapped a linked test binary for a
+    # forged one. The verifier relinks every test executable itself from the audited objects first.
+    to_relink = {exe for t in tests if (exe := (t.get("cmd") or [""])[0]) in by_output}
+    for spec in config["fail_to_pass"]:
+        found, out_path = meson_audit.resolve_target(targets, spec.partition("::")[0])
+        if found is not None:
+            to_relink.add(out_path)
+    if failed := meson_audit.relink(sorted(to_relink), app, run):
+        finish(0.0, "tampered", step="relink", error=f"cannot relink {failed[:10]}")
+
     run_build(
         "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
         "meson test -C build --no-rebuild --num-processes 1'",
@@ -142,11 +158,6 @@ def main() -> None:
                 results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
 
     details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
-    try:
-        targets = json.loads(run("meson introspect build --targets", 120).stdout)
-        tests = json.loads(run("meson introspect build --tests", 120).stdout)
-    except ValueError:
-        targets, tests = [], []
     audited: dict[str, list[str]] = {}
     audited_sha: dict[str, str] = {}
 
@@ -159,7 +170,6 @@ def main() -> None:
             audited_sha[output] = meson_audit.file_sha(output)
         return audited[output]
 
-    by_output = {f: t for t in targets for f in t.get("filename", [])}
     p2p_bad = []
     for name in config["pass_to_pass"]:
         key = name.split(":", 1)[-1]
