@@ -570,7 +570,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
             "passed": len(sel) >= args.floor_trajectories and len(per) >= args.floor_tasks,
         },
         "per_task_count_histogram": dict(sorted(collections.Counter(per.values()).items())),
-        "rejections": {k: v for k, v in reasons.most_common() if v},
+        "rejections": dict(reasons.most_common()),
         "source_split_selected": dict(collections.Counter(r["source"] for r in sel)),
         "source_split_candidates": cand_report["candidate_sources"],
         "per_turn_exactness_all_candidates": {
