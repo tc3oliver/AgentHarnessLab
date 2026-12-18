@@ -24,6 +24,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+import protected
 import yaml
 from make_task import TASK_TOML, UBUNTU, archive_sha256
 
@@ -48,7 +49,8 @@ DEFAULT_SUBMODULES = [
     "MdePkg/Library/MipiSysTLib/mipisyst",
 ]
 
-DOCKERFILE = """\
+DOCKERFILE = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -57,10 +59,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
 {pre}COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
 {subs}WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
+    + protected.FINALIZE
+    + "\n"
+)
 
 
 def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tuple[bytes, bytes]:
@@ -78,6 +83,54 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
         sys.exit(f"cannot split: {len(src)} source and {len(tests)} test files")
     return git(*DIFF, base, gold, "--", *src), git(*DIFF, base, gold, "--", *tests)
 
+
+# Build and test infrastructure the agent must not rewrite: changes here outside the gold patch score 0.0. Restored
+# trusted and test paths are covered by their own restore. Directories a local build writes to are skipped
+# (the verifier deletes them before building).
+_OUT = r"^(?!(build|Build|twister-out)[^/]*/)"
+_SRC = r"[^/]*\.(c|h|S|cpp|py|sh|mk|cmake|lds|dts|dtsi|yml|yaml|txt|inc|dsc|dec|fdf)$|(Makefile|GNUmakefile|Kconfig)[^/]*$"
+_RAW = {
+    "edk2-host": [
+        r"^edksetup\.(sh|bat|ps1)$",
+        r"\.(dsc|dsc\.inc|dec|fdf|mk)$",
+        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"^\.pytool/",
+        r"\.ci\.yaml$",
+    ],
+    "coreboot-host": [
+        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"\.mk$",
+        r"^site-local/",
+        r"^util/testing/.*(" + _SRC + ")",
+        r"^util/crossgcc/.*(" + _SRC + ")",
+        r"(^|/)Kconfig(\..*)?$",
+        r"^configs/",
+    ],
+    "uboot-sandbox": [
+        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"\.mk$",
+        r"^scripts/.*(" + _SRC + ")",
+        r"(^|/)Kconfig(\..*)?$",
+        r"^configs/",
+        r"^arch/sandbox/.*(" + _SRC + ")",
+    ],
+    "zephyr-native-sim": [
+        r"(^|/)CMakeLists\.txt$",
+        r"\.cmake$",
+        r"^cmake/",
+        r"^share/",
+        r"(^|/)Kconfig(\..*)?$",
+        r"(^|/)[^/]*defconfig[^/]*$",
+        r"^west\.yml$",
+        r"(^|/)module\.yml$",
+        r"^(boards|soc)/native/.*(" + _SRC + ")",
+        r"^arch/posix/.*(" + _SRC + ")",
+        r"^drivers/console/.*(" + _SRC + ")",
+        r"^lib/os/printk",
+    ],
+}
+# Unanchored patterns match anywhere in the path, so every pattern is wrapped to skip build-output directories.
+PROTECTED = {k: [_OUT + (p[1:] if p.startswith("^") else ".*" + p) for p in v] for k, v in _RAW.items()}
 
 TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/", r"^BaseTools/"]
 
@@ -294,6 +347,18 @@ def main() -> None:
         "fail_to_pass": meta["tests"]["fail_to_pass"],
         "pass_to_pass": p2p,
     }
+    upstream = protected.ls_tree(
+        a.clone / ".git" if (a.clone / ".git").exists() else a.clone, src["base_commit"]
+    )
+    if bad := [p for p in upstream if re.match(r"(build|Build|twister-out)[^/]*/", p)]:
+        sys.exit(f"{out}: tracked paths under a directory the verifier deletes before building: {bad[:3]}")
+    config["protected"] = (
+        protected.compute(  # always written: a missing section is a config error in the verifier
+            meta.get("protected_paths", PROTECTED[meta.get("stack", "edk2-host")]),
+            gold.decode(errors="replace"),
+            upstream,
+        )
+    )
     if meta["tests"].get("ut_commands"):  # U-Boot only; other stacks keep their config bytes
         config["ut_commands"] = meta["tests"]["ut_commands"]
     if meta["tests"].get("test_dirs"):  # Zephyr only
@@ -305,6 +370,7 @@ def main() -> None:
     write_pristine(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz", {})
     write_pristine(a.clone, src["base_commit"], trusted, out / "tests" / "base_trusted.tar.gz", pins)
     shutil.copy(HERE / stack["verify"], out / "tests" / "verify.py")
+    shutil.copy(HERE / "protected.py", out / "tests" / "protected.py")
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n",
         encoding="utf-8",
