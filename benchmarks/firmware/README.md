@@ -53,14 +53,20 @@ given another mode, unless the gold patch itself modifies it, gives reward 0.0 w
 `details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
 under the test paths are restored and not compared. A `config.json` without the `protected` section gives
 stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
-targets, agent code linked into a test): it can rewrite files or forge output, and this is not prevented.
-It is mitigated, not closed: the verifier kills every process left in the container (Harbor 0.27.0 does not
-clean up before it runs the verifier), takes a raw-hash snapshot of the restored test paths and the protected
-files right after restoring the tests, repeats it after the build, after the test run and after the F2P run,
-and gives reward 0.0 with stage `tampered` and the paths if anything differs; it also fails closed if
-`build/` cannot be removed before configuring. Output forged without touching those files (agent code that
-prints a pass) is left to the trajectory audit.
-Residual risk: as root the agent could build a new root commit that reproduces every pinned blob and also
+targets, agent code linked into a test), and could leave a daemon that restores a file, swaps a built binary
+or rewrites the reward later. The verifier therefore kills every process left in the container first
+(freeze with SIGSTOP, then SIGKILL, until none is left; Harbor 0.27.0 does not clean up before it runs the
+verifier; outside a container it refuses with stage `env_error`), makes `/app`, `/tests` and `/logs/verifier`
+root-owned and not writable by others, and runs configure, build and every test run as the unprivileged user
+`fwbuild` (created in the Dockerfile, cleared environment) whose only writable path is a fresh `build/`.
+After each such step it kills everything `fwbuild` owns (stage `env_error` if anything survives), writes
+`reward.txt` and `details.json` only as root after a last kill loop, rechecks the sha of an audited test
+executable right before it runs, and keeps the raw-hash snapshots of the restored tests and protected files
+(taken after the restore, compared after the build, the test run and the F2P run; stage `tampered`) as a
+second line. What is left is agent code linked into the test binary that prints a pass in-process, which the
+trajectory audit has to catch.
+Other residual risk: as root, during its own phase, the agent could set ACLs or capabilities that survive the
+sandbox, change the toolchain, or build a new root commit that reproduces every pinned blob and also
 holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
 refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
 the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.

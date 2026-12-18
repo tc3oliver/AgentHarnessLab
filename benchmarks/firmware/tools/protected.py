@@ -31,13 +31,21 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import signal
 import stat
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 BASE_REF_FILE = "/opt/fw-base-ref"
-FINALIZE = "RUN git -C /app rev-parse HEAD > " + BASE_REF_FILE
+ALLOW_HOST_ENV = "FW_ALLOW_HOST"  # only unit tests set it
+BUILD_USER = "fwbuild"
+FINALIZE = (
+    f"RUN useradd --create-home --shell /usr/sbin/nologin --uid 19999 {BUILD_USER} \\\n"
+    f" && git -C /app rev-parse HEAD > {BASE_REF_FILE}"
+)
 MESON_PATTERNS = [
     r"(^|/)meson\.build$",
     r"(^|/)meson\.options$",
@@ -208,10 +216,32 @@ def find_strays(proc_root: Path, keep: set[int]) -> list[int]:
     for entry in proc_root.iterdir():
         if entry.name.isdigit() and int(entry.name) not in keep:
             try:
-                if (entry / "cmdline").read_bytes():  # kernel threads have an empty command line
+                if (entry / "cmdline").read_bytes() and not _zombie(entry):  # kernel threads: no cmdline
                     pids.append(int(entry.name))
             except OSError:
                 continue
+    return sorted(pids)
+
+
+def _zombie(entry: Path) -> bool:
+    """A zombie cannot be killed (only its parent can reap it) and runs no code."""
+    try:
+        status = (entry / "status").read_text().splitlines()
+        return any(ln.startswith("State:") and "Z" in ln.split()[1] for ln in status)
+    except OSError:
+        return True
+
+
+def pids_of_uid(proc_root: Path, uid: int) -> list[int]:
+    pids = []
+    for entry in proc_root.iterdir():
+        if entry.name.isdigit():
+            try:
+                line = next(ln for ln in (entry / "status").read_text().splitlines() if ln.startswith("Uid:"))
+            except (OSError, StopIteration):
+                continue
+            if int(line.split()[1]) == uid and not _zombie(entry):
+                pids.append(int(entry.name))
     return sorted(pids)
 
 
@@ -219,34 +249,82 @@ def ancestors(proc_root: Path, pid: int) -> set[int]:
     chain = {pid}
     while pid > 1:
         try:
-            line = next(
-                ln
-                for ln in (proc_root / str(pid) / "status").read_text().splitlines()
-                if ln.startswith("PPid:")
-            )
+            status = (proc_root / str(pid) / "status").read_text().splitlines()
+            pid = int(next(ln for ln in status if ln.startswith("PPid:")).split()[1])
         except (OSError, StopIteration):
             break
-        pid = int(line.split()[1])
         chain.add(pid)
     return chain
 
 
-def kill_strays(proc_root: Path = Path("/proc")) -> list[int]:
-    """Kill every process left in the container except the verifier, its ancestors and pid 1 (a background
-    process of the agent could otherwise rewrite files or the reward while the verifier runs). Only runs
-    inside a container, never on a host."""
-    if not Path("/.dockerenv").exists() and not Path("/run/.containerenv").exists():
-        return []
-    keep = ancestors(proc_root, os.getpid()) | {1}
-    killed = []
-    for _ in range(3):  # a killed process can have started children
-        victims = find_strays(proc_root, keep)
+def kill_all(select: Callable[[], list[int]], rounds: int = 100, pause: float = 0.02) -> bool:
+    """Freeze, then kill, every process `select` returns, until it returns none (a fork loop cannot keep
+    ahead of SIGSTOP on its parent). False if processes are still there after `rounds` rounds."""
+    for _ in range(rounds):
+        victims = select()
         if not victims:
-            break
-        for pid in victims:
-            try:
-                os.kill(pid, signal.SIGKILL)
-                killed.append(pid)
-            except OSError:
-                continue
-    return killed
+            return True
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in victims:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    continue
+        time.sleep(pause)
+    return not select()
+
+
+def in_container() -> bool:
+    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or ALLOW_HOST_ENV in os.environ
+
+
+def kill_strays(proc_root: Path = Path("/proc")) -> None:
+    """Kill every process left in the container except the verifier, its ancestors and pid 1 (a background
+    process of the agent could otherwise rewrite files or the reward while the verifier runs). Raises
+    RuntimeError outside a container (unless FW_ALLOW_HOST is set, for tests) or if processes survive."""
+    if not in_container():
+        raise RuntimeError("not inside a container: refusing to kill processes")
+    keep = ancestors(proc_root, os.getpid()) | {1}
+    if not kill_all(lambda: find_strays(proc_root, keep)):
+        raise RuntimeError("processes survive the kill loop")
+
+
+def kill_build_user(proc_root: Path = Path("/proc")) -> None:
+    """Kill everything the build user owns; run after every step that executed repository code."""
+    import pwd
+
+    uid = pwd.getpwnam(BUILD_USER).pw_uid
+    if not kill_all(lambda: pids_of_uid(proc_root, uid)):
+        raise RuntimeError(f"processes of {BUILD_USER} survive the kill loop")
+
+
+def build_command(cmd: str) -> str:
+    """`cmd` as the unprivileged build user with a cleared environment."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": f"/home/{BUILD_USER}",
+        "LC_ALL": "C.UTF-8",
+    }
+    env.update({k: os.environ[k] for k in ("CC", "CXX", "LANG") if k in os.environ})
+    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*")
+    assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+    return (
+        f"setpriv --reuid={BUILD_USER} --regid={BUILD_USER} --init-groups "
+        f"env -i {assigns} bash -c {shlex.quote(cmd)}"
+    )
+
+
+def prepare_sandbox(app: Path, run: Callable[[str, int], subprocess.CompletedProcess[str]]) -> list[str]:
+    """As root, before any build step: everything under /app, /tests and /logs/verifier is root-owned and not
+    writable by others (ACLs stripped); the only path the build user can write is a fresh `build/`.
+    Returns the commands that failed."""
+    steps = [
+        f"chown -R root:root {shlex.quote(str(app))} /tests /logs/verifier",
+        f"chmod -R u=rwX,go=rX {shlex.quote(str(app))} /tests /logs/verifier",
+        f"rm -rf {shlex.quote(str(app / 'build'))}",
+        f"mkdir {shlex.quote(str(app / 'build'))}",
+        f"chown {BUILD_USER}:{BUILD_USER} {shlex.quote(str(app / 'build'))}",
+    ]
+    failed = [c for c in steps if run(c, 600).returncode != 0]
+    run(f"setfacl -R -b {shlex.quote(str(app))} /tests /logs/verifier", 600)  # acl may not be installed
+    return failed

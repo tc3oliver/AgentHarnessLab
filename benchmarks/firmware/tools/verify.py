@@ -24,6 +24,10 @@ details: dict[str, Any] = {"stage": "start"}
 
 
 def finish(reward: float, stage: str, **extra: object) -> None:
+    try:  # nothing the build user started may outlive this point: the reward is written as root, last
+        protected.kill_build_user()
+    except (RuntimeError, KeyError) as exc:
+        reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
     details.update(stage=stage, reward=reward, **extra)
     (LOG / "reward.txt").write_text(f"{reward}\n")
     (LOG / "details.json").write_text(json.dumps(details, indent=2))
@@ -41,13 +45,27 @@ def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 124, "", "timeout")
 
 
+def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run repository code (configure, build, tests) as the unprivileged build user, then stop everything
+    that user left running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
+    result = run(protected.build_command(cmd), timeout)
+    try:
+        protected.kill_build_user()
+    except (RuntimeError, KeyError) as exc:
+        finish(0.0, "env_error", error=f"cannot stop the build user: {exc}")
+    return result
+
+
 patch = Path("/tests/test.patch").read_text()
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 try:
     base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
 except OSError:
     base_ref = ""
-protected.kill_strays()  # background processes of the agent must not outlive its session
+try:
+    protected.kill_strays()  # background processes of the agent must not outlive its session
+except RuntimeError as exc:
+    finish(0.0, "env_error", error=str(exc))
 if "protected" not in CONFIG:
     finish(0.0, "config_error", error="config.json has no protected section")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
@@ -77,12 +95,12 @@ def integrity(step: str) -> None:
         finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
 
 
-if run("rm -rf build", 120).returncode != 0 or (APP / "build").exists():
-    finish(0.0, "tampered", error="the build dir could not be removed")
+if failed := protected.prepare_sandbox(APP, run):
+    finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
 setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
-if (r := run(setup, 600)).returncode != 0:
+if (r := run_build(setup, 600)).returncode != 0:
     finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
-if (r := run("ninja -C build", 1500)).returncode != 0:
+if (r := run_build("ninja -C build", 1500)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
 integrity("build")
 
@@ -90,7 +108,7 @@ env_cmd = (
     "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
     "meson test -C build --no-rebuild --num-processes 1'"
 )
-run(env_cmd, 1500)
+run_build(env_cmd, 1500)
 integrity("test run")
 results: dict[str, dict[str, object]] = {}
 log = APP / "build/meson-logs/testlog.json"
@@ -109,6 +127,7 @@ try:
 except ValueError:
     pass
 audited: dict[str, list[str]] = {}
+audited_sha: dict[str, str] = {}
 
 
 def problems_of(target: dict[str, Any], output: str) -> list[str]:
@@ -117,6 +136,7 @@ def problems_of(target: dict[str, Any], output: str) -> list[str]:
         audited[output] = (
             [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
         ) + meson_audit.audit_executable(target, output, APP, test_re, run)
+        audited_sha[output] = meson_audit.file_sha(output)
     return audited[output]
 
 
@@ -154,8 +174,14 @@ for spec in CONFIG["fail_to_pass"]:
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = "; ".join(why[:3])
         continue
+    if meson_audit.file_sha(output) != audited_sha[output]:  # swapped between the audit and the run
+        f2p_bad.append(spec)
+        details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
+        continue
     argv = f"'{output}' --gtest_filter='{case}'"
-    proc = run(f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300)
+    proc = run_build(
+        f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300
+    )
     if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout:
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = (proc.stdout + proc.stderr)[-600:]

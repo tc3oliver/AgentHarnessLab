@@ -18,6 +18,7 @@ Residual risk: a system library the agent rewrote under /usr; a flag this list d
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shlex
 import subprocess
@@ -44,6 +45,11 @@ BAD_COMPILE_FLAG = re.compile(
     r"^(?:-include|-imacros)$|^-D(?:main|TEST|TEST_F|TEST_P|TYPED_TEST|EXPECT_\w*|ASSERT_\w*|FAIL|SUCCEED"
     r"|RUN_ALL_TESTS|GTEST_(?!HAS_PTHREAD\b)\w*)(?!\w)"
 )
+
+
+def file_sha(path: str | Path) -> str:
+    """sha256 of a file's bytes, to recheck an audited executable right before it is run."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def relpath(path: str | Path, root: Path) -> str:

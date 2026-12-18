@@ -1,8 +1,12 @@
 import importlib.util
 import os
 import re
+import shlex
 import subprocess
+import time
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("protected", ROOT / "benchmarks/firmware/tools/protected.py")
@@ -229,6 +233,94 @@ def test_strays_are_every_process_except_the_kept_and_kernel_threads(tmp_path):
     (tmp_path / "self").mkdir()
     assert protected.find_strays(tmp_path, {1, 7}) == [8, 10]  # 9 has no command line: a kernel thread
     assert protected.ancestors(tmp_path, 8) == {8, 7, 1}
+
+
+def session_pids(sid):
+    """Pids of the processes in one session, so a test only ever kills what it started."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            if int(fields[3]) == sid and fields[0] != "Z":
+                found.append(int(entry.name))
+    return found
+
+
+FORK_LOOP = (
+    "import os, time\nwhile True:\n    if os.fork() == 0:\n        time.sleep(100)\n        os._exit(0)\n"
+    "    time.sleep(0.01)\n"
+)
+
+
+def test_kill_all_stops_a_fork_looping_daemon(tmp_path):
+    daemon = subprocess.Popen(  # noqa: S603
+        ["python3", "-c", FORK_LOOP],  # noqa: S607
+        start_new_session=True,
+    )
+    try:
+        time.sleep(0.5)
+        assert len(session_pids(daemon.pid)) > 1
+        assert protected.kill_all(lambda: session_pids(daemon.pid), rounds=200) is True
+        assert session_pids(daemon.pid) == []
+    finally:
+        os.killpg(daemon.pid, 9)
+        daemon.wait()
+
+
+def test_kill_all_reports_failure_when_processes_survive():
+    assert protected.kill_all(lambda: [os.getpid() + 10**7], rounds=3, pause=0) is False
+
+
+def test_pids_of_uid_reads_the_real_uid(tmp_path):
+    for pid, uid in {5: 100, 6: 200, 7: 100}.items():
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "status").write_text(f"Name: x\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+    assert protected.pids_of_uid(tmp_path, 100) == [5, 7]
+
+
+def test_without_a_container_marker_the_stray_kill_fails_closed(monkeypatch):
+    monkeypatch.setattr(protected, "in_container", lambda: False)
+    with pytest.raises(RuntimeError, match="not inside a container"):
+        protected.kill_strays()
+
+
+def test_host_opt_out_is_an_explicit_environment_variable(monkeypatch):
+    monkeypatch.delenv(protected.ALLOW_HOST_ENV, raising=False)
+    monkeypatch.setattr(protected.Path, "exists", lambda self: False)
+    assert protected.in_container() is False
+    monkeypatch.setenv(protected.ALLOW_HOST_ENV, "1")
+    assert protected.in_container() is True
+
+
+def test_build_command_clears_the_environment_and_drops_privileges(monkeypatch):
+    monkeypatch.setenv("CC", "gcc-15")
+    monkeypatch.setenv("SECRET_TOKEN", "x")
+    cmd = protected.build_command("ninja -C build && echo 'a b'")
+    assert cmd.startswith("setpriv --reuid=fwbuild --regid=fwbuild --init-groups env -i ")
+    assert "CC=gcc-15" in cmd and "HOME=/home/fwbuild" in cmd and "SECRET_TOKEN" not in cmd
+    assert shlex.split(cmd)[-3:-1] == ["bash", "-c"]
+    assert shlex.split(cmd)[-1] == "ninja -C build && echo 'a b'"
+
+
+def test_sandbox_is_root_owned_with_one_writable_build_dir(tmp_path):
+    calls = []
+
+    def run(cmd, _timeout):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1 if "mkdir" in cmd else 0, "", "")
+
+    failed = protected.prepare_sandbox(tmp_path, run)
+    assert failed == [f"mkdir {tmp_path}/build"]
+    assert (
+        calls[0].startswith("chown -R root:root ") and "/tests" in calls[0] and "/logs/verifier" in calls[0]
+    )
+    assert calls[1].startswith("chmod -R u=rwX,go=rX ")
+    assert any(c.startswith("setfacl -R -b ") for c in calls)
+    assert calls[4] == f"chown fwbuild:fwbuild {tmp_path}/build"
 
 
 def test_a_real_background_process_is_found_as_a_stray_but_the_caller_is_not(tmp_path):
