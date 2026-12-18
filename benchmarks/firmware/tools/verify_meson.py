@@ -111,14 +111,19 @@ def main() -> None:
     watch = test_re + [re.compile(p) for p in config["protected"]["patterns"]]
     before = protected.tree_state(app, watch)
 
+    plan: dict[str, str] = {}
+
     def integrity(step: str) -> None:
         if moved := protected.changed(before, protected.tree_state(app, watch)):
             finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
+        if moved := meson_audit.plan_changed(plan, app):
+            finish(0.0, "tampered", step=step, tampered_paths=[f"build/{m}" for m in moved[:50]])
 
     if failed := protected.prepare_sandbox(app, run):
         finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
     if (r := run_build(config["build"]["setup"], 600)).returncode != 0:
         finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
+    plan.update(meson_audit.freeze_plan(app, run))  # what ninja and meson run is fixed from here on
     # -j 4: the default job count lets parallel bmcweb compiles exceed the 16 GiB container limit (OOM kill).
     if (r := run_build("ninja -j 4 -C build", 1500)).returncode != 0:
         out = r.stdout + r.stderr
@@ -133,15 +138,32 @@ def main() -> None:
     except ValueError:
         targets, tests = [], []
     by_output = {f: t for t in targets for f in t.get("filename", [])}
+    audited: dict[str, list[str]] = {}
+    audited_sha: dict[str, str] = {}
+
+    def problems_of(target: dict[str, Any], output: str) -> list[str]:
+        """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
+        if output not in audited:
+            audited[output] = (
+                [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
+            ) + meson_audit.audit_executable(target, output, app, test_re, run)
+            audited_sha[output] = meson_audit.file_sha(output)
+        return audited[output]
+
     # The step that built the tests ran repository code: it could have swapped a linked test binary for a
-    # forged one. The verifier relinks every test executable itself from the audited objects first.
+    # forged one. The verifier rebuilds every test executable and its test-source objects itself (compiler and
+    # linker commands from the frozen plan, run as the build user), then audits and pins them before any test.
     to_relink = {exe for t in tests if (exe := (t.get("cmd") or [""])[0]) in by_output}
     for spec in config["fail_to_pass"]:
         found, out_path = meson_audit.resolve_target(targets, spec.partition("::")[0])
         if found is not None:
             to_relink.add(out_path)
-    if failed := meson_audit.relink(sorted(to_relink), app, run):
-        finish(0.0, "tampered", step="relink", error=f"cannot relink {failed[:10]}")
+    if failed := meson_audit.rebuild_tests(sorted(to_relink), app, test_re, run, run_build):
+        finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
+    integrity("rebuild")
+    for exe in sorted(to_relink):
+        if exe in by_output:
+            problems_of(by_output[exe], exe)  # audited and pinned now; rechecked right before it is run
 
     run_build(
         "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
@@ -158,18 +180,6 @@ def main() -> None:
                 results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
 
     details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
-    audited: dict[str, list[str]] = {}
-    audited_sha: dict[str, str] = {}
-
-    def problems_of(target: dict[str, Any], output: str) -> list[str]:
-        """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
-        if output not in audited:
-            audited[output] = (
-                [] if meson_audit.sources_ok(target, app, test_re) else ["not built from test files"]
-            ) + meson_audit.audit_executable(target, output, app, test_re, run)
-            audited_sha[output] = meson_audit.file_sha(output)
-        return audited[output]
-
     p2p_bad = []
     for name in config["pass_to_pass"]:
         key = name.split(":", 1)[-1]
