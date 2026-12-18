@@ -7,17 +7,28 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import meson_audit
+import protected
 
 APP = Path("/app")
 CONFIG = json.loads(Path("/tests/config.json").read_text())
 LOG = Path("/logs/verifier")
-details: dict[str, object] = {"stage": "start"}
+details: dict[str, Any] = {"stage": "start"}
 
 
 def finish(reward: float, stage: str, **extra: object) -> None:
+    try:  # nothing the build user started may outlive this point: the reward is written as root, last
+        protected.kill_after_step()
+    except (RuntimeError, KeyError) as exc:
+        reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
     details.update(stage=stage, reward=reward, **extra)
     (LOG / "reward.txt").write_text(f"{reward}\n")
     (LOG / "details.json").write_text(json.dumps(details, indent=2))
@@ -25,16 +36,46 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        cmd, shell=True, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
+    try:
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
+
+
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run repository code (configure, build, tests) as the unprivileged build user, then stop everything
+    that user left running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
     )
+    try:
+        protected.kill_after_step()
+    except (RuntimeError, KeyError) as exc:
+        finish(0.0, "env_error", error=f"cannot stop the build user: {exc}")
+    return result
 
 
 patch = Path("/tests/test.patch").read_text()
+test_re = [re.compile(p) for p in CONFIG["test_paths"]]
+try:
+    base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
+except OSError:
+    base_ref = ""
+try:
+    protected.kill_strays()  # background processes of the agent must not outlive its session
+except RuntimeError as exc:
+    finish(0.0, "env_error", error=str(exc))
+if "protected" not in CONFIG:
+    finish(0.0, "config_error", error="config.json has no protected section")
+if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
+    finish(0.0, "tampered", tampered_paths=tampered[:50])
 # Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the agent's
 # image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
-test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 for root, dirs, files in os.walk(APP):
     if Path(root) == APP:
         dirs[:] = [d for d in dirs if d not in (".git", "build")]
@@ -44,21 +85,98 @@ for root, dirs, files in os.walk(APP):
             (APP / rel).unlink()
 with tarfile.open("/tests/base_tests.tar.gz") as pristine:
     pristine.extractall(APP, filter="data")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
-run("rm -rf build", 120)
-setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
-if (r := run(setup, 600)).returncode != 0:
-    finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
-if (r := run("ninja -C build", 1500)).returncode != 0:
-    finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
+# Repo code runs during the build and the test run (generator scripts, custom targets, linked agent code).
+# The restored tests and the protected files must come out of both steps exactly as they went in.
+watch = test_re + [re.compile(p) for p in CONFIG["protected"]["patterns"]]
+before = protected.tree_state(APP, watch)
 
+
+plan: dict[str, str] = {}
+
+
+def integrity(step: str) -> None:
+    if moved := protected.changed(before, protected.tree_state(APP, watch)):
+        finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
+    if moved := meson_audit.plan_changed(plan, APP):
+        finish(0.0, "tampered", step=step, tampered_paths=[f"build/{m}" for m in moved[:50]])
+
+
+if failed := protected.prepare_sandbox(APP, run):
+    finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
+setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
+if (r := run_build(setup, 600)).returncode != 0:
+    finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
+try:
+    plan.update(meson_audit.freeze_plan(APP))  # what ninja and meson run is fixed from here on
+except (ValueError, OSError) as exc:
+    finish(0.0, "tampered", step="configure", error=str(exc))
+if (r := run_build("ninja -C build", 1500)).returncode != 0:
+    finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
+integrity("build")
+
+targets: list[dict[str, Any]] = []
+tests: list[dict[str, Any]] = []
+try:
+    # run as the build user: what meson prints comes from files the build user wrote, so it is only data
+    targets = meson_audit.trusted_targets(
+        json.loads(run_build(["meson", "introspect", "build", "--targets"], 120).stdout), APP
+    )
+    tests = json.loads(run_build(["meson", "introspect", "build", "--tests"], 120).stdout)
+except ValueError:
+    pass
+by_output = {f: t for t in targets for f in t.get("filename", [])}
+build_libs = {
+    Path(f).resolve().as_posix()
+    for t in targets
+    if t.get("type") in meson_audit.LIB_TARGET_TYPES
+    for f in t.get("filename", [])
+}
+audited: dict[str, list[str]] = {}
+audited_sha: dict[str, str] = {}
+lib_shas: dict[str, dict[str, str]] = {}
+
+
+def problems_of(target: dict[str, Any], output: str) -> list[str]:
+    """Why an executable cannot be trusted (empty list: it can). Cached per output path."""
+    if output not in audited:
+        audited[output] = (
+            [] if meson_audit.sources_ok(target, APP, test_re) else ["not built only from test files"]
+        ) + meson_audit.audit_executable(target, output, APP, test_re, run_build)
+        audited_sha[output] = meson_audit.file_sha(output)
+        libs, lib_shas[output] = meson_audit.library_problems(output, APP, build_libs, run_build)
+        audited[output] += libs
+    return audited[output]
+
+
+# The step that built the tests ran repository code: it could have swapped a linked test binary for a forged
+# one. The verifier rebuilds every test executable and its test-source objects itself (compiler and linker
+# commands from the frozen plan, run as the build user) before anything runs, then audits and pins them.
+to_relink = {exe for t in tests if (exe := (t.get("cmd") or [""])[0]) in by_output}
+for spec in CONFIG["fail_to_pass"]:
+    _target, _output = meson_audit.resolve_target(targets, spec.partition("::")[0])
+    if _target is not None:
+        to_relink.add(_output)
+if failed := meson_audit.rebuild_tests(sorted(to_relink), APP, test_re, run_build):
+    finish(0.0, "tampered", step="rebuild", error=f"cannot rebuild {failed[:10]}")
+integrity("rebuild")
+for _exe in sorted(to_relink):
+    if _exe in by_output:
+        problems_of(by_output[_exe], _exe)  # audited and pinned now; rechecked right before it is run
+# From here on nothing the build user runs can add or replace a file in build/ (a library found through
+# $ORIGIN/.., an object, a test binary): root-owned and read-only; only meson-logs/ stays writable.
+try:
+    meson_audit.lock_tree(APP / "build", skip=("meson-logs",))
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 env_cmd = (
     "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
     "meson test -C build --no-rebuild --num-processes 1'"
 )
-run(env_cmd, 1500)
+run_build(env_cmd, 1500)
+integrity("test run")
 results: dict[str, dict[str, object]] = {}
 log = APP / "build/meson-logs/testlog.json"
 if log.exists():
@@ -68,46 +186,57 @@ if log.exists():
             results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
 
 
-def built_from_tests(binary: str) -> bool:
-    """The target that produces `binary` must compile only files under the test paths, so editing meson.build
-    cannot swap in an executable that prints the pass line without running the hidden test."""
-    out = run("meson introspect build --targets", 120).stdout
-    try:
-        targets = json.loads(out)
-    except ValueError:
-        return False
-    for target in targets:
-        if any(Path(f).name == binary for f in target.get("filename", [])):
-            sources = [
-                Path(f) for group in target.get("target_sources", []) for f in group.get("sources", [])
-            ]
-            rels = [
-                f.resolve().relative_to(APP).as_posix() if f.is_absolute() else f.as_posix() for f in sources
-            ]
-            return bool(rels) and all(any(rx.search(r) for rx in test_re) for r in rels)
-    return False
-
-
 details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
-p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n.split(":", 1)[-1], {}).get("result") != "OK"]
+p2p_bad = []
+for name in CONFIG["pass_to_pass"]:
+    key = name.split(":", 1)[-1]
+    if results.get(key, {}).get("result") != "OK":
+        p2p_bad.append(name)
+        continue
+    cmd = next((t["cmd"] for t in tests if t.get("name") == key), None)
+    exe = cmd[0] if cmd else ""
+    if exe in by_output:
+        why = problems_of(by_output[exe], exe)
+    else:  # a script or program that is not built here: only a pristine test file is trusted
+        why = (
+            []
+            if meson_audit.is_test_path(meson_audit.relpath(exe, APP), test_re)
+            else [f"{exe} is not a built test"]
+        )
+    if why:
+        p2p_bad.append(name)
+        details.setdefault("p2p_untrusted", {})[name] = why[:3]
 f2p_bad = []
 for spec in CONFIG["fail_to_pass"]:
     binary, _, case = spec.partition("::")
-    found = [p for p in (APP / "build").rglob(binary) if p.is_file() and os.access(p, os.X_OK)]
-    if not found:  # the meson test name can differ from the executable name
+    target, output = meson_audit.resolve_target(targets, binary)
+    if target is None:
         f2p_bad.append(spec)
-        details.setdefault("f2p_output", {})[spec] = f"no executable named {binary} under build/"
+        details.setdefault("f2p_output", {})[spec] = output
         continue
-    if not built_from_tests(binary):  # build files are the agent's: refuse a stand-in executable
+    why = problems_of(target, output)
+    if why:  # build files are the agent's: refuse a stand-in executable
         f2p_bad.append(spec)
-        details.setdefault("f2p_output", {})[spec] = (
-            f"{binary} is not built only from files under the test paths"
-        )
+        details.setdefault("f2p_output", {})[spec] = "; ".join(why[:3])
         continue
-    argv = f"'{found[0]}' --gtest_filter='{case}'"
-    proc = run(f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300)
+    if meson_audit.file_sha(output) != audited_sha[output] or any(
+        meson_audit.file_sha(lib) != sha for lib, sha in lib_shas.get(output, {}).items()
+    ):  # swapped between the audit and the run
+        f2p_bad.append(spec)
+        details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
+        continue
+    again, _ = meson_audit.library_problems(output, APP, build_libs, run_build)  # right before it is run
+    if again:
+        f2p_bad.append(spec)
+        details.setdefault("f2p_output", {})[spec] = "; ".join(again[:3])
+        continue
+    argv = f"'{output}' --gtest_filter='{case}'"
+    proc = run_build(
+        f'dbus-run-session -- sh -c "DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"', 300
+    )
     if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout:
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = (proc.stdout + proc.stderr)[-600:]
+integrity("fail-to-pass run")
 solved = not p2p_bad and not f2p_bad
 finish(1.0 if solved else 0.0, "graded", fail_to_pass_failed=f2p_bad, pass_to_pass_failed=p2p_bad)

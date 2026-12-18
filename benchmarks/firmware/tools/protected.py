@@ -1,0 +1,456 @@
+"""Protected build and test infrastructure: the verifier restores the hidden tests, but the build inputs
+(meson.build, subprojects/, Makefiles, ...) stay the agent's, so an empty solution could change how tests
+are built or run and forge a pass. A task lists regexes for such paths; the allowed set is the part of them
+that the gold patch itself modifies. Before building, the verifier compares the working tree with the pinned
+base and refuses (reward 0.0, stage "tampered") any protected path that was modified, added, deleted,
+replaced by a symlink or given another mode outside the allowed set, untracked and git-ignored files included.
+
+Generator side: compute(patterns, gold_patch_text, upstream_files) -> config["protected"]
+    {"patterns": [regex], "allowed": [path], "files": {path: [mode, blob_sha]}}
+    `files` pins the protected files of the upstream base commit (`upstream_files` from `ls_tree`).
+Verifier side:  find_tampering(app, base_ref, protected, exempt) -> sorted list of offending paths
+Image side:     the Dockerfile commits the whole image state (`git add -A -f`, ignored files included) as one
+                root commit and FINALIZE writes its sha to BASE_REF_FILE. Protected paths that the image
+                build added (vendored subprojects) are compared with that commit; all others with `files`.
+
+The comparison does not use git's view of the work tree (skip-worktree, assume-unchanged, attributes and
+filters, fsmonitor and hooks cannot hide or run anything): it walks the file system with lstat, never follows
+symlinks, hashes the raw bytes itself and reads only object data from git, run with the system and global
+config disabled and the config keys that execute code overridden. Paths under the test paths (`exempt`)
+are restored by the verifier and are not compared.
+
+Residual risk: the agent is root in the same container. It could build a new root commit that reproduces
+every pinned blob and also holds its own extra protected file, and point BASE_REF_FILE at it (a commit that
+misses a pinned blob is refused), or
+replace tools the verifier runs. That is a deliberate attack on the grader and is left to the
+trajectory audit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shlex
+import signal
+import stat
+import subprocess
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+BASE_REF_FILE = "/opt/fw-base-ref"
+ALLOW_HOST_ENV = "FW_ALLOW_HOST"  # only unit tests set it
+BUILD_USER = "fwbuild"
+FINALIZE = (
+    f"RUN useradd --create-home --shell /usr/sbin/nologin --uid 19999 {BUILD_USER} \\\n"
+    f" && git -C /app rev-parse HEAD > {BASE_REF_FILE}"
+)
+MESON_PATTERNS = [
+    r"(^|/)meson\.build$",
+    r"(^|/)meson\.options$",
+    r"(^|/)meson_options\.txt$",
+    r"(^|/)subprojects/",
+    r"\.wrap$",
+    r"(^|/)(native|cross)[^/]*\.(ini|txt)$",
+    r"(^|/)Makefile[^/]*$",
+    r"\.mk$",
+    r"(^|/)(CMakeLists\.txt|conftest\.py|\.gitmodules)$",
+    r"(^|/)cmake/",
+]
+SKIP_TOP = (".git", "build")
+GIT_FLAGS = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.attributesFile=/dev/null",
+    "-c",
+    "safe.directory=*",
+]
+SYMLINK_MODE = "120000"
+
+
+def gold_files(gold_patch: str) -> list[str]:
+    """Every file name a unified diff touches (both sides of a rename)."""
+    names: set[str] = set()
+    for m in re.finditer(r"^diff --git a/(.+?) b/(.+)$", gold_patch, re.M):
+        names.update(m.groups())
+    return sorted(names)
+
+
+def _git(git_dir: Path, *args: str) -> bytes:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": "/nonexistent",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_DIR": str(git_dir),
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+    proc = subprocess.run(["git", *GIT_FLAGS, *args], env=env, capture_output=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: {proc.stderr.decode(errors='replace')[:200]}")
+    return proc.stdout
+
+
+def ls_tree(git_dir: Path, ref: str) -> dict[str, list[str]]:
+    """{path: [mode, blob_sha]} of every file in the commit's tree."""
+    out = _git(git_dir, "ls-tree", "-r", "-z", "--full-tree", ref)
+    files: dict[str, list[str]] = {}
+    for rec in out.split(b"\0"):
+        if rec:
+            meta, _, path = rec.partition(b"\t")
+            mode, _kind, sha = meta.decode().split()
+            files[path.decode(errors="surrogateescape")] = [mode, sha]
+    return files
+
+
+def compute(patterns: list[str], gold_patch: str, upstream_files: dict[str, list[str]]) -> dict[str, object]:
+    rx = [re.compile(p) for p in patterns]
+    return {
+        "patterns": patterns,
+        "allowed": [f for f in gold_files(gold_patch) if any(r.search(f) for r in rx)],
+        "files": {p: v for p, v in sorted(upstream_files.items()) if any(r.search(p) for r in rx)},
+    }
+
+
+def blob_sha(path: Path) -> str:
+    """Git's blob id of the raw bytes (a symlink hashes its target text), no filters involved."""
+    data = path.readlink().as_posix().encode() if path.is_symlink() else path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 (git object id)
+
+
+def _mode(path: Path) -> str:
+    st = path.lstat()
+    if stat.S_ISLNK(st.st_mode):
+        return SYMLINK_MODE
+    return "100755" if st.st_mode & 0o111 else "100644"
+
+
+def _symlink_parent(app: Path, rel: str) -> bool:
+    parts = Path(rel).parts[:-1]
+    return any((app.joinpath(*parts[: i + 1])).is_symlink() for i in range(len(parts)))
+
+
+def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pattern[str]]) -> list[str]:
+    """Protected paths changed outside the allowed set; empty list if none. Fails closed on any git error."""
+    rx = [re.compile(p) for p in protected["patterns"]]
+    allowed = set(protected["allowed"])
+
+    def guarded(rel: str) -> bool:
+        return (
+            any(r.search(rel) for r in rx) and rel not in allowed and not any(e.search(rel) for e in exempt)
+        )
+
+    git_dir = app / ".git"
+    try:
+        if not re.fullmatch(r"[0-9a-f]{40}", base_ref):
+            return ["<base ref is not a commit id>"]
+        parents = _git(git_dir, "rev-list", "--parents", "-n", "1", base_ref).split()
+        if len(parents) != 1:
+            return ["<base ref is not the root image commit>"]
+        image = ls_tree(git_dir, base_ref)
+        expected = {p: v for p, v in image.items() if guarded(p)}
+        pinned = {p: list(v) for p, v in protected.get("files", {}).items() if guarded(p)}
+        if any(image.get(p) != v for p, v in pinned.items()):
+            return ["<the image commit does not match the pinned files>"]
+    except (RuntimeError, ValueError) as exc:  # cannot compare: refuse rather than assume nothing changed
+        return [f"<cannot compare with the image state: {exc}>"]
+    expected.update(pinned)
+
+    bad: set[str] = set()
+    seen: set[str] = set()
+    for root, dirs, files in os.walk(app, followlinks=False):
+        rel_root = Path(root).relative_to(app).as_posix()
+        if rel_root == ".":
+            dirs[:] = [d for d in dirs if d not in SKIP_TOP]
+            files = [f for f in files if f not in SKIP_TOP]
+            rel_root = ""
+        for name in [*files, *(d for d in dirs if (Path(root) / d).is_symlink())]:
+            rel = f"{rel_root}/{name}".lstrip("/")
+            path = Path(root) / name
+            if path.is_symlink() and not path.is_file():  # a symlinked directory: not descended into
+                under = any(p.startswith(rel + "/") for p in expected)
+                if under or guarded(rel) or guarded(rel + "/x"):
+                    bad.add(rel)
+                continue
+            seen.add(rel)
+            if not guarded(rel):
+                continue
+            want = expected.get(rel)
+            if want is None or [_mode(path), blob_sha(path)] != want:
+                bad.add(rel)
+    for rel in expected:
+        if rel not in seen or _symlink_parent(app, rel):
+            bad.add(rel)
+    return sorted(bad)
+
+
+def tree_state(app: Path, regexes: list[re.Pattern[str]]) -> dict[str, list[str]]:
+    """{path: [mode, blob_sha]} of every file (symlinks hashed, never followed) whose path matches a regex.
+    The verifier takes it right after restoring the tests and again after the build and the test run: a
+    build or test step that rewrites a restored test (a generator script, a custom target) shows up."""
+    state: dict[str, list[str]] = {}
+    for root, dirs, files in os.walk(app, followlinks=False):
+        rel_root = Path(root).relative_to(app).as_posix()
+        if rel_root == ".":
+            dirs[:] = [d for d in dirs if d not in SKIP_TOP]
+            rel_root = ""
+        for name in [*files, *(d for d in dirs if (Path(root) / d).is_symlink())]:
+            rel = f"{rel_root}/{name}".lstrip("/")
+            if any(r.search(rel) for r in regexes):
+                path = Path(root) / name
+                state[rel] = [_mode(path), blob_sha(path)]
+    return state
+
+
+def changed(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[str]:
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+
+
+def find_strays(proc_root: Path, keep: set[int]) -> list[int]:
+    """Process ids under `proc_root` (/proc) that are not in `keep` and not kernel threads."""
+    pids = []
+    for entry in proc_root.iterdir():
+        if entry.name.isdigit() and int(entry.name) not in keep:
+            try:
+                if (entry / "cmdline").read_bytes() and not _zombie(entry):  # kernel threads: no cmdline
+                    pids.append(int(entry.name))
+            except OSError:
+                continue
+    return sorted(pids)
+
+
+def _zombie(entry: Path) -> bool:
+    """A zombie cannot be killed (only its parent can reap it) and runs no code."""
+    try:
+        status = (entry / "status").read_text().splitlines()
+        return any(ln.startswith("State:") and "Z" in ln.split()[1] for ln in status)
+    except OSError:
+        return True
+
+
+def pids_of_uid(proc_root: Path, uid: int) -> list[int]:
+    pids = []
+    for entry in proc_root.iterdir():
+        if entry.name.isdigit():
+            try:
+                line = next(ln for ln in (entry / "status").read_text().splitlines() if ln.startswith("Uid:"))
+            except (OSError, StopIteration):
+                continue
+            if int(line.split()[1]) == uid and not _zombie(entry):
+                pids.append(int(entry.name))
+    return sorted(pids)
+
+
+def ancestors(proc_root: Path, pid: int) -> set[int]:
+    chain = {pid}
+    while pid > 1:
+        try:
+            status = (proc_root / str(pid) / "status").read_text().splitlines()
+            pid = int(next(ln for ln in status if ln.startswith("PPid:")).split()[1])
+        except (OSError, StopIteration):
+            break
+        chain.add(pid)
+    return chain
+
+
+def kill_all(select: Callable[[], list[int]], rounds: int = 100, pause: float = 0.02) -> bool:
+    """Freeze, then kill, every process `select` returns, until it returns none (a fork loop cannot keep
+    ahead of SIGSTOP on its parent). False if processes are still there after `rounds` rounds."""
+    for _ in range(rounds):
+        victims = select()
+        if not victims:
+            return True
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in victims:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    continue
+        time.sleep(pause)
+    return not select()
+
+
+def in_container() -> bool:
+    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or ALLOW_HOST_ENV in os.environ
+
+
+CLK_TCK = os.sysconf("SC_CLK_TCK")
+START_SLACK = 2 * CLK_TCK  # the keep-alive starts within 2 s of pid 1
+SYSTEM_MAP = ("/usr/", "/lib/", "/lib64/", "/bin/", "/sbin/")
+KEEPALIVE_MAP = re.compile(
+    r"^(?:sleep|coreutils|ld-linux[\w.-]*|lib[\w+-]+\.so[\w.]*)$"  # the binary, ld.so and system libraries
+)
+PRELOAD_FILE = "/etc/ld.so.preload"
+PTRACE_SCOPE_FILE = "/proc/sys/kernel/yama/ptrace_scope"
+pinned: dict[str, int] = {}  # the one verified keep-alive: {"pid": ..., "start": ...}
+pin_done = False
+
+
+def start_time(entry: Path) -> int:
+    """Field 22 of /proc/<pid>/stat: the kernel's start time of the process, in clock ticks since boot."""
+    return int((entry / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+
+def mapped_files(entry: Path) -> list[str]:
+    """Paths of the files mapped into a process (anonymous and [special] regions are skipped)."""
+    out = []
+    for line in (entry / "maps").read_text().splitlines():
+        parts = line.split(None, 5)
+        if len(parts) == 6 and not parts[5].startswith("["):
+            out.append(parts[5])
+    return out
+
+
+def preload_problem(entry: Path, strict: bool) -> str:
+    """Why a process cannot be trusted as part of the container's init (empty: it can): an LD_* variable in
+    its environment, or a mapped file that is not a system file (if `strict`: not sleep, libc or ld.so)."""
+    try:
+        environ = (entry / "environ").read_bytes().split(b"\0")
+        mapped = mapped_files(entry)
+    except OSError as exc:
+        return f"cannot inspect {entry.name}: {exc}"
+    if any(e.startswith(b"LD_") for e in environ):
+        return f"process {entry.name} has LD_* in its environment"
+    for path in mapped:
+        base = path.rsplit("/", 1)[-1]
+        if not path.startswith(SYSTEM_MAP) or (strict and not KEEPALIVE_MAP.match(base)):
+            return f"process {entry.name} maps {path}"
+    return ""
+
+
+def pin_keepalive(proc_root: Path, stop: Callable[[int], None] | None = None) -> None:
+    """When pid 1 is `sh -c "sleep infinity"` its child `sleep infinity` must stay alive or the container
+    stops. The agent can start a lookalike (same command line, sleep binary, parent 1, preloaded library),
+    so take the oldest one that started within 2 s of pid 1 with no LD_* variable and only system files
+    mapped, and freeze it with SIGSTOP for good: a stopped sleep keeps the container alive and none of its
+    threads can run. Anything else is killed by the stray loop. Raises RuntimeError if pid 1 or the
+    keep-alive does not check out. What keeps a root
+    process from writing into pid 1 is Yama (ptrace_scope >= 1 allows ptrace only of descendants), so scope
+    0 is refused too."""
+    global pin_done
+    pinned.clear()
+    pin_done = False
+    try:
+        if Path(PTRACE_SCOPE_FILE).read_text().strip() == "0":
+            raise RuntimeError("kernel.yama.ptrace_scope is 0: a root process could write into pid 1")
+    except OSError:
+        pass
+    try:
+        if Path(PRELOAD_FILE).read_text().strip():
+            raise RuntimeError(f"{PRELOAD_FILE} is not empty")
+    except OSError:
+        pass
+    stop = stop or (lambda pid: os.kill(pid, signal.SIGSTOP))
+    try:
+        args = (proc_root / "1/cmdline").read_bytes().split(b"\0")
+    except OSError as exc:
+        raise RuntimeError(f"cannot read pid 1: {exc}") from exc
+    if why := preload_problem(proc_root / "1", strict=False):
+        raise RuntimeError(why)
+    if args[:2] != [b"sh", b"-c"] or len(args) < 3:
+        pin_done = True
+        return
+    start1 = start_time(proc_root / "1")
+    found = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            same = (entry / "cmdline").read_bytes().rstrip(b"\0").replace(b"\0", b" ") == args[2]
+            exe = (entry / "exe").readlink().as_posix()
+            parent = next(ln for ln in (entry / "status").read_text().splitlines() if ln.startswith("PPid:"))
+            start = start_time(entry)
+        except (OSError, StopIteration, ValueError, IndexError):
+            continue
+        if (
+            same
+            and exe.rsplit("/", 1)[-1] == "sleep"
+            and exe.startswith(("/usr/", "/bin/"))
+            and int(parent.split()[1]) == 1
+            and abs(start - start1) <= START_SLACK
+        ):
+            found.append((int(entry.name), start, entry))
+    if not found:
+        raise RuntimeError("no keep-alive process found")
+    pid, start, entry = min(found, key=lambda f: (f[1], f[0]))  # the real one is the oldest, lowest pid
+    if why := preload_problem(entry, strict=True):
+        raise RuntimeError(why)
+    stop(pid)
+    pinned.update(pid=pid, start=start)
+    pin_done = True
+
+
+def keepalive(proc_root: Path) -> set[int]:
+    """The pinned keep-alive, while it is still the same process."""
+    try:
+        if pinned and start_time(proc_root / str(pinned["pid"])) == pinned["start"]:
+            return {pinned["pid"]}
+    except (OSError, ValueError, IndexError):
+        pass
+    return set()
+
+
+def kill_strays(proc_root: Path = Path("/proc")) -> None:
+    """Kill every process left in the container except the verifier, its ancestors and pid 1 (a background
+    process of the agent could otherwise rewrite files or the reward while the verifier runs). Raises
+    RuntimeError outside a container (unless FW_ALLOW_HOST is set, for tests) or if processes survive."""
+    if not in_container():
+        raise RuntimeError("not inside a container: refusing to kill processes")
+    if not pin_done:
+        pin_keepalive(proc_root)
+    keep = ancestors(proc_root, os.getpid()) | {1} | keepalive(proc_root)
+    if not kill_all(lambda: find_strays(proc_root, keep)):
+        raise RuntimeError("processes survive the kill loop")
+
+
+def kill_after_step(proc_root: Path = Path("/proc")) -> None:
+    """After every step that ran repository code: kill every process except the verifier's ancestors and the
+    container's keep-alive, whatever user it runs as (a setuid or capability binary could have turned the
+    build user into root, so killing by user is not enough)."""
+    kill_strays(proc_root)
+
+
+def build_command(cmd: str) -> str:
+    """`cmd` as the unprivileged build user with a cleared environment."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": f"/home/{BUILD_USER}",
+        "LC_ALL": "C.UTF-8",
+    }
+    env.update({k: os.environ[k] for k in ("CC", "CXX", "LANG") if k in os.environ})
+    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*")
+    assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+    return (
+        f"setpriv --no-new-privs --bounding-set=-all --inh-caps=-all "
+        f"--reuid={BUILD_USER} --regid={BUILD_USER} --clear-groups "
+        f"env -i {assigns} bash -c {shlex.quote(cmd)}"
+    )
+
+
+def prepare_sandbox(
+    app: Path, run: Callable[[list[str], int], subprocess.CompletedProcess[str]]
+) -> list[str]:
+    """As root, before any build step: everything under /app, /tests and /logs/verifier is root-owned and not
+    writable by others (ACLs stripped); the only path the build user can write is a fresh `build/`.
+    Every command is an argument vector, never a shell string. Returns the commands that failed."""
+    home = f"/home/{BUILD_USER}"
+    build = str(app / "build")
+    owner = f"{BUILD_USER}:{BUILD_USER}"
+    steps = [
+        ["chown", "-R", "root:root", str(app), "/tests", "/logs/verifier"],
+        ["chmod", "-R", "u=rwX,go=rX", str(app), "/tests", "/logs/verifier"],
+        ["find", "/tmp", "/var/tmp", "/dev/shm", "-mindepth", "1", "-delete"],  # noqa: S108
+        ["rm", "-rf", home],
+        ["mkdir", "-m", "700", home],
+        ["chown", owner, home],
+        ["rm", "-rf", build],
+        ["mkdir", build],
+        ["chown", owner, build],
+    ]
+    failed = [" ".join(c) for c in steps if run(c, 600).returncode != 0]
+    run(["setfacl", "-R", "-b", str(app), "/tests", "/logs/verifier"], 600)  # acl may not be installed
+    return failed
