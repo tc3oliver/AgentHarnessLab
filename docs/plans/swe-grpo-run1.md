@@ -14,13 +14,13 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 **(b) OpenCode data (frozen before training).**
 1. **Capture.** The existing OpenCode evaluation logs do not hold OpenCode's system prompt or tool schemas, so they cannot be turned into exact training data (CPU check, 2026-12-18). Rollouts are collected through the OpenEnv capture path that `joint-g1` used, which records the engine's prompt and completion token ids per model call. The repo change that writes these turns to file and reads them in `scripts/rl/rft/rft_data.py` is merged before any GPU step. Because token ids come from the engine, no re-render is needed. Instead, each kept trajectory must be single-rooted, meaning every call's prompt extends the previous call's prompt and completion, and each completion's length must equal the engine's count.
 2. **Tasks.** The 68 tasks of the Qwen4 Pi screen that Qwen4 solved at least once in 3 attempts (38 mid-band and 30 at 3 of 3), all from the train side. Strata A and B, the dev set, the 48 OpenCode tasks and validation repositories are left out, and the overlap is checked by task id and must be zero. Missing OpenCode images are built first (CPU only).
-3. **Rollouts.** Qwen4 base, OpenCode v2 2.2.7 with the same settings as Amendment 22 (c): file watcher off, T 0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, 1,800 s per trial. Two engines, graded offline as in training.
-4. **Selection.** The selection rule is Amendment 20 (b) 1, 2 and 4: reward 1, no flags, no model call that ended in an error, no compaction, at most 4 per task, fewest model calls first, at most 32,768 tokens. Step 3 is replaced by the single-root check above.
+3. **Rollouts.** Qwen4 base through the OpenEnv training seam's OpenCode v2 configuration (the one `joint-g1` used), with Amendment 22 (c)'s sampling: T 0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, 1,800 s per trial. Two engines, graded offline as in training. Where the seam differs from Amendment 22's evaluation setup (tool settings, call limit, context handling), the differences are written into the run manifest before collection and reported. Note that in `joint-g1` many OpenCode rollouts ended at the context limit. Compaction leaves no explicit event in OpenCode; a compacted trajectory breaks the single-root check of step 1 and is dropped there.
+4. **Selection.** The selection rule is Amendment 20 (b) 1, 2 and 4: reward 1, no flags, no model call that ended in an error, no compaction (detected by the single-root check), at most 4 per task, fewest model calls first, at most 32,768 tokens. Step 3 is replaced by the single-root check above.
 5. **Floor.** If fewer than 60 trajectories or fewer than 20 tasks pass, no adapter is trained. The lead then reports and asks the owner.
 
 **(c) Adapters (no search).** Every training run uses Amendment 20 (c) unchanged: fresh LoRA rank 32, alpha 64, the ten Qwen4 suffixes, completion-only loss, 2 epochs, 8 trajectories per step, learning rate 1e-4 cosine with 3 warm-up steps, seed 0, the same smoke checks, stop rules and 3-hour wall limit. The trainer is `scripts/rl/rft/run_rft.sh`.
 - **`q4-oc1`**: the OpenCode data of (b) only.
-- **`q4-joint1`**: the union of `q4-rft1`'s Pi data (`rft_data.jsonl`, sha1 `ebebdc62…`, unchanged) and the OpenCode data of (b), shuffled with seed 0, with the source recorded per row. It runs about twice the optimiser steps of each single-harness adapter. That is part of the joint method here and is a confound reported in (h).
+- **`q4-joint1`**: the union of `q4-rft1`'s Pi data (`rft_data.jsonl`, sha1 `ebebdc62…`, unchanged) and the OpenCode data of (b), shuffled with seed 0, with the source recorded per row. It runs 1.4 to 2 times the optimiser steps of each single-harness adapter, depending on how much OpenCode data passes. That is part of the joint method here and is a confound reported in (h).
 - **`q4-merge1`**: `q4-rft1` and `q4-oc1` merged by concatenation (PEFT `cat`: the A and B matrices concatenated along rank, so the delta is exactly 0.5 · Δ_rft1 + 0.5 · Δ_oc1, rank 64). The weights 0.5 / 0.5 are fixed here and not searched, following the reported `cat` result in `docs/UPSTREAM.md`. The merge script and its CPU identity test are merged before use. A GPU smoke must show that vLLM loads the rank-64 module and that the adapter check reads `ADAPTER_ACTIVE`.
 
 **(d) Evaluation (time-paired within each harness).**
@@ -37,11 +37,12 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 - **RQ1 reading:** an adapter "serves both" only if neither harness reads "harm shown" against base and at least one reads "improvement shown". With these sample sizes a null is "not resolvable", not "no effect".
 - **H3 on each new arm against base, per harness:** read as Amendment 22 (d) and descriptive. Solved counts are reported next to it, and endings by type are reported.
 - **Counting:** as in Amendment 22 (d).
+- **RQ2 summary across the two primaries.** Joint or merged is called better only if one harness shows it and the other does not show the opposite. If one harness shows "joint better" and the other "merged better", the answer is "harness-dependent". If neither shows a difference, the answer is "no difference shown at this resolution".
 
 **(f) Gates and stop rules.** Each gate below that fails stops the run there; the lead reports and asks.
 1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
-2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 3 are solved, the run stops (yield too low for the floor).
-3. **Collection.** Collection stops at 8 GPU-hours (estimate: about 275 trials, about 4 per task) or when every task has 4 attempts.
+2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 4 are solved, the run stops. At about 275 trials and about 80% of solved trajectories kept, the floor of 60 needs a solve rate of about 27% or more.
+3. **Collection.** Collection stops at 7 GPU-hours (estimate: about 240 trials, about 3.5 per task) or when every task has 4 attempts.
 4. **Floor.** The floor of (b) 5 must be met.
 5. **Training.** The stop rules of Amendment 20 (c).
 6. **Merge smoke.** As in (c).
@@ -53,19 +54,21 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 | --- | --- |
 | Capture smoke | 0.2 |
 | Pilot | 0.4 |
-| Collection | at most 8 |
-| Two trainings and their smokes | 2.6 |
+| Collection | at most 7 |
+| Two trainings and their smokes | 3.3 to 4.4 (`q4-rft1` trained 147 rows in 1.77 h; `q4-oc1` on 60 to 100 rows about 0.7 to 1.2, `q4-joint1` on about 207 to 247 rows about 2.5 to 3.0) |
 | Merge smoke | 0.1 |
 | OpenCode evaluation, 3 arms | 5 (Amendment 22 measured 3.3 for 2 arms) |
 | Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
 
-The projected total is about 173.5, **inside the new cap of 175**. Before every stage the lead projects the total. If the projection is above 175, that stage does not start and the lead asks the owner. Pi A is the last stage, so it is the one most likely dropped.
+The projected total is about 173.2 to 174.3, **inside the new cap of 175** by a small margin; the worst case above (at the 5-hour wall limits of the evaluations) is not inside it. Before every stage the lead projects the total. If the projection is above 175, that stage does not start and the lead asks the owner. Pi A is the last stage, so it is the one most likely dropped.
 
 **(h) Confounds and not claimed.**
 - `q4-joint1` sees more optimiser steps and more data than either single adapter.
+- `q4-merge1` is rank 64 and `q4-joint1` rank 32, so their capacity differs; the 0.5 / 0.5 weights also halve each component's delta.
+- Every engine in this amendment runs with `--max-lora-rank 64` to load the merged module, unlike the rank-32 setting of the earlier runs. This changes the engines' memory and speed, not the arithmetic of a rank-32 adapter.
 - The merge weights are one fixed choice.
 - The base and `q4-rft1` arms are from earlier runs on both harnesses, and the Pi base arm ran without the LoRA path.
-- Stratum A and the 48 OpenCode tasks have been read before: this is the fourth and fifth Qwen4 adapter on A, and the second to fourth on the 48 tasks. No choice between `q4-joint1` and `q4-merge1` is made from them beyond the pre-registered primary, and none of them is tuned on them.
+- Stratum A and the 48 OpenCode tasks have been read before: this is the third and fourth Qwen4 adapter on A (after `q4-r1` and `q4-rft1`), and the second to fourth on the 48 tasks. No choice between `q4-joint1` and `q4-merge1` is made from them beyond the pre-registered primary, and none of them is tuned on them.
 - One attempt per task and one repository (dask/dask) on A and on the 48.
 - The OpenCode training data comes from tasks screened under Pi.
 - Not claimed: that the result holds for GRPO, other merge weights, other models or other harnesses.
