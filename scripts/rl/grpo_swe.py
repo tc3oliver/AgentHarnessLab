@@ -37,14 +37,19 @@ import requests
 import trl.trainer.async_grpo_trainer as ag
 from trl.generation.async_vllm_client import AsyncVLLMClient
 
+from agent_harness_lab.training import qwen4_patch
 from agent_harness_lab.training.grpo import (
+    EngineModels,
+    QWEN4_MODEL,
     RewardLedger,
     StepClock,
+    add_memory_peak,
     harness_duration_reason,
     CONCURRENCY_DELAY_S,
     concurrency_report,
     ledgered,
     log_step,
+    make_adapter_readable,
     in_flight,
     adapter_sha1,
     init_adapter_from_env,
@@ -72,6 +77,11 @@ RUN, OVERRIDES = run1_from_env(os.environ)
 INIT_ADAPTER = init_adapter_from_env(
     os.environ
 )  # S3c: start from this LoRA (the reference Pi adapter), not from a fresh one
+MODEL_INIT_KWARGS = {}
+if RUN.model == QWEN4_MODEL:  # tree packing of Qwen4: dense attention, dilated PLE convolution (qwen4_patch)
+    qwen4_patch.apply()
+    ag.create_model_from_path = qwen4_patch.with_tree_layer_types(ag.create_model_from_path)
+    MODEL_INIT_KWARGS = qwen4_patch.model_init_kwargs(json.load(open("/model/config.json")))
 HARNESS = "pi"  # the one harness this trainer script rolls out; written to plan.json
 _vllm = urlsplit(VLLM_URL).netloc
 SERVER_INFO = {
@@ -171,7 +181,16 @@ class PlanStop(TrainerCallback):
             control.should_training_stop = True
             control.should_save = True
 
+    def on_save(self, args, state, control, **kwargs):
+        make_adapter_readable(
+            self.out
+        )  # the step-10 checkpoint, for an evaluation if final/ is never written
+
     def on_log(self, args, state, control, logs=None, **kwargs):
+        import torch
+
+        # the peak of this log's interval goes into log_history.json
+        add_memory_peak(state.log_history, logs, torch.cuda)
         self._check(state, control)
 
     def _report_harnesses(self, step, end_time):
@@ -286,6 +305,8 @@ def main() -> None:
         os.path.join(out, "STOP_INFRA"),
         log_file=os.path.join(out, "rollouts.jsonl"),
         step_limit=RUN.agent_step_limit,
+        # Qwen4: a rollout whose adapter the weight sync unloaded under it is stale, not an infrastructure failure
+        **({"loaded_models": EngineModels(VLLM_URL, KEY)} if RUN.model == QWEN4_MODEL else {}),
         **(
             {
                 "harness_windows": {s.name: s.window for s in specs},
@@ -360,22 +381,32 @@ def main() -> None:
     config = AsyncGRPOConfig(
         output_dir=out,
         vllm_server_base_url=VLLM_URL,
+        **(
+            {"trust_remote_code": True, "model_init_kwargs": MODEL_INIT_KWARGS}
+            if RUN.trust_remote_code
+            else {}
+        ),
         **RUN.trl_args(),
     )
-    trainer = HarnessAsyncGRPOTrainer(
-        model="/model",
-        harness_session_factory=factory,
-        args=config,
-        train_dataset=dataset,
-        processing_class=AutoTokenizer.from_pretrained("/model"),
-        rollout_reward_fn=verifier_reward,
-        callbacks=[PlanStop(out, specs)],
-        # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
-        # vision tower, whose modules vLLM rejects.
-        peft_config=LoraConfig(
-            r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
-        ),
-    )
+    try:
+        trainer = HarnessAsyncGRPOTrainer(
+            model="/model",
+            harness_session_factory=factory,
+            args=config,
+            train_dataset=dataset,
+            processing_class=AutoTokenizer.from_pretrained(
+                "/model", **({"trust_remote_code": True} if RUN.trust_remote_code else {})
+            ),
+            rollout_reward_fn=verifier_reward,
+            callbacks=[PlanStop(out, specs)],
+            # The language-model projections by name, as the reference Pi adapter; "all-linear" also matches the
+            # vision tower, whose modules vLLM rejects.
+            peft_config=LoraConfig(
+                r=RUN.lora_rank, lora_alpha=RUN.lora_alpha, target_modules=list(RUN.lora_targets)
+            ),
+        )
+    finally:
+        qwen4_patch.restore_layer_types()  # TRL has checked the layer types; nothing to do for other models
 
     if INIT_ADAPTER:
         load_init_adapter(
@@ -389,6 +420,7 @@ def main() -> None:
         write_history(trainer, out)
         try:
             trainer.save_model(os.path.join(out, "final"))
+            make_adapter_readable(out)
         except BaseException:
             logging.exception("saving the adapter on SIGTERM failed")
         sys.exit(143)
@@ -397,6 +429,7 @@ def main() -> None:
     try:
         trainer.train()
         trainer.save_model(os.path.join(out, "final"))
+        make_adapter_readable(out)
     finally:
         write_history(trainer, out)
 
