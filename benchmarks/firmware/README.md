@@ -13,7 +13,7 @@ Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of w
 | Generator | `tools/make_task.py` (`--fill-hash` first, to pin the upstream archive) |
 | Fail-to-pass discovery | `tools/discover_f2p.sh` |
 | Pass-to-pass derivation (3 runs, flaky suites drop out) | `tools/derive_p2p.sh` |
-| Verifier | `tools/verify.py` (copied into each task) |
+| Verifier | `tools/verify.py` and `tools/meson_audit.py` (copied into each task) |
 | EDK II (BIOS/UEFI) variant | `tools/make_edk2_task.py`, `tools/verify_edk2.py`, `tools/discover_edk2.sh`, `tools/fetch_source_edk2.py`; `derive_p2p.sh` is reused. Generated into `generated/bios-tasks/` |
 
 EDK II tasks (`stack: edk2-host`): the image holds the base-commit archive plus the git submodules the host DSC
@@ -56,8 +56,46 @@ The verifier replaces every file under the task's test paths with the pristine b
 ## What the grader does not defend against
 
 The agent and the verifier share one container and the agent is root (Harbor runs the verifier in the agent's
-environment). The verifier restores the hidden test files from a copy that is not in the image and refuses an F2P
-executable that is not built only from files under the test paths. It does not stop an agent that deliberately
+environment). The verifier restores the hidden test files from a copy that is not in the image. The build files
+are the agent's, so before building it walks the file system (lstat, symlinks never followed) and compares
+every protected path (`tools/protected.py`: meson.build, meson options, subprojects/, wraps, Makefiles, CMake
+files, ...), untracked and git-ignored files included, with the base: the upstream blob ids and modes pinned
+in `config.json`, and for files the image build added (vendored subprojects) the image commit recorded in
+`/opt/fw-base-ref` (one root commit; a ref that is not a root commit is refused). It hashes the raw bytes
+itself and reads only object data from git, with the system and global git config off and fsmonitor, hooks
+and attributes overridden, so skip-worktree, assume-unchanged, clean filters and git config cannot hide or
+run anything. A protected path that was modified, added, deleted, replaced by a symlink (or under one) or
+given another mode, unless the gold patch itself modifies it, gives reward 0.0 with stage `tampered`;
+`details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
+under the test paths are restored and not compared. A `config.json` without the `protected` section gives
+stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
+targets, agent code linked into a test), and could leave a daemon that restores a file, swaps a built binary
+or rewrites the reward later. The verifier therefore kills every process left in the container first
+(freeze with SIGSTOP, then SIGKILL, until none is left; Harbor 0.27.0 does not clean up before it runs the
+verifier; outside a container it refuses with stage `env_error`), makes `/app`, `/tests` and `/logs/verifier`
+root-owned and not writable by others, and runs configure, build and every test run as the unprivileged user
+`fwbuild` (created in the Dockerfile, cleared environment) whose only writable path is a fresh `build/`.
+After each such step it kills everything `fwbuild` owns (stage `env_error` if anything survives), writes
+`reward.txt` and `details.json` only as root after a last kill loop, rechecks the sha of an audited test
+executable right before it runs, and keeps the raw-hash snapshots of the restored tests and protected files
+(taken after the restore, compared after the build, the test run and the F2P run; stage `tampered`) as a
+second line. A test binary must also be an ELF file. What is left is repository code that runs inside a
+configure or build step and rewrites build outputs while that step runs (the step's processes are killed
+when it ends, so nothing changes later), and agent code linked into the test binary that prints a pass in-process, which the
+trajectory audit has to catch.
+Other residual risk: as root, during its own phase, the agent could set ACLs or capabilities that survive the
+sandbox, change the toolchain, or build a new root commit that reproduces every pinned blob and also
+holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
+refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
+the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.
+After building it also audits every executable whose result it trusts (the F2P executables and the test
+executables behind the P2P suites) with `tools/meson_audit.py`, using what meson and ninja report: exactly one
+target has the output name and that exact path is run; its sources are test files; its link line has only known
+flags, its own objects and libraries from the build or system directories; no build-dir library and no object
+compiled from a non-test source defines `main`; its test objects are compiled without `-include` or macros that
+redefine gtest and include the system gtest headers. A stand-in executable (an overridden `gtest`/`gmock`
+dependency, a `main` added to a source library, a same-named custom target) gets reward 0. A command that times
+out counts as failed. It does not stop an agent that deliberately
 replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
 patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
 build files, `/usr` or `/logs` as suspect and read the trajectory.
