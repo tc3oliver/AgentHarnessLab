@@ -35,16 +35,6 @@ MODEL = (
 )  # S3c screens the reference policy: SCREEN_MODEL=pi-adapted (a module the engine serves)
 
 
-def screen_sampling(environ) -> dict:
-    """The sampling a screen sends. Run 1's (T 1.0, top_p 1, top_k off) unless SCREEN_TEMPERATURE / SCREEN_TOP_K are set (a run with another
-    harness' evaluation sampling, for example T 0.8 and top_k 20 for OpenCode); the rows say what was sent."""
-    return {
-        "temperature": float(environ.get("SCREEN_TEMPERATURE") or RUN.temperature),
-        "top_p": 1.0,
-        "top_k": int(environ.get("SCREEN_TOP_K") or -1),
-    }
-
-
 def take_option(argv: list[str], name: str) -> tuple[list[str], str | None]:
     """`name VALUE` removed from argv (None when absent)."""
     if name not in argv:
@@ -102,7 +92,12 @@ def main() -> None:
     ) | ({"purpose": purpose} if purpose != "eval" else {})  # a train-purpose screen says so in every row
     # Every field explicit: the model's generation_config.json has top_k 20 and top_p 0.95, which vLLM fills in when a request omits them. A train-purpose
     # screen sends exactly what the trainer's session does (TRL's `training_sampling`: no omitted field, repetition_penalty 1.0); the eval override takes three fields.
-    sampling = screen_sampling(os.environ)
+    # Run 1's T 1.0 and top_k off unless SCREEN_TEMPERATURE / SCREEN_TOP_K say otherwise (the rows record what was sent)
+    sampling = {
+        "temperature": float(os.environ.get("SCREEN_TEMPERATURE") or RUN.temperature),
+        "top_p": 1.0,
+        "top_k": int(os.environ.get("SCREEN_TOP_K") or -1),
+    }
     if purpose == "train":
         sampling["repetition_penalty"] = 1.0
         limits = {**limits, "sampling": sampling}  # the row says what was sent
