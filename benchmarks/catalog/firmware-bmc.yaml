@@ -13,9 +13,9 @@ profiles:
   quick: [openbmc__dbus-sensors-6f8b760f, openbmc__bmcweb-31dbec71, openbmc__bmcweb-1bda4f73, openbmc__bmcweb-50887eb9, openbmc__bmcweb-4d7aaa03, openbmc__bmcweb-af44b2bd, openbmc__bmcweb-33371025, openbmc__bmcweb-27e0930b, openbmc__dbus-sensors-57637408, openbmc__sdbusplus-3b20e0a9, openbmc__bmcweb-82570f3f, openbmc__sdbusplus-54d3b98e, openbmc__bmcweb-86a6fab2, openbmc__bmcweb-e8e392ff, openbmc__bmcweb-5ba81b8e, openbmc__bmcweb-ab423209, openbmc__sdbusplus-da76b1d5, openbmc__bmcweb-8790bfdb, openbmc__sdbusplus-2af34c3f, openbmc__sdbusplus-a84a0c50, openbmc__sdbusplus-2419ea22]
   full: all
 hashes:
-  smoke: sha256:31fbb709579403960072657e7d03fe87c1399c833ce6f8ae9f6a14bbfe882b0b
-  quick: sha256:a883c4da07488c2f1bae248f96c1674606e8761ca2003d988c565e3b3104bcc2
-  full: sha256:cbf0e7a43ac2a5bfe980180bcb3e2d6a376ad19905d167dce6b984f2e104687f
+  smoke: sha256:96d0d9b7a8661dd78fceb722a67dde263d409a0815b4f5f254f6fa53853abbeb
+  quick: sha256:f372cc700ee1a0863e0155e3ed219d56095122d4146310d8e0f2006c5ce8e853
+  full: sha256:8b9d97fbb08bfc2dbaa11bdd9ed3866cb6d7240990067e9ae08f27febf409195
 prepare:
   - repo: https://github.com/openbmc/sdbusplus
     generator: benchmarks/firmware/tools/make_task.py
