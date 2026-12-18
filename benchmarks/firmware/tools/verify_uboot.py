@@ -26,7 +26,7 @@ details: dict[str, object] = {"stage": "start"}
 
 def finish(reward: float, stage: str, **extra: object) -> None:
     try:  # nothing the build user started may outlive this point: the reward is written as root, last
-        protected.kill_build_user()
+        protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
         reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
     details.update(stage=stage, reward=reward, **extra)
@@ -50,7 +50,7 @@ def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
     running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
     result = run(protected.build_command(cmd), timeout)
     try:
-        protected.kill_build_user()
+        protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
         finish(0.0, "env_error", error=f"cannot stop the build user: {exc}")
     return result
