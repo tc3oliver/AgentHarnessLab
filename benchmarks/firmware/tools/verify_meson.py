@@ -70,6 +70,8 @@ def main() -> None:
         base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
     except OSError:
         base_ref = ""
+    if "protected" not in config:
+        finish(0.0, "config_error", error="config.json has no protected section")
     if tampered := protected.find_tampering(app, base_ref, config["protected"], test_re):
         finish(0.0, "tampered", tampered_paths=tampered[:50])
     # Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the
