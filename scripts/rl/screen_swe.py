@@ -60,7 +60,8 @@ def save_turns(directory: str, task_id: str, attempt: int, harness: str, reward,
         model=MODEL,
         reward=reward,
         flags=flags,
-        turns=getattr(result, "turns", None) or [],
+        # as openenv_scripted_check.py: the agent's own calls; a discarded retry is not trained on and not an error
+        turns=[t for t in getattr(result, "turns", None) or [] if t.role == "agent" and not t.discarded],
         agent_roots=roots,
         capture_refused=refused,
     )
@@ -69,6 +70,14 @@ def save_turns(directory: str, task_id: str, attempt: int, harness: str, reward,
     with open(path + ".tmp", "w") as f:
         json.dump(record, f)
     os.replace(path + ".tmp", path)
+
+
+def try_save_turns(*a) -> None:
+    """A failure to write the turns must not turn a graded rollout into an infra_error row."""
+    try:
+        save_turns(*a)
+    except Exception as exc:
+        print(f"--save-turns failed for {a[1]} attempt {a[2]}: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 def main() -> None:
@@ -126,7 +135,9 @@ def main() -> None:
                 rewards = getattr(session.result, "rewards", None) or {}
                 flags = {k: rewards.get(k) for k in ("forbidden", "suspicious", "verifier_failed")}
                 if turns_dir and reward is not None:
-                    save_turns(turns_dir, task_id, attempt, harness or "pi", reward, flags, session.result)
+                    try_save_turns(
+                        turns_dir, task_id, attempt, harness or "pi", reward, flags, session.result
+                    )
                 # A train-purpose rollout whose capture the trainer would refuse (a FATAL finding) is dropped there: say so, exit 1 alone cannot tell it from a timeout
                 refused = next(
                     (

@@ -570,7 +570,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
             "passed": len(sel) >= args.floor_trajectories and len(per) >= args.floor_tasks,
         },
         "per_task_count_histogram": dict(sorted(collections.Counter(per.values()).items())),
-        "rejections": dict(reasons.most_common()),
+        "rejections": {k: v for k, v in reasons.most_common() if v},
         "source_split_selected": dict(collections.Counter(r["source"] for r in sel)),
         "source_split_candidates": cand_report["candidate_sources"],
         "per_turn_exactness_all_candidates": {
@@ -658,11 +658,8 @@ def rollout_record(
         prompt = [int(x) for x in t.prompt_token_ids]
         comp = [int(x) for x in t.completion_token_ids]
         mask = list(t.loss_mask) if getattr(t, "loss_mask", None) is not None else None
-        comp_mask = (
-            [int(m) for m in mask[len(prompt) :]]
-            if mask and len(mask) == len(prompt) + len(comp)
-            else [1] * len(comp)
-        )
+        usable = bool(mask) and len(mask) == len(prompt) + len(comp)  # no mask: nothing is assumed trainable
+        comp_mask = [int(m) for m in mask[len(prompt) :]] if usable and mask else [0] * len(comp)
         shared = len(seq) if seq and prompt[: len(seq)] == seq else 0
         out.append(
             {
@@ -671,7 +668,7 @@ def rollout_record(
                 "completion_token_ids": comp,
                 "completion_mask": comp_mask,
                 "finish_reason": getattr(t, "finish_reason", None),
-                "error": turn_error(t),
+                "error": turn_error(t) or not usable,
             }
         )
         seq = prompt + comp
@@ -697,6 +694,8 @@ def linearise(record: dict[str, Any]) -> tuple[list[int], list[list[int]]] | str
     for i, t in enumerate(record["turns"]):
         if t["shared"] != len(seq) or (i > 0 and t["shared"] == 0):
             return "a turn's prompt does not extend the previous turn"
+        if i > 0 and not t["prompt_new"]:
+            return "a turn adds no prompt tokens (its span would merge with the previous one)"
         seq += t["prompt_new"]
         comp, mask = t["completion_token_ids"], t["completion_mask"]
         if len(mask) != len(comp):
@@ -737,6 +736,9 @@ def captured(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(
             "captured needs at least one --exclude (or --allowed): the held-out tasks must be named"
         )
+    bad = [e for e in args.exclude if "=" not in e]
+    if bad:
+        raise ValueError(f"--exclude takes LABEL=FILE, got {bad[0]!r}")
     exclusions = [
         (label, read_id_file(Path(path))) for label, path in (e.split("=", 1) for e in args.exclude)
     ]
@@ -747,7 +749,11 @@ def captured(args: argparse.Namespace) -> dict[str, Any]:
     files = sorted(Path(args.turns).glob("*.json"))
     for path in files:
         rec = json.loads(path.read_text())
-        key = key_of(rec["task_id"])
+        try:
+            key = key_of(rec["task_id"])
+        except ValueError:
+            reasons["unparsable task id"] += 1
+            continue
         reason = judge_record(rec)
         if reason is None and args.harness and rec.get("harness") != args.harness:
             reason = "other harness"
@@ -806,7 +812,7 @@ def captured(args: argparse.Namespace) -> dict[str, Any]:
         "max_model_calls": args.max_model_calls,
         "trajectories": len(sel),
         "tasks": len(per),
-        "rejections": dict(reasons.most_common()),
+        "rejections": {k: v for k, v in reasons.most_common() if v},
         "per_task_selected": dict(sorted(per.items())),
         "tokens": sum(r["n_tokens"] for r in sel),
         "trained_tokens": sum(r["n_trained_tokens"] for r in sel),

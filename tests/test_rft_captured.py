@@ -172,3 +172,76 @@ def test_allowed_list_and_cli(tmp_path: Path) -> None:
     rows = [json.loads(line) for line in (tmp_path / "o/rft_data.jsonl").read_text().splitlines()]
     assert [r["task_key"] for r in rows] == ["c__d-2"]
     assert json.loads((tmp_path / "o/candidates_report.json").read_text())["allowed_list"] is True
+
+
+def test_missing_or_short_loss_mask_marks_the_turn_error_and_trains_nothing() -> None:
+    for mask in (None, [0, 0]):
+        turns = thread(3)
+        turns[1].loss_mask = mask
+        rec = record(turns=turns)
+        assert rec["turns"][1]["error"] is True
+        assert rec["turns"][1]["completion_mask"] == [0, 0, 0]
+        assert MOD.judge_record(rec) == "error turn"
+
+
+def test_turn_without_new_prompt_tokens_is_refused() -> None:
+    turns = thread(2)
+    turns[1].prompt_token_ids = turns[0].prompt_token_ids + turns[0].completion_token_ids
+    turns[1].loss_mask = [0] * len(turns[1].prompt_token_ids) + [1] * 3
+    assert "adds no prompt tokens" in MOD.linearise(record(turns=turns))
+
+
+def test_bad_exclude_and_unparsable_task_id(tmp_path: Path) -> None:
+    write(tmp_path / "turns", record(task="noowner"))
+    with pytest.raises(ValueError, match="LABEL=FILE"):
+        MOD.captured(args(tmp_path, exclude=["nofile"]))
+    assert MOD.captured(args(tmp_path))["rejections"] == {"unparsable task id": 1}
+
+
+def screen_module(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """scripts/rl/screen_swe.py with the sandbox client stubbed (it needs the trainer image's harbor_env)."""
+    import sys
+    import types
+
+    pkg = types.ModuleType("harbor_env")
+    sub = types.ModuleType("harbor_env.harness")
+    sub.HarborSessionFactory = object  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "harbor_env", pkg)
+    monkeypatch.setitem(sys.modules, "harbor_env.harness", sub)
+    monkeypatch.setenv("ROLLOUT_LLM_URL", "http://x")
+    spec = importlib.util.spec_from_file_location("rl_screen_swe", ROOT / "scripts/rl/screen_swe.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_save_turns_failure_is_logged_not_raised(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    screen = screen_module(monkeypatch)
+    blocker = tmp_path / "file"
+    blocker.write_text("x")  # a file where the directory should be
+    screen.try_save_turns(
+        str(blocker / "sub"), "a__b-1", 1, "opencode-v2", 1.0, {}, SimpleNamespace(turns=[])
+    )
+    assert "--save-turns failed for a__b-1" in capsys.readouterr().err
+
+
+def test_save_turns_keeps_agent_turns_and_drops_discarded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    screen = screen_module(monkeypatch)
+    turns = thread(3)
+    for t in turns:
+        t.role, t.discarded = "agent", False
+    turns[1].discarded = True  # a retry
+    aux = thread(1, base=300)[0]
+    aux.role, aux.discarded = "auxiliary", False
+    result = SimpleNamespace(
+        turns=[turns[0], aux, turns[1], turns[2]], conversations=[SimpleNamespace(role="agent")]
+    )
+    screen.save_turns(str(tmp_path), "a__b-1", 1, "opencode-v2", 1.0, {}, result)
+    rec = json.loads((tmp_path / "a__b-1.a1.json").read_text())
+    assert rec["model_calls"] == 2 and rec["agent_roots"] == 1
+    assert not any(t["error"] for t in rec["turns"])
