@@ -5,6 +5,71 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
+## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175; written before it runs)
+
+Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
+
+**(a) Why.** Amendment 22 found that `q4-rft1`, trained on Pi trajectories only, solved 4 fewer of the 48 OpenCode tasks than Qwen4 base (-8.3 pp, CI [-16.7, -2.1], "harm shown"; sign test on the 4 discordant tasks p = 0.125). One Pi-trained adapter therefore does not serve both harnesses on Qwen4 (RQ1). On the owner's decision of 2026-12-18 (do RQ2, cap raised from 160 to 175), this amendment asks RQ2 on Qwen4 with the method that has worked mechanically, rejection-sampling fine-tuning: is one adapter trained on both harnesses' data (**joint**) different from two single-harness adapters merged (**merged**), on each harness? No Qwen4 OpenCode training data exists, so it is collected first.
+
+**(b) OpenCode data (frozen before training).**
+1. **Capture.** The existing OpenCode evaluation logs do not hold OpenCode's system prompt or tool schemas, so they cannot be turned into exact training data (CPU check, 2026-12-18). Rollouts are collected through the OpenEnv capture path that `joint-g1` used, which records the engine's prompt and completion token ids per model call. The repo change that writes these turns to file and reads them in `scripts/rl/rft/rft_data.py` is merged before any GPU step. Because token ids come from the engine, no re-render is needed. Instead, each kept trajectory must be single-rooted, meaning every call's prompt extends the previous call's prompt and completion, and each completion's length must equal the engine's count.
+2. **Tasks.** The 68 tasks of the Qwen4 Pi screen that Qwen4 solved at least once in 3 attempts (38 mid-band and 30 at 3 of 3), all from the train side. Strata A and B, the dev set, the 48 OpenCode tasks and validation repositories are left out, and the overlap is checked by task id and must be zero. Missing OpenCode images are built first (CPU only).
+3. **Rollouts.** Qwen4 base, OpenCode v2 2.2.7 with the same settings as Amendment 22 (c): file watcher off, T 0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, 1,800 s per trial. Two engines, graded offline as in training.
+4. **Selection.** The selection rule is Amendment 20 (b) 1, 2 and 4: reward 1, no flags, no model call that ended in an error, no compaction, at most 4 per task, fewest model calls first, at most 32,768 tokens. Step 3 is replaced by the single-root check above.
+5. **Floor.** If fewer than 60 trajectories or fewer than 20 tasks pass, no adapter is trained. The lead then reports and asks the owner.
+
+**(c) Adapters (no search).** Every training run uses Amendment 20 (c) unchanged: fresh LoRA rank 32, alpha 64, the ten Qwen4 suffixes, completion-only loss, 2 epochs, 8 trajectories per step, learning rate 1e-4 cosine with 3 warm-up steps, seed 0, the same smoke checks, stop rules and 3-hour wall limit. The trainer is `scripts/rl/rft/run_rft.sh`.
+- **`q4-oc1`**: the OpenCode data of (b) only.
+- **`q4-joint1`**: the union of `q4-rft1`'s Pi data (`rft_data.jsonl`, sha1 `ebebdc62…`, unchanged) and the OpenCode data of (b), shuffled with seed 0, with the source recorded per row. It runs about twice the optimiser steps of each single-harness adapter. That is part of the joint method here and is a confound reported in (h).
+- **`q4-merge1`**: `q4-rft1` and `q4-oc1` merged by concatenation (PEFT `cat`: the A and B matrices concatenated along rank, so the delta is exactly 0.5 · Δ_rft1 + 0.5 · Δ_oc1, rank 64). The weights 0.5 / 0.5 are fixed here and not searched, following the reported `cat` result in `docs/UPSTREAM.md`. The merge script and its CPU identity test are merged before use. A GPU smoke must show that vLLM loads the rank-64 module and that the adapter check reads `ADAPTER_ACTIVE`.
+
+**(d) Evaluation (time-paired within each harness).**
+1. **OpenCode:** `q4-oc1`, `q4-joint1` and `q4-merge1` on the 48 frozen tasks, one attempt each, run at the same time on the same two engines with the settings of Amendment 22 (c). The smoke and stop rules of Amendment 22 (c) and (e) apply per arm. Base and `q4-rft1` are taken from Amendment 22 (2026-12-18, other run).
+2. **Pi:** `q4-joint1` and `q4-merge1` on stratum A (141 tasks), **one attempt each**, run at the same time with the settings of `qwen4-base-final`. Base and `q4-rft1` (2 attempts) are taken from earlier runs. For pairing against them, their per-task solve rate is the mean over their attempts. No dev screen and no stratum B, for budget.
+
+**(e) Analysis (paired by task, bootstrap 10,000, seed 0; readings as Amendment 22 (d)).**
+- **Primary (RQ2):** `q4-joint1` minus `q4-merge1`, separately under OpenCode (48 tasks) and under Pi (A, 141 tasks). Within each harness both arms run at the same time.
+  - A lower bound above 0 reads "joint better shown".
+  - An upper bound below 0 reads "merged better shown".
+  - Otherwise the reading is "no difference shown".
+  - Estimated resolution: about ±12 pp under OpenCode and about ±8 pp on A (one attempt).
+- **Secondary, labelled not time-paired:** each new arm minus base, per harness. `q4-oc1` minus base and minus `q4-rft1` under OpenCode (did OpenCode data help OpenCode). `q4-joint1` and `q4-merge1` minus `q4-rft1` on A (does adding OpenCode data cost Pi).
+- **RQ1 reading:** an adapter "serves both" only if neither harness reads "harm shown" against base and at least one reads "improvement shown". With these sample sizes a null is "not resolvable", not "no effect".
+- **H3 on each new arm against base, per harness:** read as Amendment 22 (d) and descriptive. Solved counts are reported next to it, and endings by type are reported.
+- **Counting:** as in Amendment 22 (d).
+
+**(f) Gates and stop rules.** Each gate below that fails stops the run there; the lead reports and asks.
+1. **Capture smoke.** On 2 tasks the turns are written, single-rooted and match the engine's counts.
+2. **Pilot.** The 12 mid-band tasks that already have images, one attempt each. If fewer than 3 are solved, the run stops (yield too low for the floor).
+3. **Collection.** Collection stops at 8 GPU-hours (estimate: about 275 trials, about 4 per task) or when every task has 4 attempts.
+4. **Floor.** The floor of (b) 5 must be met.
+5. **Training.** The stop rules of Amendment 20 (c).
+6. **Merge smoke.** As in (c).
+7. **Evaluation.** The stop rules of Amendment 22 (e) per arm, for both harnesses.
+
+**(g) Budget.** About 150.3 GPU-hours were used before this amendment (Amendment 22 about 3.3). Estimates for this amendment:
+
+| Stage | GPU-hours (estimate) |
+| --- | --- |
+| Capture smoke | 0.2 |
+| Pilot | 0.4 |
+| Collection | at most 8 |
+| Two trainings and their smokes | 2.6 |
+| Merge smoke | 0.1 |
+| OpenCode evaluation, 3 arms | 5 (Amendment 22 measured 3.3 for 2 arms) |
+| Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
+
+The projected total is about 173.5, **inside the new cap of 175**. Before every stage the lead projects the total. If the projection is above 175, that stage does not start and the lead asks the owner. Pi A is the last stage, so it is the one most likely dropped.
+
+**(h) Confounds and not claimed.**
+- `q4-joint1` sees more optimiser steps and more data than either single adapter.
+- The merge weights are one fixed choice.
+- The base and `q4-rft1` arms are from earlier runs on both harnesses, and the Pi base arm ran without the LoRA path.
+- Stratum A and the 48 OpenCode tasks have been read before: this is the fourth and fifth Qwen4 adapter on A, and the second to fourth on the 48 tasks. No choice between `q4-joint1` and `q4-merge1` is made from them beyond the pre-registered primary, and none of them is tuned on them.
+- One attempt per task and one repository (dask/dask) on A and on the 48.
+- The OpenCode training data comes from tasks screened under Pi.
+- Not claimed: that the result holds for GRPO, other merge weights, other models or other harnesses.
+
 ## Amendment 22, 2026-12-18 (`q4-rft2` stopped; back to the cross-harness questions: `q4-rft1` and Qwen4 base under OpenCode; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
