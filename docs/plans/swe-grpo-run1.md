@@ -82,6 +82,7 @@ The projected total is about 174.6 to 176.1, **inside the cap of 185** (after pi
 
 **(h) Confounds and not claimed.**
 - `q4-joint1` sees more optimiser steps and more data than either single adapter.
+- The OpenCode training data runs up to 84,000 tokens per trajectory, far longer than the Pi data (at most 32,768), so `q4-oc1` and `q4-joint1` train on longer sequences, unlike the Pi component of `q4-merge1`.
 - Collection caps a rollout at 100 model calls and uses the seam's other settings; the OpenCode evaluation has no call limit. The training data therefore favours trajectories that finish within 100 calls, while evaluated OpenCode runs can be longer.
 - The OpenCode training data is sampled at T 0.8, top_p 1.0, top_k -1, because the training seam requires the full vocabulary. The evaluations use top_k 20, so the adapters are trained on slightly broader samples than they are evaluated on.
 - `q4-merge1` is rank 64 and `q4-joint1` rank 32, so their capacity differs; the 0.5 / 0.5 weights also halve each component's delta.
