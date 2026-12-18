@@ -15,6 +15,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import meson_audit
+import protected
 
 APP = Path("/app")
 CONFIG = json.loads(Path("/tests/config.json").read_text())
@@ -41,9 +42,15 @@ def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
 
 
 patch = Path("/tests/test.patch").read_text()
+test_re = [re.compile(p) for p in CONFIG["test_paths"]]
+try:
+    base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
+except OSError:
+    base_ref = ""
+if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
+    finish(0.0, "tampered", tampered_paths=tampered[:50])
 # Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the agent's
 # image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
-test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 for root, dirs, files in os.walk(APP):
     if Path(root) == APP:
         dirs[:] = [d for d in dirs if d not in (".git", "build")]

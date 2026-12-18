@@ -41,7 +41,13 @@ The verifier replaces every file under the task's test paths with the pristine b
 
 The agent and the verifier share one container and the agent is root (Harbor runs the verifier in the agent's
 environment). The verifier restores the hidden test files from a copy that is not in the image. The build files
-are the agent's, so it also audits every executable whose result it trusts (the F2P executables and the test
+are the agent's, so before building it compares the working tree with the image state (the Dockerfile commits
+the whole state, ignored files included, and records the commit in `/opt/fw-base-ref`) and gives reward 0.0
+with stage `tampered` for any protected path (`tools/protected.py`: meson.build, meson options, subprojects/,
+wraps, Makefiles, CMake files, ...) that was modified, added or deleted, untracked and git-ignored files
+included, unless the gold patch itself modifies that file; `details.json` lists the paths, so a legitimate
+alternative solution that is flagged can be audited. Paths under the test paths are restored and not compared.
+After building it also audits every executable whose result it trusts (the F2P executables and the test
 executables behind the P2P suites) with `tools/meson_audit.py`, using what meson and ninja report: exactly one
 target has the output name and that exact path is run; its sources are test files; its link line has only known
 flags, its own objects and libraries from the build or system directories; no build-dir library and no object
