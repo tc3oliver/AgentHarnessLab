@@ -105,7 +105,7 @@ TEST_SH = """\
 #!/bin/bash
 /bin/mkdir -p /logs/verifier
 echo 0 > /logs/verifier/reward.txt
-exec /usr/bin/env -i /usr/bin/python3 -B -I -S /tests/verify.py
+exec /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -I -S /tests/verify.py
 """
 
 INSTRUCTION = """\
@@ -271,7 +271,6 @@ def main() -> None:
             json.dumps({"private": True, "type": module}) + "\n"
         )
         shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
-        shutil.copy(HERE / "strays.py", out / "tests" / "strays.py")
         (out / "tests" / "test.sh").write_text(TEST_SH)
         (out / "solution" / "solve.sh").write_text(
             '#!/bin/bash\nset -e\nrm -rf /app/src\ncp -r "$(dirname "$0")/src" /app/src\n'

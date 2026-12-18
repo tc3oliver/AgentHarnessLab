@@ -21,7 +21,7 @@ def load(name: str):
 
 make_tasks = load("make_tasks")
 verify = load("verify")
-strays = load("strays")
+strays = verify  # the process killer lives in verify.py: the verifier imports no sibling module
 
 
 def test_requests_are_sorted_numerically_and_skip_init():
@@ -289,14 +289,16 @@ def test_a_planted_src_directory_in_tests_is_replaced_by_the_link(container: Pat
     assert (container / "tests" / "src").is_symlink() and reward(container) == 1.0
 
 
-def test_processes_are_killed_before_and_after_playwright_and_a_failure_is_a_zero(
+def test_processes_are_killed_at_start_after_playwright_and_before_the_reward_is_written(
     container: Path, monkeypatch: pytest.MonkeyPatch
 ):
     calls: list[str] = []
     monkeypatch.setattr(verify, "KILL", lambda: calls.append("kill"))
     passing_report(container)
     verify.main()
-    assert calls == ["kill", "kill"] and reward(container) == 1.0
+    assert (
+        calls == ["kill", "kill", "kill"] and reward(container) == 1.0
+    )  # start, after Playwright, before the write
 
     def refuse() -> None:
         raise RuntimeError("processes survive the kill loop")
@@ -315,7 +317,7 @@ def test_a_malformed_report_is_a_zero(container: Path):
 
 def test_test_script_uses_absolute_paths_and_an_empty_environment():
     lines = make_tasks.TEST_SH.splitlines()
-    assert lines[-1] == "exec /usr/bin/env -i /usr/bin/python3 -B -I -S /tests/verify.py"
+    assert lines[-1] == "exec /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -I -S /tests/verify.py"
     assert lines[1].startswith("/bin/mkdir")
 
 
@@ -355,3 +357,63 @@ def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
     assert (
         where != container / "app-src" and (where.parent / "package.json").read_text() == '{"type": "module"}'
     )
+
+
+def test_files_the_agent_left_in_the_log_directory_are_cleared(container: Path):
+    passing_report(container)
+    out = container / "out"
+    out.mkdir()
+    (out / "reward.txt").write_text("1.000000\n")
+    (out / "pw-report.json").write_text("{}")
+    verify.main()
+    assert (
+        sorted(p.name for p in out.iterdir()) == ["details.json", "playwright.log", "reward.txt"]
+        and reward(container) == 1.0
+    )
+
+
+def test_the_reward_is_written_once_after_the_last_kill(container: Path, monkeypatch: pytest.MonkeyPatch):
+    events: list[str] = []
+    real = Path.write_text
+
+    def spy(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        if self.name == "reward.txt":
+            events.append("write")
+        return real(self, data, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "write_text", spy)
+    monkeypatch.setattr(verify, "KILL", lambda: events.append("kill"))
+    passing_report(container)
+    verify.main()
+    assert events[-2:] == ["kill", "write"] and events.count("write") == 1
+
+
+def test_an_unreadable_manifest_is_a_zero_not_a_crash(container: Path):
+    passing_report(container)
+    (container / "tests" / "node_modules.manifest.json").write_text("not json")
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "tampered"
+
+
+def test_the_verifier_imports_nothing_from_tests():
+    source = (TOOLS / "verify.py").read_text()
+    imports = [ln for ln in source.splitlines() if ln.startswith(("import ", "from "))]
+    stdlib = {
+        "__future__",
+        "hashlib",
+        "json",
+        "os",
+        "pwd",
+        "re",
+        "shutil",
+        "signal",
+        "socket",
+        "subprocess",
+        "sys",
+        "tempfile",
+        "time",
+        "collections.abc",
+        "pathlib",
+    }
+    assert {ln.split()[1] for ln in imports} <= stdlib
+    assert "spec_from_file_location" not in source

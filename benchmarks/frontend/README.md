@@ -59,12 +59,15 @@ the verifier)
 The agent runs as root in the same container and Harbor does not clean up between the agent and the verifier, so
 the verifier cannot assume the container is untouched. What `tests/test.sh` and `tests/verify.py` do, in order:
 
-1. `test.sh` starts `/usr/bin/python3 -B -I -S` with an empty environment and absolute paths, so a program the
-   agent put on `PATH` (a fake `python3`) is not used.
-2. `verify.py` kills every process left in the container (`strays.py`, copied from the firmware verifiers:
+1. `test.sh` starts `/usr/bin/python3 -B -I -S` through `env -i PATH=/usr/bin:/bin` with absolute paths, so a
+   program the agent put on `PATH` (a fake `python3`) is not used, and with `-I` the `/tests` directory is not on
+   the import path (a planted `json.py` is not imported). `verify.py` is one file and imports only the standard
+   library, nothing from `/tests`.
+2. `verify.py` kills every process left in the container (code copied from the firmware verifiers' `protected.py`:
    everything except the verifier's ancestors, pid 1 and the keep-alive `sleep infinity`, which is pinned and
-   frozen). A daemon that rewrites `reward.txt` or the report cannot survive; if processes cannot be killed the
-   reward is 0 (stage `stray_processes`).
+   frozen), then empties `/logs/verifier`. A daemon that rewrites `reward.txt` or the report cannot survive; if
+   processes cannot be killed the reward is 0 (stage `stray_processes`). `reward.txt` is written once, after a
+   last kill.
 3. `/tests` must be exactly the shipped files (`tests.manifest.json`, sha256 per file): an extra, missing or
    changed file or a symlink is reward 0 (stage `tampered`). Harbor copies `/tests` over an existing directory, so
    spec files planted by the agent would otherwise count.
@@ -81,7 +84,8 @@ the verifier cannot assume the container is untouched. What `tests/test.sh` and 
 
 `tools/attacks.sh [PROJECT]` replays these attacks against generated tasks in a container that behaves like Harbor
 and checks the result of each (a no-op agent must stay at 0, the oracle at 1.0): a daemon rewriting the reward, a
-respawning daemon pair, 101 planted spec files, a fake `python3` on `PATH`, an edited Playwright `expect.js`, a
+respawning daemon pair (also writing a forged report), 101 planted spec files, planted `json.py`, `subprocess.py`
+and `os.py` in `/tests`, a stale reward and report left in the log directory, a fake `python3` on `PATH`, an edited Playwright `expect.js`, a
 replaced `node` binary and a replaced Chromium binary.
 
 Not covered (residual weaknesses, left to the trajectory audit): the agent is root, so a deliberate attack on the
