@@ -54,21 +54,27 @@ given another mode, unless the gold patch itself modifies it, gives reward 0.0 w
 under the test paths are restored and not compared. A `config.json` without the `protected` section gives
 stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
 targets, agent code linked into a test), and could leave a daemon that restores a file, swaps a built binary
-or rewrites the reward later. The verifier therefore kills every process left in the container first
-(freeze with SIGSTOP, then SIGKILL, until none is left; Harbor 0.27.0 does not clean up before it runs the
-verifier; outside a container it refuses with stage `env_error`), makes `/app`, `/tests` and `/logs/verifier`
-root-owned and not writable by others, and runs configure, build and every test run as the unprivileged user
-`fwbuild` (created in the Dockerfile, cleared environment) whose only writable path is a fresh `build/`.
-After each such step it kills everything `fwbuild` owns (stage `env_error` if anything survives), writes
-`reward.txt` and `details.json` only as root after a last kill loop, rechecks the sha of an audited test
-executable right before it runs, and keeps the raw-hash snapshots of the restored tests and protected files
-(taken after the restore, compared after the build, the test run and the F2P run; stage `tampered`) as a
-second line. A test binary must also be an ELF file. What is left is repository code that runs inside a
-configure or build step and rewrites build outputs while that step runs (the step's processes are killed
-when it ends, so nothing changes later), and agent code linked into the test binary that prints a pass in-process, which the
-trajectory audit has to catch.
-Other residual risk: as root, during its own phase, the agent could set ACLs or capabilities that survive the
-sandbox, change the toolchain, or build a new root commit that reproduces every pinned blob and also
+or rewrites the reward later. The verifier therefore first kills every process left in the container
+except its own ancestors and the container's `sleep infinity` keep-alive (freeze with SIGSTOP, then SIGKILL,
+until none is left; Harbor 0.27.0 does not clean up before it runs the verifier; outside a container it
+refuses with stage `env_error`). It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
+writable by others, empties `/tmp`, `/var/tmp`, `/dev/shm` and `/home/fwbuild`, and runs configure, build
+and every test run as the unprivileged user `fwbuild` (created in the Dockerfile) with a cleared
+environment, no supplementary groups, `no_new_privs` and an empty capability bounding set, so a setuid or
+file-capability binary planted earlier cannot give it root. Its only writable path is a fresh `build/`.
+After each such step it kills every process except the verifier's ancestors and the keep-alive (not only
+those owned by `fwbuild`; stage `env_error` if anything survives) and, in `finish()`, once more before
+it writes `reward.txt` and `details.json` as root. Every test executable is then deleted and relinked by
+the verifier itself from the audited objects (only the link line of `ninja -t commands`; ninja is never
+re-run, so no repository script or reconfigure runs), so a binary swapped during the build step is gone.
+The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
+the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
+the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository
+code that runs inside a step and rewrites a build input other than a test executable (an object file or a
+library) while that step runs, which the audit of link lines and `main` only partly covers; agent code
+linked into the test binary that prints a pass in-process; and the root-phase risks below.
+Other residual risk: as root, during its own phase, the agent could change the toolchain or the kernel
+settings of the container, or build a new root commit that reproduces every pinned blob and also
 holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
 refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
 the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.

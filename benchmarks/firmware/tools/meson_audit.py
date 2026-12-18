@@ -206,3 +206,23 @@ def audit_executable(
                 ) and not dep.strip().startswith("/usr/"):
                     problems.append(f"{orel} includes {dep.strip()} instead of the system header")
     return problems
+
+
+def relink(outputs: list[str], app: Path, run: Run) -> list[str]:
+    """Replace each test executable with a fresh link done by the verifier itself (as root, after every
+    process of the build step is dead): delete it, then run only the last line of `ninja -t commands`, its
+    link command, from the build dir. ninja is not run for the build, so no repository script or reconfigure
+    can run. The toolchain is trusted and the objects are audited separately. A binary that was swapped
+    or forged during the build step is gone. Returns the executables that could not be relinked."""
+    failed = []
+    for output in outputs:
+        out_rel = relpath(output, app / "build")
+        cmds = run(f"ninja -C build -t commands '{out_rel}'", 120)
+        lines = [ln for ln in cmds.stdout.splitlines() if ln.strip()]
+        if cmds.returncode != 0 or not lines:
+            failed.append(out_rel)
+            continue
+        Path(output).unlink(missing_ok=True)
+        if run(f"cd build && {lines[-1]}", 600).returncode != 0 or not Path(output).is_file():
+            failed.append(out_rel)
+    return failed

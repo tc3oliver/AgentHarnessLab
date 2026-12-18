@@ -278,24 +278,47 @@ def in_container() -> bool:
     return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or ALLOW_HOST_ENV in os.environ
 
 
+def keepalive(proc_root: Path) -> set[int]:
+    """The container's keep-alive process: when pid 1 is `sh -c "sleep infinity"` its child `sleep infinity`
+    (the binary /usr/bin/sleep itself, so a renamed process does not qualify) must survive, or the container
+    stops with it."""
+    try:
+        args = (proc_root / "1/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return set()
+    if args[:2] != [b"sh", b"-c"] or len(args) < 3:
+        return set()
+    keep = set()
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            same = (entry / "cmdline").read_bytes().rstrip(b"\0").replace(b"\0", b" ") == args[2]
+            exe = (entry / "exe").readlink().as_posix()
+            parent = next(ln for ln in (entry / "status").read_text().splitlines() if ln.startswith("PPid:"))
+        except (OSError, StopIteration):
+            continue
+        if same and exe in ("/usr/bin/sleep", "/bin/sleep") and int(parent.split()[1]) == 1:
+            keep.add(int(entry.name))
+    return keep
+
+
 def kill_strays(proc_root: Path = Path("/proc")) -> None:
     """Kill every process left in the container except the verifier, its ancestors and pid 1 (a background
     process of the agent could otherwise rewrite files or the reward while the verifier runs). Raises
     RuntimeError outside a container (unless FW_ALLOW_HOST is set, for tests) or if processes survive."""
     if not in_container():
         raise RuntimeError("not inside a container: refusing to kill processes")
-    keep = ancestors(proc_root, os.getpid()) | {1}
+    keep = ancestors(proc_root, os.getpid()) | {1} | keepalive(proc_root)
     if not kill_all(lambda: find_strays(proc_root, keep)):
         raise RuntimeError("processes survive the kill loop")
 
 
-def kill_build_user(proc_root: Path = Path("/proc")) -> None:
-    """Kill everything the build user owns; run after every step that executed repository code."""
-    import pwd
-
-    uid = pwd.getpwnam(BUILD_USER).pw_uid
-    if not kill_all(lambda: pids_of_uid(proc_root, uid)):
-        raise RuntimeError(f"processes of {BUILD_USER} survive the kill loop")
+def kill_after_step(proc_root: Path = Path("/proc")) -> None:
+    """After every step that ran repository code: kill every process except the verifier's ancestors and the
+    container's keep-alive, whatever user it runs as (a setuid or capability binary could have turned the
+    build user into root, so killing by user is not enough)."""
+    kill_strays(proc_root)
 
 
 def build_command(cmd: str) -> str:
@@ -309,7 +332,8 @@ def build_command(cmd: str) -> str:
     env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*")
     assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
     return (
-        f"setpriv --reuid={BUILD_USER} --regid={BUILD_USER} --init-groups "
+        f"setpriv --no-new-privs --bounding-set=-all --inh-caps=-all "
+        f"--reuid={BUILD_USER} --regid={BUILD_USER} --clear-groups "
         f"env -i {assigns} bash -c {shlex.quote(cmd)}"
     )
 
@@ -321,6 +345,10 @@ def prepare_sandbox(app: Path, run: Callable[[str, int], subprocess.CompletedPro
     steps = [
         f"chown -R root:root {shlex.quote(str(app))} /tests /logs/verifier",
         f"chmod -R u=rwX,go=rX {shlex.quote(str(app))} /tests /logs/verifier",
+        "find /tmp /var/tmp /dev/shm -mindepth 1 -delete",
+        f"rm -rf /home/{BUILD_USER}",
+        f"mkdir -m 700 /home/{BUILD_USER}",
+        f"chown {BUILD_USER}:{BUILD_USER} /home/{BUILD_USER}",
         f"rm -rf {shlex.quote(str(app / 'build'))}",
         f"mkdir {shlex.quote(str(app / 'build'))}",
         f"chown {BUILD_USER}:{BUILD_USER} {shlex.quote(str(app / 'build'))}",
