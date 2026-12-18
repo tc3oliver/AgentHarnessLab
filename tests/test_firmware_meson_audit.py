@@ -269,3 +269,28 @@ def test_extra_allowed_in_the_link_line():
     assert audit.check_link_line(link, BUILD, OWN, no_main)[0] != []
     problems, _ = audit.check_link_line(link, BUILD, OWN, no_main, [("-Wl,--foo-unknown",)], used)
     assert problems == [] and used == [("-Wl,--foo-unknown",)]
+
+
+def test_include_of_a_frozen_build_header_is_allowed_only_for_direct_children():
+    def probs(inc):
+        line = COMPILE.replace("-Itest", f"-include {inc}")
+        return audit.compile_problems(__import__("shlex").split(line), APP, TEST_RE)
+
+    assert probs(f"{BUILD}/config.h") == []
+    assert probs("config.h") == []
+    assert probs("../x.h") != []
+    assert probs(f"{BUILD}/sub/x.h") != []
+    assert probs(f"{BUILD}/../x.h") != []
+    assert probs(f"{BUILD}/config.c") != []
+
+
+def test_a_changed_or_new_build_header_shows_up_in_plan_changed(tmp_path):
+    build = tmp_path / "build"
+    (build / "meson-info").mkdir(parents=True)
+    (build / "build.ninja").write_text("x")
+    (build / "config.h").write_text("#define A 1\n")
+    plan = {p.relative_to(build).as_posix(): audit.file_sha(p) for p in audit.plan_files(build)}
+    assert "config.h" in plan
+    (build / "config.h").write_text("#define A 2\n")
+    (build / "evil.h").write_text("")
+    assert audit.plan_changed(plan, tmp_path) == ["config.h", "evil.h"]

@@ -244,7 +244,10 @@ def compile_problems(
         elif tok in ("-I", "-isystem"):
             ok = bool(value) and dir_ok(value)
         elif tok == "-include":
-            ok = inside(value, build, root) and is_test_path(relpath(build / value, app), test_re)
+            generated = (app / "build" / value).parent == app / "build" and value.endswith(".h")  # config.h
+            ok = generated or (
+                inside(value, build, root) and is_test_path(relpath(build / value, app), test_re)
+            )
         elif tok.startswith("-D"):
             ok = len(tok) > 2 and not BAD_DEFINE.match(tok)
         else:
@@ -339,8 +342,10 @@ def tool_argv(line: str) -> list[str] | None:
 
 
 def plan_files(build: Path) -> list[Path]:
-    """The files that tell ninja and meson what to run: every *.ninja file, meson-info/ and meson-private/."""
+    """The files that tell ninja and meson what to run: every *.ninja file, the headers directly in build/
+    (a compile may `-include` one) and meson-info/ and meson-private/."""
     files = [p for p in build.rglob("*.ninja") if not p.is_dir()]
+    files.extend(p for p in build.glob("*.h") if not p.is_dir())  # e.g. config.h, which `-include` may name
     for sub in ("meson-info", "meson-private"):
         files.extend(p for p in (build / sub).rglob("*") if not p.is_dir())
     return sorted(set(files))
