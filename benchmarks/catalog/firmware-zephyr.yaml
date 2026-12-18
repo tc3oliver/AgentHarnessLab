@@ -24,6 +24,6 @@ profiles:
   quick: [zephyrproject-rtos__zephyr-670f6ff3, zephyrproject-rtos__zephyr-236a852f, zephyrproject-rtos__zephyr-c8d3b336, zephyrproject-rtos__zephyr-c92117d3, zephyrproject-rtos__zephyr-995cb90f, zephyrproject-rtos__zephyr-15da895c, zephyrproject-rtos__zephyr-bbbc0a01, zephyrproject-rtos__zephyr-41e5c949, zephyrproject-rtos__zephyr-cf574798, zephyrproject-rtos__zephyr-109b5e65, zephyrproject-rtos__zephyr-a08e6b95, zephyrproject-rtos__zephyr-61bc4451, zephyrproject-rtos__zephyr-461bdacc]
   full: all
 hashes:
-  smoke: sha256:3d719d362c2cded23850184ae68c3b1e35075b12477236c16c9620c43eb60507
-  quick: sha256:3a617d3cdc5848110a40b9280507fc56692817b89d0b1edc0fb16f249cf9350a
-  full: sha256:68aa87d04c3432f6f1b78bd22a9d763be57fd4d509c9e006a71797872206cfc9
+  smoke: sha256:6beefe0176f4e6361bec79e9c762760b49a01ecbbd52a3ab41a381cc7fc7c9df
+  quick: sha256:e17641a4bf19ecdf87dc171b22a837a4598ccdfda0207b2c02ab3811c07c77cf
+  full: sha256:ff8d6f82121d1e56006a017debedf00994383aff58f8922f4cfbaba90f8c0300

@@ -7,8 +7,8 @@
 set -uo pipefail
 T=$(cd "$1" && pwd); IMG=fwbench-derive-$(basename "$T")
 docker build -q -t "$IMG" "$T/environment" >/dev/null || { echo IMAGE_BUILD_FAILED; exit 3; }
-docker run --rm --cpus "${FW_CPUS:-8}" -v "$T/tests:/tests:ro" "$IMG" bash -c '
-mkdir -p /logs/verifier && cd /app
+docker run --rm --cpus "${FW_CPUS:-8}" -v "$T/tests:/tests-src:ro" "$IMG" bash -c '
+cp -a /tests-src /tests && mkdir -p /logs/verifier && cd /app
 python3 - <<PY
 import json, re, subprocess
 cfg = json.load(open("/tests/config.json"))

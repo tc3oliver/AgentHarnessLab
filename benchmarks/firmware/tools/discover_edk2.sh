@@ -7,8 +7,8 @@
 set -uo pipefail
 T=$(cd "$1" && pwd); IMG=fwbench-derive-$(basename "$T"); W=$(mktemp -d)
 docker build -q -t "$IMG" "$T/environment" >/dev/null || { echo IMAGE_BUILD_FAILED; exit 3; }
-run() { docker run --rm --cpus "${FW_CPUS:-8}" -v "$T/tests:/tests:ro" -v "$T/solution:/solution:ro" "$IMG" bash -c \
-  "mkdir -p /logs/verifier && cd /app && $1 python3 /tests/verify.py >/dev/null; cat /logs/verifier/details.json"; }
+run() { docker run --rm --cpus "${FW_CPUS:-8}" -v "$T/tests:/tests-src:ro" -v "$T/solution:/solution:ro" "$IMG" bash -c \
+  "cp -a /tests-src /tests && mkdir -p /logs/verifier && cd /app && $1 python3 /tests/verify.py >/dev/null; cat /logs/verifier/details.json"; }
 run "" > "$W/a.json"; run "git apply /solution/gold.patch &&" > "$W/b.json"
 python3 - "$W" <<'PY'
 import json, sys
