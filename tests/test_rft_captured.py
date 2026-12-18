@@ -245,3 +245,9 @@ def test_save_turns_keeps_agent_turns_and_drops_discarded(
     rec = json.loads((tmp_path / "a__b-1.a1.json").read_text())
     assert rec["model_calls"] == 2 and rec["agent_roots"] == 1
     assert not any(t["error"] for t in rec["turns"])
+
+
+def test_screen_sampling_reads_the_environment() -> None:
+    source = (ROOT / "scripts/rl/screen_swe.py").read_text()
+    assert 'os.environ.get("SCREEN_TEMPERATURE") or RUN.temperature' in source
+    assert 'os.environ.get("SCREEN_TOP_K") or -1' in source
