@@ -280,8 +280,8 @@ def in_container() -> bool:
 
 def keepalive(proc_root: Path) -> set[int]:
     """The container's keep-alive process: when pid 1 is `sh -c "sleep infinity"` its child `sleep infinity`
-    (the sleep binary itself, wherever the distribution keeps it, so a renamed process does not qualify) must survive, or the container
-    stops with it."""
+    (the sleep binary itself, wherever the distribution keeps it, so a renamed process does not qualify)
+    must survive, or the container stops with it."""
     try:
         args = (proc_root / "1/cmdline").read_bytes().split(b"\0")
     except OSError:
