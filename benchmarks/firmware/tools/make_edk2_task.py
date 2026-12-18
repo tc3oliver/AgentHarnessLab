@@ -370,7 +370,8 @@ def main() -> None:
     write_pristine(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz", {})
     write_pristine(a.clone, src["base_commit"], trusted, out / "tests" / "base_trusted.tar.gz", pins)
     shutil.copy(HERE / stack["verify"], out / "tests" / "verify.py")
-    shutil.copy(HERE / "protected.py", out / "tests" / "protected.py")
+    for helper in ("protected.py", "meson_audit.py", "plan_rebuild.py"):
+        shutil.copy(HERE / helper, out / "tests" / helper)
     (out / "tests" / "test.sh").write_text(
         "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n",
         encoding="utf-8",

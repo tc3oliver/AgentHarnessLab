@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -16,6 +17,8 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import meson_audit
+import plan_rebuild
 import protected
 
 APP = Path("/app")
@@ -106,10 +109,90 @@ def integrity(step: str) -> None:
 
 if failed := protected.prepare_sandbox(APP, run):  # a fresh build/ is the one path the build user can write
     finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
+# The test framework library comes from the restored (trusted) source, built by root with a cleared
+# environment into a root-owned directory; the test executables are relinked against it.
+CMOCKA = "/opt/cmocka"
+if (
+    r := run(
+        f"rm -rf {CMOCKA} && mkdir -p {CMOCKA} && cd {CMOCKA} && env -i PATH=/usr/bin:/bin HOME=/root"
+        " sh -c 'cmake /app/3rdparty/cmocka >/dev/null && make -j8 >/dev/null'",
+        900,
+    )
+).returncode != 0:
+    finish(0.0, "env_error", error=(r.stdout + r.stderr)[-800:])
 build = "make build-unit-tests USE_SYSTEM_CMOCKA=0 -j8"
 if (r := run_build(build, 2400)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1800:])
 integrity("build")
+
+
+def source_of(compile_line: list[str]) -> str:
+    """The source file of a compile command: the argument of `-c`, else the last argument."""
+    i = compile_line.index("-c") + 1 if "-c" in compile_line else 0
+    return (
+        compile_line[i]
+        if i and i < len(compile_line) and not compile_line[i].startswith("-")
+        else compile_line[-1]
+    )
+
+
+def rebuild_tests() -> None:
+    """After the build step (every process of it dead): the test objects (sources under the test paths)
+    and the test executables are rebuilt from the plan `make -n` prints, with toolchain argument vectors
+    only, as the build user. Objects of agent sources stay what the build produced; their sha is fixed
+    before the rebuild and checked again right before the link."""
+    run("find /app/build -name '*.d' -delete", 300)  # no stale rule can be pulled into the plan
+    plan = run_build("make -n -B build-unit-tests USE_SYSTEM_CMOCKA=0", 900)
+    compiles: dict[str, list[str]] = {}
+    links: dict[str, list[str]] = {}
+    for line in plan.stdout.splitlines():
+        if not line.startswith(("gcc ", "g++ ")):
+            continue
+        toks = shlex.split(line)
+        out = toks[toks.index("-o") + 1] if "-o" in toks else ""
+        if out.startswith("build/tests/tests/") and out.endswith("/run"):
+            links[out] = toks
+        elif out.startswith("build/tests/tests/") and out.endswith(".o.orig"):
+            compiles[out.removesuffix(".orig")] = toks
+    if set(links) != {p.relative_to(APP).as_posix() for p in (APP / "build/tests/tests").rglob("run")}:
+        finish(0.0, "tampered", step="rebuild", error="the test executables differ from the plan")
+    compile_groups, link_groups, seal, rebuilt = [], [], {}, []
+    for out, toks in links.items():
+        objs = [t for t in toks if t.endswith(".o") and not t.startswith("-")]
+        for obj in objs:
+            src = compiles.get(obj)
+            if src is not None and meson_audit.is_test_path(
+                meson_audit.relpath(source_of(src), APP), test_re
+            ):
+                argvs = [
+                    plan_rebuild.checked_argv(src),
+                    plan_rebuild.checked_argv(["objcopy", obj + ".orig", obj]),
+                ]
+                if None in argvs:
+                    finish(0.0, "tampered", step="rebuild", error=f"unsafe command for {obj}")
+                compile_groups.append(argvs)
+                rebuilt.append(obj)
+            elif obj.startswith("build/tests/tests/"):
+                seal[obj] = protected.blob_sha(APP / obj)
+        link = [re.sub(r"(/app/)?build/tests/util/cmocka/src", f"{CMOCKA}/src", t) for t in toks]
+        argv = plan_rebuild.checked_argv(link)
+        if argv is None:
+            finish(0.0, "tampered", step="rebuild", error=f"unsafe link command for {out}")
+        link_groups.append([argv])
+    for path in [*links, *rebuilt, *(f"{o}.orig" for o in rebuilt)]:
+        (APP / path).unlink(missing_ok=True)
+    if failed := plan_rebuild.run_argvs(run_build, compile_groups):
+        finish(0.0, "build_failed", step="rebuild", error=failed)
+    if any(protected.blob_sha(APP / o) != h for o, h in seal.items() if (APP / o).exists()) or any(
+        not (APP / o).exists() for o in seal
+    ):
+        finish(0.0, "tampered", step="rebuild", error="an object changed after the build")
+    if failed := plan_rebuild.run_argvs(run_build, link_groups):
+        finish(0.0, "build_failed", step="rebuild", error=failed)
+
+
+rebuild_tests()
+integrity("rebuild")
 
 
 def cmocka_results(label: str, xml: Path) -> dict[str, str]:
