@@ -69,9 +69,9 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 | Pi A, 2 arms × 141 | 6.9 (about 88 GPU-s per trial, as `q4-rft1`'s A/B) |
 
 The projected total is about 174.6 to 176.1, **inside the cap of 185**. Before every stage the lead projects the total; if the projection is above 185, that stage does not start and the lead reports. Stages that do not depend on each other run at the same time:
-- The length smoke runs on GPU 7, co-located with its resident services (at least 20 GB kept free; ours stopped by PID if their load starts or free memory drops below 10 GB), while pilot 2 runs on GPUs 4 and 5. Pilot 2's usable count is read only after the smoke has fixed the length limit.
-- The two trainings run at the same time on GPUs 4 and 5.
-- The OpenCode and Pi evaluations share GPUs 4, 5 and 7 where memory allows.
+- The length smoke runs on a third, shared GPU next to other resident services (at least 20 GB kept free; ours stopped if their load starts or free memory drops below 10 GB), while pilot 2 runs on the two experiment GPUs. Pilot 2's usable count is read only after the smoke has fixed the length limit.
+- The two trainings run at the same time, one per experiment GPU.
+- The OpenCode and Pi evaluations share the two experiment GPUs and the shared GPU where memory allows.
 
 **(h) Confounds and not claimed.**
 - `q4-joint1` sees more optimiser steps and more data than either single adapter.
