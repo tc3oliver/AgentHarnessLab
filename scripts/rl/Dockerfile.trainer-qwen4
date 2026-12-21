@@ -1,0 +1,7 @@
+# Trainer image for Qwen4-35B-A3B: the Qwen3.8 trainer image plus the transformers release that has `qwen4_moe` (>= 5.26).
+# Build: docker build -f scripts/rl/Dockerfile.trainer-qwen4 -t agentlab-trainer:trl1.19.0-openenv0.14.0-tf5.27.0 scripts/rl
+# Run it with USE_HUB_KERNELS=NO (run_grpo_swe.sh sets it): transformers 5.27 otherwise fetches kernels from the Hub.
+FROM agentlab-trainer:trl1.19.0-openenv0.14.0
+# A failed install fails the build; `pip check` only reports conflicts of the base image, so it may not.
+RUN pip install --no-cache-dir "transformers==5.27.0" && (pip check || true)
+RUN USE_HUB_KERNELS=NO python3 -c "import transformers.models.qwen4_moe.modeling_qwen4_moe"

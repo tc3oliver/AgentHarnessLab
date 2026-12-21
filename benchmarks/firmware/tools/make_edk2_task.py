@@ -24,8 +24,9 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+import protected
 import yaml
-from make_task import TASK_TOML, UBUNTU, archive_sha256
+from make_task import TASK_TOML, TEST_SH, UBUNTU, archive_sha256, seal_tests
 
 # Patch and archive bytes must not depend on the user's or the system's git configuration.
 GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -48,19 +49,23 @@ DEFAULT_SUBMODULES = [
     "MdePkg/Library/MipiSysTLib/mipisyst",
 ]
 
-DOCKERFILE = """\
+DOCKERFILE = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
       {apt} \\
     && rm -rf /var/lib/apt/lists/*
-COPY fetch_source.py /tmp/build/fetch_source.py
+{pre}COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
 {subs}WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
+    + protected.FINALIZE
+    + "\n"
+)
 
 
 def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tuple[bytes, bytes]:
@@ -79,7 +84,79 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
     return git(*DIFF, base, gold, "--", *src), git(*DIFF, base, gold, "--", *tests)
 
 
+# Build and test infrastructure the agent must not rewrite: changes here outside the gold patch score 0.0. Restored
+# trusted and test paths are covered by their own restore. Directories a local build writes to are skipped
+# (the verifier deletes them before building).
+_OUT = r"^(?!(build|Build|twister-out)[^/]*/)"
+_SRC = r"[^/]*\.(c|h|S|cpp|py|sh|mk|cmake|lds|dts|dtsi|yml|yaml|txt|inc|dsc|dec|fdf)$|(Makefile|GNUmakefile|Kconfig)[^/]*$"
+_RAW = {
+    "edk2-host": [
+        r"^edksetup\.(sh|bat|ps1)$",
+        r"\.(dsc|dsc\.inc|dec|fdf|mk)$",
+        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"^\.pytool/",
+        r"\.ci\.yaml$",
+    ],
+    "coreboot-host": [
+        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"\.mk$",
+        r"^site-local/",
+        r"^util/testing/.*(" + _SRC + ")",
+        r"^util/crossgcc/.*(" + _SRC + ")",
+        r"(^|/)Kconfig(\..*)?$",
+        r"^configs/",
+    ],
+    "uboot-sandbox": [
+        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"\.mk$",
+        r"^scripts/.*(" + _SRC + ")",
+        r"(^|/)Kconfig(\..*)?$",
+        r"^configs/",
+        r"^arch/sandbox/.*(" + _SRC + ")",
+    ],
+    "zephyr-native-sim": [
+        r"(^|/)CMakeLists\.txt$",
+        r"\.cmake$",
+        r"^cmake/",
+        r"^share/",
+        r"(^|/)Kconfig(\..*)?$",
+        r"(^|/)[^/]*defconfig[^/]*$",
+        r"^west\.yml$",
+        r"(^|/)module\.yml$",
+        r"^(boards|soc)/native/.*(" + _SRC + ")",
+        r"^arch/posix/.*(" + _SRC + ")",
+        r"^drivers/console/.*(" + _SRC + ")",
+        r"^lib/os/printk",
+    ],
+}
+# Unanchored patterns match anywhere in the path, so every pattern is wrapped to skip build-output directories.
+PROTECTED = {k: [_OUT + (p[1:] if p.startswith("^") else ".*" + p) for p in v] for k, v in _RAW.items()}
+
 TRUSTED_PATHS = [r"^UnitTestFrameworkPkg/", r"^MdePkg/Test/", r"^BaseTools/"]
+
+ZEPHYR_PIP = (
+    "anytree==2.13.0 attrs==26.1.0 boolean.py==5.0 canopen==2.4.1 certifi==2026.11.20 "
+    "charset-normalizer==3.5.3 click==8.5.1 colorama==0.4.6 docopt==0.6.2 idna==3.22 iniconfig==2.3.1 "
+    "intelhex==2.3.0 Jinja2==3.1.6 jsonschema==4.26.0 jsonschema-specifications==2025.9.1 "
+    "junitparser==5.0.3 license-expression==30.4.4 MarkupSafe==3.0.4 natsort==8.4.0 packaging==26.4 "
+    "patool==4.1.0 pluggy==1.7.0 ply==3.11 psutil==7.2.2 pyelftools==0.33 Pygments==2.21.0 "
+    "pykwalify==1.8.0 pylink-square==2.1.2 pyserial==3.5 pytest==9.2.0 python-can==4.6.1 "
+    "python-dateutil==4.0.0 python-debian==1.1.1 python-magic==0.4.27 PyYAML==6.0.5 referencing==0.37.0 "
+    "requests==2.34.2 reuse==6.3.0 rpds-py==2026.9.1 ruamel.yaml==0.19.1 semver==3.2.2 tabulate==0.10.0 "
+    "tomlkit==0.15.3 tqdm==4.70.2 typing_extensions==4.16.0 tzdata==2026.6 urllib3==2.8.1 west==1.5.0 "
+    "wrapt==1.17.3"
+)
+
+# Python 3.14 starts multiprocessing workers with forkserver, which cannot pickle twister's state; restore fork.
+# A sitecustomize on PYTHONPATH wins over the distribution's own, which a venv's site-packages does not.
+ZEPHYR_PRE = (
+    "RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir " + ZEPHYR_PIP + "\n"
+    "RUN mkdir -p /opt/zephyr-pysite && printf 'import multiprocessing\\nmultiprocessing.set_start_method(\"fork\", force=True)\\n'"
+    " > /opt/zephyr-pysite/sitecustomize.py\n"
+    "RUN mkdir -p /opt/zephyr-empty-module/zephyr && echo 'name: empty' > /opt/zephyr-empty-module/zephyr/module.yml\n"
+    "ENV PATH=/opt/venv/bin:$PATH ZEPHYR_TOOLCHAIN_VARIANT=host ZEPHYR_MODULES=/opt/zephyr-empty-module"
+    " PYTHONPATH=/opt/zephyr-pysite\n"
+)
 
 # Per-stack settings: apt packages, default submodules, trusted (restored) paths and the verifier script.
 STACKS = {
@@ -100,6 +177,13 @@ STACKS = {
         "submodules": [],
         "trusted": [r"^include/test/"],
         "verify": "verify_uboot.py",
+    },
+    "zephyr-native-sim": {
+        "apt": "build-essential gcc g++ gcc-multilib g++-multilib make git ca-certificates cmake ninja-build gperf ccache device-tree-compiler python3 python3-dev python3-venv xz-utils file libmagic1 libsdl2-dev",
+        "pre": ZEPHYR_PRE,
+        "submodules": [],
+        "trusted": [r"^scripts/", r"^subsys/testsuite/", r"^include/zephyr/(ztest[^/]*|tc_util\.h)$"],
+        "verify": "verify_zephyr.py",
     },
 }
 
@@ -245,6 +329,7 @@ def main() -> None:
             base=src["base_commit"],
             sha256=src["archive_sha256"],
             subs=subs,
+            pre=stack.get("pre", ""),
         ),
         encoding="utf-8",
     )
@@ -262,8 +347,22 @@ def main() -> None:
         "fail_to_pass": meta["tests"]["fail_to_pass"],
         "pass_to_pass": p2p,
     }
+    upstream = protected.ls_tree(
+        a.clone / ".git" if (a.clone / ".git").exists() else a.clone, src["base_commit"]
+    )
+    if bad := [p for p in upstream if re.match(r"(build|Build|twister-out)[^/]*/", p)]:
+        sys.exit(f"{out}: tracked paths under a directory the verifier deletes before building: {bad[:3]}")
+    config["protected"] = (
+        protected.compute(  # always written: a missing section is a config error in the verifier
+            meta.get("protected_paths", PROTECTED[meta.get("stack", "edk2-host")]),
+            gold.decode(errors="replace"),
+            upstream,
+        )
+    )
     if meta["tests"].get("ut_commands"):  # U-Boot only; other stacks keep their config bytes
         config["ut_commands"] = meta["tests"]["ut_commands"]
+    if meta["tests"].get("test_dirs"):  # Zephyr only
+        config["test_dirs"] = meta["tests"]["test_dirs"]
     (out / "tests" / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     sub_paths = meta.get("submodules", stack["submodules"])
     pins = {p: (urls.get(p, u), h) for p in sub_paths for u, h in [submodule(a.clone, src["base_commit"], p)]}
@@ -271,10 +370,10 @@ def main() -> None:
     write_pristine(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz", {})
     write_pristine(a.clone, src["base_commit"], trusted, out / "tests" / "base_trusted.tar.gz", pins)
     shutil.copy(HERE / stack["verify"], out / "tests" / "verify.py")
-    (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n",
-        encoding="utf-8",
-    )
+    for helper in ("protected.py", "meson_audit.py", "plan_rebuild.py"):
+        shutil.copy(HERE / helper, out / "tests" / helper)
+    (out / "tests" / "test.sh").write_text(TEST_SH.format(script="verify.py"), encoding="utf-8")
+    seal_tests(out / "tests", "verify.py")
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     written = json.loads((out / "tests" / "config.json").read_text())

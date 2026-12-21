@@ -1,0 +1,29 @@
+id: zephyrproject-rtos__zephyr-bbbc0a01
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 874dd5ed72317c85cb4f2befa83364f9ed7fc15d
+  gold_commit: bbbc0a01bf6c3357d4bc0c571fea4869795d53fe
+  archive_sha256: 0627b82e57a68277046e9f6f6b2f1dc6b4e80dc000462b05dd54744d3a3d5b54
+  author_date: '2026-11-20'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/lib/linear_range
+  fail_to_pass:
+  - libraries.linear_range.linear_range.linear_range_get_win_index_signed_value
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

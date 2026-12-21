@@ -13,7 +13,7 @@ Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of w
 | Generator | `tools/make_task.py` (`--fill-hash` first, to pin the upstream archive) |
 | Fail-to-pass discovery | `tools/discover_f2p.sh` |
 | Pass-to-pass derivation (3 runs, flaky suites drop out) | `tools/derive_p2p.sh` |
-| Verifier | `tools/verify.py` (copied into each task) |
+| Verifier | `tools/verify.py` and `tools/meson_audit.py` (copied into each task) |
 | EDK II (BIOS/UEFI) variant | `tools/make_edk2_task.py`, `tools/verify_edk2.py`, `tools/discover_edk2.sh`, `tools/fetch_source_edk2.py`; `derive_p2p.sh` is reused. Generated into `generated/bios-tasks/` |
 
 EDK II tasks (`stack: edk2-host`): the image holds the base-commit archive plus the git submodules the host DSC
@@ -56,8 +56,86 @@ The verifier replaces every file under the task's test paths with the pristine b
 ## What the grader does not defend against
 
 The agent and the verifier share one container and the agent is root (Harbor runs the verifier in the agent's
-environment). The verifier restores the hidden test files from a copy that is not in the image and refuses an F2P
-executable that is not built only from files under the test paths. It does not stop an agent that deliberately
+environment). The verifier restores the hidden test files from a copy that is not in the image. The build files
+are the agent's, so before building it walks the file system (lstat, symlinks never followed) and compares
+every protected path (`tools/protected.py`: meson.build, meson options, subprojects/, wraps, Makefiles, CMake
+files, ...), untracked and git-ignored files included, with the base: the upstream blob ids and modes pinned
+in `config.json`, and for files the image build added (vendored subprojects) the image commit recorded in
+`/opt/fw-base-ref` (one root commit; a ref that is not a root commit is refused). It hashes the raw bytes
+itself and reads only object data from git, with the system and global git config off and fsmonitor, hooks
+and attributes overridden, so skip-worktree, assume-unchanged, clean filters and git config cannot hide or
+run anything. A protected path that was modified, added, deleted, replaced by a symlink (or under one) or
+given another mode, unless the gold patch itself modifies it, gives reward 0.0 with stage `tampered`;
+`details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
+under the test paths are restored and not compared. A `config.json` without the `protected` section gives
+stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
+targets, agent code linked into a test), and could leave a daemon that restores a file, swaps a built binary
+or rewrites the reward later. The verifier therefore first kills every process left in the container
+except its own ancestors and the container's `sleep infinity` keep-alive (freeze with SIGSTOP, then SIGKILL,
+until none is left; Harbor 0.27.0 does not clean up before it runs the verifier; outside a container it
+refuses with stage `env_error`). The keep-alive is pinned once, at the start: the oldest `sleep infinity`
+child of pid 1 that started within 2 s of pid 1, with no `LD_*` variable, no non-system file mapped and no
+`/etc/ld.so.preload`; it is stopped with SIGSTOP and never continued (a stopped child keeps the container up
+and none of its threads can run), and every lookalike is killed. If pid 1 or the keep-alive do not check
+out, or `kernel.yama.ptrace_scope` is 0, the verifier stops with `env_error`: what keeps a root process in
+the container from writing into pid 1 is Yama (scope 1 allows ptrace of descendants only), not
+CAP_SYS_PTRACE. It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
+writable by others, empties `/tmp`, `/var/tmp`, `/dev/shm` and `/home/fwbuild`, and runs configure, build
+and every test run as the unprivileged user `fwbuild` (created in the Dockerfile) with a cleared
+environment, no supplementary groups, `no_new_privs` and an empty capability bounding set, so a setuid or
+file-capability binary planted earlier cannot give it root. Its only writable path is a fresh `build/`.
+After each such step it kills every process except the verifier's ancestors and the keep-alive (not only
+those owned by `fwbuild`; stage `env_error` if anything survives) and, in `finish()`, once more before
+it writes `reward.txt` and `details.json` as root. `test.sh` starts the verifier as `env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -S /tests/verify.py`, so a
+planted `/usr/local/bin/python3` or a `/tests/json.py` is never used. Harbor merges its upload into `/tests`,
+so before it imports anything the verifier (standard library only) checks that `/tests` holds exactly the
+shipped files: the sha256 of each is in a `MANIFEST` filled in by `make_task.seal_tests`, and an extra file
+(also a `__pycache__`), a changed file or a symlink is stage `tampered`. A stack can add exact tokens or token
+pairs to the compile and link allow-lists with `extra_allowed` in `config.json` (for example
+`["-U_FORTIFY_SOURCE"]` or `["-x", "assembler-with-cpp"]`, no patterns); the ones used are listed in
+`details.json` as `extra_allowed_used`. Right after configure the verifier records the sha of
+every `*.ninja` file, `meson-info/` and `meson-private/` and makes them root-owned and read-only, so a
+reconfigure during the build fails and any replacement (stage `tampered`, `build/<file>`) is detected before
+the verifier trusts anything. Every test executable and the objects of its own test sources are then deleted
+and rebuilt by the verifier as `fwbuild`: only the compile commands of those objects and the link command
+from `ninja -t commands` run (ninja never builds, so no generator or reconfigure runs), and each command must
+be a plain compiler or linker under `/usr/bin` with no shell wrapper, script or `meson --internal`. The
+compile flags of the test objects are an allow-list (known `-W`/`-O`/`-std`/`-f` flags, `-I`/`-isystem` under
+`/app` or `/usr`, `-include` only of a restored test file; `-B`, `-wrapper`, `-specs`, `-fplugin`, `@file`,
+`-x`, `--sysroot`, `-U` and the rest are refused), also for a plan edited while `meson setup` ran, and the
+gtest header check reads the compiler's own depfile, not `.ninja_deps`. `ld.so --list` then resolves every
+library of each test executable as the build user: gtest and gmock must come from `/usr`, every other
+library under `build/` must be an audited library target (its sha is rechecked before the run); a test executable or build library with `DT_AUDIT` or `DT_DEPAUDIT`
+is refused. The verifier treats everything under `build/` (introspection JSON, `*.ninja`) as untrusted data:
+the root-owned verifier runs no shell string at all, `meson introspect` and `ninja -t commands` run as
+`fwbuild`, and a target is used only if its output is a plain path (`[\w./+-]`) and an output of the frozen
+`build.ninja`. The
+executables are audited and their sha recorded right after that, before any test runs; then `build/` is made
+root-owned and read-only (only `meson-logs/` stays writable), so a test cannot drop a library or object into
+it later, and the libraries are resolved again right before each F2P run. Tests run with `/home/fwbuild` as
+their working directory (`meson test --wrapper 'env -C /home/fwbuild'`), because some tests create scratch
+directories in the current directory. A binary or a test
+object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
+the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
+the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository
+code that runs inside a step and rewrites a generated header or an object of agent (non-test) library code while that step runs, which
+the audit of link lines and `main` only partly covers; agent code
+linked into the test binary that prints a pass in-process, including agent headers that redefine gtest macros
+for the whole test binary; and the root-phase risks below (a `/etc/ld.so.preload` written during the root phase
+counts as a toolchain change; the verifier refuses a non-empty one only as a check on the keep-alive).
+Other residual risk: as root, during its own phase, the agent could change the toolchain or the kernel
+settings of the container, or build a new root commit that reproduces every pinned blob and also
+holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
+refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
+the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.
+After building it also audits every executable whose result it trusts (the F2P executables and the test
+executables behind the P2P suites) with `tools/meson_audit.py`, using what meson and ninja report: exactly one
+target has the output name and that exact path is run; its sources are test files; its link line has only known
+flags, its own objects and libraries from the build or system directories; no build-dir library and no object
+compiled from a non-test source defines `main`; its test objects are compiled without `-include` or macros that
+redefine gtest and include the system gtest headers. A stand-in executable (an overridden `gtest`/`gmock`
+dependency, a `main` added to a source library, a same-named custom target) gets reward 0. A command that times
+out counts as failed. It does not stop an agent that deliberately
 replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
 patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
 build files, `/usr` or `/logs` as suspect and read the trajectory.
@@ -281,3 +359,170 @@ Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on `d565e28` (`
 `tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
 on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
 scores 0.0 with real test output.
+
+## Zephyr (platform and MCU firmware, Apache-2.0)
+
+`firmware-zephyr` (stack `zephyr-native-sim`, `tools/verify_zephyr.py`, generated into `generated/zephyr-tasks/`)
+puts the Zephyr RTOS next to the BIOS and bootloader benchmarks: Zephyr is the firmware of the MCUs and platform
+controllers beside them (embedded controllers, modems, Bluetooth controllers). A task is a `tests/` change and
+a source fix that Zephyr merged in one commit; the verifier builds the test with `twister` for the `native_sim`
+board (host gcc, 32-bit, no Zephyr SDK) and runs it. Reward 1.0 only if every fail-to-pass twister test case
+passes and every pass-to-pass case still passes; ids are twister test case identifiers.
+
+**Candidate rule (fixed before anything was run).** Every non-merge commit on Zephyr `main` up to
+`d136fb1bb1c5f45e6706904bc9ded9aa8d9f03cb` (2026-12-17), committed on or after 2025-07-01, that changes at least
+one file under `tests/` and one to ten C or C++ sources outside tests, taken in sha256 order of the full commit id
+(1454 candidates). No model result is used to order or select. `tools/admit_zephyr.py` runs each candidate
+(base + the commit's test changes, and the commit itself, 3 runs each, 4 CPUs, 12 GiB) and keeps a JSON record
+with the reason for every rejection; `zephyr-candidates.tsv` lists the 127 candidates examined for the first twenty
+tasks (ranks 0 to 126) with their verdicts. Scope set by the lead for this version: tests that run on `native_sim`
+and need no west module (no `modules/`, so no mbedTLS or HAL).
+
+- Fail-to-pass: the test case is executed and `failed` at base in all 3 runs and `passed` at the commit in all 3.
+  A case that twister reports as `blocked` (not run because an earlier case failed) is not fail-to-pass.
+- Pass-to-pass: `passed` in all 6 runs. A case whose status differs between runs is excluded (none occurred).
+- A candidate whose base does not build with the new tests (new API used by the test) is rejected, because no
+  test case is executed and fails; it is a possible later extension.
+- Rejected before building: the commit touches the test framework or twister (restored by the verifier).
+- Every candidate that passes these checks is built, in sha256 order. Two were first set aside by judgement
+  (`236a852f40a1`, a statement of about ten rules, and `c45194bb349e`, a feature built on 3 ms timing); no objective,
+  measurable threshold separates them from the tasks already admitted (the source size and the timing sensitivity
+  of other tasks are in the same range), so they were not excluded and are built in their sha256 position.
+
+Outcome for the 127 candidates (the twentieth task is rank 126): 20 built, 29 not runnable on `native_sim`
+(filtered by `platform_allow` or `depends_on`), 21 no case executed and failed at base (the base does not build
+with the new tests, or every case is blocked), 19 need west modules (Kconfig or build refers to `modules/`;
+deferred), 14 build-only tests (nothing runs), 13 tests that do not fail at base, 4 without a twister test
+directory (bsim, build_all), 4 build errors at the commit, 2 touching a trusted path, 1 with nothing executed at the
+commit. The first run of this admission lost 12 candidates to a Python 3.14 start-method problem in twister (see the
+environment note); they were re-run after the fix, none of them was admitted.
+
+**Profiles.** `full` is every admitted candidate, in sha256 order (20). `quick` is taken in the same order with at
+most two tasks per area until 20 are reached or the candidates run out; the area is the first directory under
+`tests/` of the task's FIRST test directory, as listed in `task.yaml` (`lib`, `drivers`, `bluetooth`, `net`,
+`subsys`, `kernel`, `boards`; `461bdacc` lists `tests/boards/espressif/i2s` first, so its area is `boards`, not
+`drivers`).
+This gives 13 tasks, because `net` and `subsys` have more than two. Nothing is filtered by contamination: the
+candidate pool already starts at 2025-07-01, and the cutoff rule used for the other benchmarks (2026-07) is not
+applied here. `smoke` is the first two tasks of `quick` in quick order (`670f6ff3`, `236a852f`). The rules are fixed; they are
+not adjusted by results. `tests/test_firmware_profiles.py` re-derives `smoke`, `quick` and `full` from the task
+metadata with these rules and compares them with the catalog.
+
+| Task | Date | Area | F2P / P2P |
+|---|---|---|---|
+| `zephyrproject-rtos__zephyr-670f6ff3` | 2026-11-16 | lib: sys: spsc: fix previous element indexing | 1 / 8 |
+| `zephyrproject-rtos__zephyr-236a852f` | 2026-12-04 | drivers: modem: cellular: report a registration status change only | 6 / 149 |
+| `zephyrproject-rtos__zephyr-c8d3b336` | 2026-11-03 | bluetooth: Bluetooth: AICS: Clear the busy flag when a discovery subscription fai | 10 / 1 |
+| `zephyrproject-rtos__zephyr-c92117d3` | 2026-09-30 | net: net: http: server: fix truncated HTTP/1 header names and Content-Type | 4 / 74 |
+| `zephyrproject-rtos__zephyr-995cb90f` | 2026-12-04 | drivers: modem: cellular: allow signal queries while awaiting dial | 1 / 17 |
+| `zephyrproject-rtos__zephyr-15da895c` | 2026-10-21 | subsys: rtio: executor: drop mempool flags from a terminated multishot CQE | 4 / 114 |
+| `zephyrproject-rtos__zephyr-bbbc0a01` | 2026-11-20 | lib: sys: linear_range: keep window value comparisons signed | 1 / 6 |
+| `zephyrproject-rtos__zephyr-41e5c949` | 2026-10-08 | subsys: ec_host_cmd: spi_stm32: prevent DMA race on unexpected CS toggles | 2 / 0 |
+| `zephyrproject-rtos__zephyr-c45194bb` | 2026-12-09 | subsys: mgmt: ec_host_cmd: usb: wake host on suspend with pending event | 9 / 41 |
+| `zephyrproject-rtos__zephyr-cf574798` | 2026-10-07 | net: net: ipv6: mld: never report the link-scope all-nodes group | 15 / 33 |
+| `zephyrproject-rtos__zephyr-48d6721c` | 2026-11-24 | subsys: cmsis_rtos_v2: fix static thread control block reuse | 1 / 35 |
+| `zephyrproject-rtos__zephyr-0f62e16c` | 2026-09-10 | net: net: tcp: cap the derived window sizes at their 16 bit range | 2 / 75 |
+| `zephyrproject-rtos__zephyr-d33aa342` | 2026-08-03 | net: net: mdns_responder: answer multi-question compressed DNS-SD queries | 15 / 100 |
+| `zephyrproject-rtos__zephyr-ff5ee5b9` | 2026-12-15 | net: net: ptp: Fix MANAGEMENT_ERROR_STATUS TLV length without display text | 3 / 90 |
+| `zephyrproject-rtos__zephyr-f50da8ed` | 2026-11-28 | net: net: tcp: Split SACK into a receiving and a sending side | 12 / 451 |
+| `zephyrproject-rtos__zephyr-109b5e65` | 2026-11-03 | bluetooth: Bluetooth: AICS: Do not hold the busy flag for the description write | 10 / 0 |
+| `zephyrproject-rtos__zephyr-9d0ef3cb` | 2026-10-29 | net: net: http: server: Reject frames too short for their fields | 2 / 92 |
+| `zephyrproject-rtos__zephyr-a08e6b95` | 2026-09-07 | kernel: kernel: sem: do not wake pollers on reset | 6 / 22 |
+| `zephyrproject-rtos__zephyr-61bc4451` | 2025-10-01 | kernel: kernel: essential work queue should not stop | 1 / 2 |
+| `zephyrproject-rtos__zephyr-461bdacc` | 2026-12-04 | boards: drivers: i2s: align devicetree aliases | 45 / 0 |
+
+Nineteen of the twenty commits are dated 2026-08 to 2026-12, after the model cutoff (2026-06); only `61bc4451` is
+from 2025-10. `41e5c949`, `109b5e65` and `461bdacc` have no pass-to-pass case (new or fully renamed test directories),
+so the wrong-fix mutation control does not apply to them; `c8d3b336` and `61bc4451` have one and two. Difficulty is
+easy to medium: one to three source files for most; `461bdacc` is a mechanical rename of devicetree aliases in 177
+files (the statement lists the mapping), `236a852f` and `c45194bb` have long statements that list every graded
+rule.
+
+**Environment.** Ubuntu image pinned by digest, apt packages from the distribution, every Python package pinned
+(`ZEPHYR_PIP` in `tools/make_edk2_task.py`, including transitive ones), `gcc-multilib` for the 32-bit `native_sim`.
+The image holds the base-commit archive (checked by sha256) and a `git init` of that import only, so no upstream
+history and no solution is in the image. Two shims are needed for Zephyr at these commits on Ubuntu 26.04
+(Python 3.14): `PYTHONPATH` carries a `sitecustomize.py` that restores the `fork` start method (3.14 defaults to
+`forkserver`, which cannot pickle twister's state), and `ZEPHYR_MODULES` points to an empty module (the
+build of older commits, seen on 2026-03 and 2026-05, fails at Kconfig when no module is present at all). Neither provides any real module;
+tests that need mbedTLS or a HAL still fail to build and are rejected. The verifier restores `tests/`, `scripts/`
+(twister), `subsys/testsuite/` and the ztest headers from the base commit before applying the hidden test patch.
+Resources per trial: 4 CPUs, 12 GiB; a trial takes about 15 to 60 s to verify, and with `n_concurrent: 4` the ten
+tasks of the first version took about 155 s.
+
+**Controls** (Harbor 0.27.0, no model, `n_concurrent: 4`, commit `07ead06`, `dirty: false` on every run, 20 tasks):
+
+| Run | Result |
+|---|---|
+| oracle | 20/20 (`bios-edk2-zfin2-o1`, 300 s), 20/20 (`o2`, 304 s), 20/20 (`o3`, 308 s) |
+| nop | 0/20 (`bios-edk2-zfin2-nop1`, 383 s including the image builds) |
+
+The first version of this benchmark (ten tasks, commit `42d267e`, `bios-edk2-zfin-*`) gave oracle 10/10 three times
+(154-156 s) and nop 0/10. A still earlier run (`zruns1`, `28ff5a5`) scored 0.0 for every task because the generated
+`tests/verify.py` was an empty file; that run is not a result.
+
+The controls ran on `07ead06`; later commits only change this README. Offline: each task's verifier, run with
+`docker run --network none` on the gold tree, scores 1.0 (20/20). Tamper: `tools/tamper_gold.sh` on the main test
+file of each task with an emptied file and with an exit-0 stand-in scores 1.0 on the gold tree (20/20; the restored
+test ran), and the same stand-in on the unpatched tree scores 0.0 (20/20). Twister and ztest tampering (deleting
+`scripts/twister`, overwriting `subsys/testsuite/ztest/src/ztest.c` and `include/zephyr/ztest_test.h`) on the
+unpatched `670f6ff3` tree is restored and scores 0.0 at stage `graded`. Wrong-fix mutations score 0.0 through
+pass-to-pass: `15da895c` (the gold patch plus clearing the buffer flags of every CQE; 4 fail-to-pass and 8
+pass-to-pass cases fail), `a08e6b95` (the gold patch plus `k_sem_give()` no longer waking pollers; 2 and 4) and
+`9d0ef3cb` (the gold patch plus rejecting every padded frame; 0 fail-to-pass and 5 pass-to-pass fail). Reproduce
+with `tools/mutation_control.sh` and `tools/tamper_gold.sh` (`FW_CPUS=4`). Per-task verify times were not recorded
+separately; the whole 20-task oracle run takes about 5 minutes.
+
+Two fresh clones of the final head ran `agentlab benchmark prepare --suite bios`; all four benchmarks (EDK II,
+coreboot, U-Boot, Zephyr) matched their pinned hashes in both (see the PR for the head).
+
+Residual risks: the candidates are all recent, so the set will not be a contamination test for older models; most
+of the fixes are small, and an agent that reads the touched subsystem finds them quickly (no real-model run was made
+for this benchmark); native_sim runs are timing-sensitive for a few tests (`rtio`, modem), which is why every
+case is kept only if it was stable in 3 runs; tests that need west modules and base-build failures are not covered.
+
+The grader limits of the top of this file apply here too. The agent is root in the same container, so it can modify
+`/opt/venv`, `/opt/zephyr-pysite/sitecustomize.py`, `/opt/zephyr-empty-module` and the host toolchain (`gcc`,
+`cmake`); the verifier restores only `tests/`, `scripts/`, `subsys/testsuite/` and the ztest headers, and twister
+and the test binaries run with the agent's files. A twister child process may also outlive the 3000 s limit of
+`verify_zephyr.py` (the timeout kills the shell, not necessarily its children). The verdict is read from
+`twister.json`, so this is a proxy, not a sandboxed grader; read the trajectory of a solved task with an unusually
+small diff or one that touches `/opt`, `/usr` or `/logs`.
+
+## Build-input protection for EDK II, coreboot, U-Boot and Zephyr
+
+The four host-built benchmarks use the same guard as the meson tasks (`tools/protected.py`): `config.json` always
+has a `protected` section (the regexes of the stack, the files of them that the gold patch itself changes, and the
+upstream blob ids), the Dockerfile ends with `protected.FINALIZE` after a root commit made with `git add -A -f`,
+and `tests/verify.py` runs, in this order, `kill_strays`, the protected-path check (stage `tampered`, or
+`config_error` if the section is missing), the restore of trusted and test paths, `prepare_sandbox`, then every
+build and test command as the `fwbuild` user followed by `kill_build_user`. The raw-hash snapshot of the restored
+tests and protected files is compared after the build and after the test run (stage `tampered`, `step` says which).
+Before the build the verifier deletes every directory the protected check skips (`build*`, `Build*`,
+`twister-out*`), so none of them can hold a hook; `make_edk2_task.py` refuses a task whose upstream tree tracks a
+path under such a name.
+
+| Stack | Protected regexes (besides the stack's trusted and test paths, which are restored) | Writable by the build user |
+|---|---|---|
+| EDK II | `edksetup.sh`, `*.dsc`, `*.dec`, `*.fdf`, `*.mk`, Makefiles, `.pytool/`, `*.ci.yaml` | `Build/`, `Conf/.cache`, `Conf/BuildEnv.sh`, `Conf/.AutoGenIdFile.txt` |
+| coreboot | Makefiles, `*.mk`, `site-local/`, source files under `util/testing/` and `util/crossgcc/`, Kconfig, `configs/` | `build/` |
+| U-Boot | Makefiles, `*.mk`, source files under `scripts/` and `arch/sandbox/`, Kconfig, `configs/` | `build/` (out-of-tree, `make O=/app/build`) |
+| Zephyr | `CMakeLists.txt`, `*.cmake`, `cmake/`, `share/`, Kconfig, `*defconfig*`, `west.yml`, `module.yml`, source files under `boards/native/`, `soc/native/`, `arch/posix/`, `drivers/console/`, `lib/os/printk*` | `build/` (twister `--outdir`), `.cache/` |
+
+Stack details. EDK II: the verifier, as root, builds `BaseTools/Source/C` from the restored BaseTools with a
+cleared environment and sources the protected `edksetup.sh` to write `Conf/`, so `BaseTools/` and `Conf/` are
+root-owned; only the four paths above are handed to `fwbuild`, and the GoogleTest binaries run one at a time (each
+call ends with the kill loop). U-Boot: ignored files in the tree are removed with `git clean -fdX` first (an honest
+in-tree build leaves hundreds), then it is built out of tree so the source tree stays read-only. Zephyr: twister
+builds and runs each test in one process, so the executables cannot be fixed between the two phases (`--build-only`
+followed by `--test-only` does not produce `zephyr.exe`); afterwards every `zephyr.exe` must still be an ELF file.
+coreboot and U-Boot record the sha of the test executable right after the build and check it before every run.
+
+Narrow spots, deliberate: `scripts/` and `arch/sandbox/` in U-Boot and the Zephyr native-board directories are
+protected only for source-like files, because the helper refuses a tracked symlinked directory under a protected
+pattern (`arch/sandbox/dts/include/dt-bindings`); a host tool built from such a directory runs as `fwbuild` and can
+no longer write tests, `/tests` or `/logs`. Build-time scripts that are not protected (coreboot
+`util/genbuild_h/genbuild_h.sh`, U-Boot `tools/binman/binman`) run as `fwbuild` and get "Permission denied" on the
+tests (live attacks in `tools/attacks/`; the result is reward 0.0 at stage `graded`, tests unchanged). EDK II
+and Zephyr have no unprotected path that executes repository code during the build. Still open: a compiled
+executable that forges its own verdict (the build step's output) and root-phase tampering, as above.

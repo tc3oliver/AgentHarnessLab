@@ -1,0 +1,34 @@
+id: zephyrproject-rtos__zephyr-a08e6b95
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: e867a846421400cf70383483d2bb4d7921a95ec7
+  gold_commit: a08e6b9597648ee5f6d6af2b3fe6949e181470d4
+  archive_sha256: bf32627a1c5befbfe152ccd358ec8c4881df778ca00a4004e429957f1f3ee100
+  author_date: '2026-09-07'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/kernel/poll
+  fail_to_pass:
+  - kernel.poll.minimallibc.poll_api.poll_sem_reset_multiple_waiters
+  - kernel.poll.minimallibc.poll_api.poll_sem_reset_single_waiter
+  - kernel.poll.minimallibc.poll_api.poll_sem_reset_then_give
+  - kernel.poll.poll_api.poll_sem_reset_multiple_waiters
+  - kernel.poll.poll_api.poll_sem_reset_single_waiter
+  - kernel.poll.poll_api.poll_sem_reset_then_give
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

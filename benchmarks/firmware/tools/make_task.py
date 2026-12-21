@@ -25,11 +25,15 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import protected
+
 HERE = Path(__file__).resolve().parent
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 STDEXEC_COMMIT = "fc5937a544db908edbde37c9aa67b8d308e6a788"
 
-DOCKERFILE = """\
+DOCKERFILE = (
+    """\
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
@@ -47,10 +51,13 @@ RUN git clone -q https://github.com/NVIDIA/stdexec /opt/stdexec \\
 COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
 WORKDIR /app
-RUN git init -q && git add -A \\
+RUN git init -q && git add -A -f \\
  && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
+    + protected.FINALIZE
+    + "\n"
+)
 
 TASK_TOML = """\
 schema_version = "1.4"
@@ -143,6 +150,30 @@ def archive_sha256(repo: str, commit: str) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Absolute interpreter, cleared environment, isolated mode (-I: no script dir or user site on sys.path, no
+# PYTHON* variables) and no site module (-S): a planted /usr/local/bin/python3 or /tests/json.py is not used.
+TEST_SH = (
+    "#!/bin/bash\n/usr/bin/mkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
+    'exec /usr/bin/env -i PATH=/usr/bin:/bin ${{CC:+CC="$CC"}} ${{CXX:+CXX="$CXX"}} ${{LANG:+LANG="$LANG"}} '
+    "/usr/bin/python3 -I -S /tests/{script}\n"
+)
+
+
+def seal_tests(tests: Path, script: str) -> None:
+    """Write the sha256 of every other file in `tests` into the MANIFEST line of `script`, which refuses to run
+    if /tests holds anything else (Harbor's upload merges into /tests; the agent can leave files there)."""
+    manifest = {
+        p.relative_to(tests).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(tests.rglob("*"))
+        if p.is_file() and p.name != script
+    }
+    path = tests / script
+    text = path.read_text()
+    marker = "MANIFEST: dict[str, str] = {}"
+    assert marker in text, f"{script} has no MANIFEST line"
+    path.write_text(text.replace(marker, f"MANIFEST: dict[str, str] = {json.dumps(manifest, indent=4)}", 1))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("task_dir", type=Path)
@@ -207,15 +238,22 @@ def main() -> None:
                 "fail_to_pass": meta["tests"]["fail_to_pass"],
                 "pass_to_pass": p2p,
                 "test_paths": meta["test_paths"],
+                **({"extra_allowed": meta["extra_allowed"]} if meta.get("extra_allowed") else {}),
+                "protected": protected.compute(
+                    meta.get("protected_paths", protected.MESON_PATTERNS),
+                    gold.decode(errors="replace"),
+                    protected.ls_tree(a.clone / ".git", src["base_commit"]),
+                ),
             },
             indent=2,
         )
         + "\n"
     )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
-    (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n"
-    )
+    shutil.copy(HERE / "meson_audit.py", out / "tests" / "meson_audit.py")
+    shutil.copy(HERE / "protected.py", out / "tests" / "protected.py")
+    (out / "tests" / "test.sh").write_text(TEST_SH.format(script="verify.py"))
+    seal_tests(out / "tests", "verify.py")
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     print(f"wrote {out}")

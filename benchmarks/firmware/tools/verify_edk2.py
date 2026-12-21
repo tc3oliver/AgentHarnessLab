@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Grade the EDK II tree in /app. Reward 1.0 only if every fail-to-pass GoogleTest case passes and every
 pass-to-pass case still passes. Test files of the hidden patch are restored from the base commit first, so
 edits to them are discarded. Every case runs in its own process (an ASan abort fails only that case).
@@ -5,24 +6,80 @@ Details go to /logs/verifier/details.json; `suites` maps `binary::Suite.Case` to
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
+import sys
 import tarfile
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
-APP = Path("/app")
-CONFIG = json.loads(Path("/tests/config.json").read_text())
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
 LOG = Path("/logs/verifier")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+    LOG.mkdir(parents=True, exist_ok=True)
+    (LOG / "reward.txt").write_text("0.0\n")
+    (LOG / "details.json").write_text(
+        json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+    )
+    raise SystemExit(0)
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+meson_audit = load("meson_audit")
+plan_rebuild = load("plan_rebuild")
+protected = load("protected")
+
+APP = Path("/app")
+CONFIG = json.loads((TESTS / "config.json").read_text())
 details: dict[str, object] = {"stage": "start"}
-ENV = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0", "WORKSPACE": str(APP)}
 
 
 def finish(reward: float, stage: str, **extra: object) -> None:
+    try:  # nothing the build user started may outlive this point: the reward is written as root, last
+        protected.kill_after_step()
+    except (RuntimeError, KeyError) as exc:
+        reward, stage, extra = 0.0, "env_error", {"error": f"cannot stop the build user: {exc}"}
     details.update(stage=stage, reward=reward, **extra)
     (LOG / "reward.txt").write_text(f"{reward}\n")
     (LOG / "details.json").write_text(json.dumps(details, indent=2))
@@ -30,66 +87,273 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
     try:
-        return subprocess.run(
-            ["bash", "-c", cmd],
-            cwd=APP,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            env=ENV,
-        )
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
+
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run repository code (build, tests) as the unprivileged build user, then stop everything that user left
+    running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
+    )
+    try:
+        protected.kill_after_step()
+    except (RuntimeError, KeyError) as exc:
+        finish(0.0, "env_error", error=f"cannot stop the build user: {exc}")
+    return result
+
+
+def restore(regexes: list[str], tarball: str) -> None:
+    rx = [re.compile(p) for p in regexes]
+    for root, dirs, files in os.walk(APP):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            rel = (Path(root) / name).relative_to(APP).as_posix()
+            if any(r.search(rel) for r in rx):
+                (APP / rel).unlink()
+    with tarfile.open(tarball) as pristine:
+        pristine.extractall(APP, filter="data")
+
+
+try:
+    base_ref = Path(protected.BASE_REF_FILE).read_text().strip()
+except OSError:
+    base_ref = ""
+try:
+    protected.kill_strays()  # background processes of the agent must not outlive its session
+except RuntimeError as exc:
+    finish(0.0, "env_error", error=str(exc))
+if "protected" not in CONFIG:  # a missing section must not mean "nothing is protected"
+    finish(0.0, "config_error", error="config.json has no protected section")
+test_re = [re.compile(p) for p in CONFIG["test_paths"]]
+# In-tree build output of an honest agent (ignored files) is dropped: the verifier builds out of tree.
+clean = [
+    "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", "clean", "-fdXq",
+]  # fmt: skip
+if run(clean, 300).returncode != 0:
+    finish(0.0, "env_error", error="cannot clean ignored files")
+if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
+    finish(0.0, "tampered", tampered_paths=tampered[:50])
 
 # Test infrastructure the tests link against (UnitTestFrameworkPkg with its GoogleTest and cmocka submodules,
-# mocks) is restored first from /tests, so it cannot be rewritten to make a test pass.
-trusted_re = [re.compile(p) for p in CONFIG["trusted_paths"]]
-for root, dirs, files in os.walk(APP):
-    dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == APP and d in ("Build", "Conf"))]
-    for name in files:
-        rel = (Path(root) / name).relative_to(APP).as_posix()
-        if any(rx.search(rel) for rx in trusted_re):
-            (APP / rel).unlink()
-with tarfile.open("/tests/base_trusted.tar.gz") as pristine:
-    pristine.extractall(APP, filter="data")
-# Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the agent's
-# image), so test edits, committed or not, cannot survive. Source and build files stay as the agent left them.
-test_re = [re.compile(p) for p in CONFIG["test_paths"]]
-for root, dirs, files in os.walk(APP):
-    dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == APP and d in ("Build", "Conf"))]
-    for name in files:
-        rel = (Path(root) / name).relative_to(APP).as_posix()
-        if any(rx.search(rel) for rx in test_re):
-            (APP / rel).unlink()
-with tarfile.open("/tests/base_tests.tar.gz") as pristine:
-    pristine.extractall(APP, filter="data")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+# mocks, BaseTools) is restored first from /tests, so it cannot be rewritten to make a test pass; then the test
+# files, so edits to either (committed or not) cannot survive. Source and build files stay as the agent left them.
+restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
+restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
-run("rm -rf Build", 300)
+# Directories the protected-path check skips (a local build) are removed before the build.
+local = [p for pat in ("Build", "Build-*", "build-*", "twister-out*", "Conf") for p in APP.glob(pat)]
+if local and run(["rm", "-rf", "--", *map(str, local)], 300).returncode != 0:
+    finish(0.0, "tampered", error="cannot remove the local build directories")
+if failed := protected.prepare_sandbox(APP, run):
+    finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
+
+# As root, from the restored (trusted) BaseTools only and with a clean environment: the host tools and the
+# build configuration. Afterwards BaseTools/ and Conf/ are root-owned and read-only for the build user.
+CLEAN = ["env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/root", "LC_ALL=C.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "WORKSPACE=/app"]  # fmt: skip
 if (
-    r := run('make -C BaseTools/Source/C -j8 EXTRA_OPTFLAGS=-Wno-error CC="gcc -std=gnu17"', 900)
+    r := run(
+        [*CLEAN, "make", "-C", "BaseTools/Source/C", "-j8", "EXTRA_OPTFLAGS=-Wno-error", "CC=gcc -std=gnu17"],
+        900,
+    )
 ).returncode != 0:
     finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
-run(
-    "rm -rf Conf/.cache; rm -f Conf/*.txt", 60
-)  # edksetup regenerates them from the restored BaseTools templates
+# Old trees trip warnings of newer compilers; `no_werror` drops -Werror from the toolchain flags only.
+setup = [["mkdir", "-p", "Conf"], [*CLEAN, "bash", "-c", "source edksetup.sh >/dev/null"]]
+if CONFIG.get("no_werror"):
+    setup.append(["sed", "-i", "s/ -Werror//g", "Conf/tools_def.txt"])
+for step in setup:
+    if (r := run(step, 300)).returncode != 0:
+        finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
+owned = ["Build", "Conf/.cache", "Conf/BuildEnv.sh", "Conf/.AutoGenIdFile.txt"]
+for step in (
+    ["mkdir", "Build", "Conf/.cache"],
+    ["touch", "Conf/.AutoGenIdFile.txt"],
+    ["chown", protected.BUILD_USER, *owned],
+    ["chmod", "-R", "go-w", "BaseTools", "Conf"],
+):
+    if (r := run(step, 60)).returncode != 0:
+        finish(0.0, "env_error", error=r.stderr[-400:])
+
+# Repo code runs during the build and the test run. The restored tests and the protected files must come out
+# of both steps exactly as they went in.
+SKIP = r"^(?!(build|Build|twister-out)[^/]*/)"  # build output is not part of the snapshot
+watch = [re.compile(SKIP + f"(?=.*(?:{p}))") for p in CONFIG["test_paths"]] + [
+    re.compile(p) for p in CONFIG["protected"]["patterns"]
+]
+before = protected.tree_state(APP, watch)
+
+
+def integrity(step: str) -> None:
+    if moved := protected.changed(before, protected.tree_state(APP, watch)):
+        finish(0.0, "tampered", step=step, tampered_paths=moved[:50])
+
+
+ENVS = (
+    "export WORKSPACE=/app EDK_TOOLS_PATH=/app/BaseTools PYTHONDONTWRITEBYTECODE=1"
+    " ASAN_OPTIONS=detect_leaks=0:abort_on_error=0; cd /app; "
+)
+# The makefiles are generated by the (restored, trusted) BaseTools from the meta-data and nothing else runs in
+# this step. The commands are then taken from their dry run, checked one by one and run as plain toolchain
+# argument vectors: no `make`, no repository script ever builds anything.
+TOOLS = {
+    "gcc": "/usr/bin/gcc",
+    "gcc-ar": "/usr/bin/gcc-ar",
+    "nasm": "/usr/bin/nasm",
+}
+PYTOOLS = {"Trim": "/app/BaseTools/Source/Python/Trim/Trim.py"}  # BaseTools Python tools (restored, trusted)
+REPORTS = APP / "Build" / "fw-reports"
+PYENV = "export PYTHONPATH=/app/BaseTools/Source/Python PYTHONDONTWRITEBYTECODE=1 && "
+
+
+def expand_lists(tok: str) -> list[str]:
+    """`@file` (a response file written by the generator) becomes its words; so does `,@file` inside -Wl,."""
+    if tok.startswith("@") and tok.endswith(".lst"):
+        return shlex.split(Path(tok[1:]).read_text())
+    if ",@" in tok and tok.endswith((".lst", ",--end-group")):
+        parts = []
+        for piece in tok.split(","):
+            parts.extend(
+                ",".join(shlex.split(Path(piece[1:]).read_text())).split(",")
+                if piece.startswith("@")
+                else [piece]
+            )
+        return [",".join(parts)]
+    return [tok]
+
+
+def plan_argv(line: str) -> list[str] | None:
+    try:
+        toks = shlex.split(line)
+    except ValueError:
+        return None
+    redirect: list[str] = []
+    if len(toks) > 2 and toks[-2] == ">" and toks[-1].startswith("/app/Build/") and ".." not in toks[-1]:
+        redirect, toks = toks[-2:], toks[:-2]  # `gcc -E ... > file.ii`
+    if not toks or toks[0] not in {*TOOLS, *PYTOOLS} or any(meson_audit.SHELL_CHARS.search(t) for t in toks):
+        return None
+    argv = [TOOLS[toks[0]]] if toks[0] in TOOLS else ["/usr/bin/python3", PYTOOLS[toks[0]]]
+    for tok in toks[1:]:
+        argv.extend(expand_lists(tok))
+    probe = [
+        t
+        for i, t in enumerate(argv)
+        if not (t == "-x" or (i and argv[i - 1] == "-x" and t == "assembler-with-cpp"))
+    ]
+    return (
+        None if plan_rebuild.flag_problems(probe) or any(t.startswith("@") for t in argv) else argv + redirect
+    )
+
+
+def build_with_plan(dsc: str) -> None:
+    gen = run_build(
+        f"{ENVS}source edksetup.sh >/dev/null && build -p {dsc} -a X64 -t GCC -b NOOPT -n 8 genmake", 900
+    )
+    if gen.returncode != 0:
+        finish(0.0, "build_failed", dsc=dsc, error=(gen.stdout + gen.stderr)[-1800:])
+    generated = {
+        p: protected.blob_sha(p) for p in (APP / "Build").rglob("*") if p.is_file() and not p.is_symlink()
+    }
+    run(["find", "/app/Build", "-name", "*.deps", "-delete"], 120)
+    pending = sorted(str(p.parent.relative_to(APP)) for p in (APP / "Build").rglob("GNUmakefile"))
+    ran = {"libraries": 0, "executables": 0, "commands": 0}
+    for _ in range(
+        3
+    ):  # a module that links needs its libraries to exist before `make` will print its commands
+        out = run_build(
+            f'{ENVS}for d in {" ".join(shlex.quote(d) for d in pending)}; do echo "### $d"; '
+            "make -n -B -C $d -f GNUmakefile pbuild 2>&1; done",
+            900,
+        )
+        modules: dict[str, list[list[str]]] = {}
+        broken: set[str] = set()
+        current = ""
+        for line in out.stdout.splitlines():
+            if line.startswith("### "):
+                current = line[4:]
+                modules[current] = []
+            elif line.startswith("make: ***"):
+                broken.add(current)
+            elif line.startswith(("make:", "make[", "echo ", "rm -f ")):
+                continue
+            elif line.startswith("mkdir -p "):
+                made = shlex.split(line[9:])  # the build user influenced this line: plain paths under Build only
+                if not made or not all(re.fullmatch(r"/app/Build/[\w./+-]+", p) and ".." not in p for p in made):
+                    finish(0.0, "tampered", step="rebuild", error=f"unsafe mkdir in the plan: {line[:200]}")
+                if (
+                    run(["mkdir", "-p", *made], 60).returncode != 0
+                    or run(["chown", protected.BUILD_USER, *made], 60).returncode != 0
+                ):
+                    finish(0.0, "env_error", error="cannot create an output directory")
+            elif (argv := plan_argv(line)) is not None:
+                modules[current].append(argv)
+            else:
+                finish(0.0, "tampered", step="rebuild", error=f"not a plain toolchain call: {line[:200]}")
+        ready = {d: c for d, c in modules.items() if d not in broken and c}
+        if not ready:
+            break
+        group = list(ready.values())
+        ran["commands"] += sum(len(c) for c in group)
+        ran["executables"] += sum(
+            any("-c" not in a and "-E" not in a and a[0].endswith("/gcc") for a in c) for c in group
+        )
+        ran["libraries"] += len(group)
+        if failed := plan_rebuild.run_argvs(run_build, group, env=PYENV):
+            finish(0.0, "build_failed", dsc=dsc, step="rebuild", error=failed)
+        pending = sorted(broken)
+        if not pending:
+            break
+    if pending:
+        finish(0.0, "build_failed", dsc=dsc, step="rebuild", error=f"no commands for {pending[:5]}")
+    details.setdefault("rebuilt", {})[dsc] = ran
+    if any(not p.exists() or protected.blob_sha(p) != h for p, h in generated.items()):
+        finish(0.0, "tampered", step="rebuild", error="a generated build file changed during the build")
+
+
 for dsc in CONFIG["dsc"]:
-    # Old trees trip warnings of newer compilers; `no_werror` drops -Werror from the toolchain flags only.
-    relax = " && sed -i 's/ -Werror//g' Conf/tools_def.txt" if CONFIG.get("no_werror") else ""
-    cmd = f"source edksetup.sh >/dev/null{relax} && build -p {dsc} -a X64 -t GCC -b NOOPT -n 8"
-    if (r := run(cmd, 2400)).returncode != 0:
-        finish(0.0, "build_failed", dsc=dsc, error=(r.stdout + r.stderr)[-1800:])
+    build_with_plan(dsc)
+integrity("build")
 
 binaries = sorted(
     p
     for p in (APP / "Build").glob("*/*/NOOPT_GCC/X64/*")
-    if p.is_file() and os.access(p, os.X_OK) and p.read_bytes()[:4] == b"\x7fELF"
+    if not p.is_symlink() and p.is_file() and os.access(p, os.X_OK) and p.read_bytes()[:4] == b"\x7fELF"
 )
+sealed = {p: protected.blob_sha(p) for p in binaries}  # the executables are fixed right after the build
+report_dir = REPORTS
+if (
+    run(["mkdir", str(report_dir)], 60).returncode != 0
+    or run(["chown", protected.BUILD_USER, str(report_dir)], 60).returncode != 0
+):
+    finish(0.0, "env_error", error="cannot create the report directory")
+# From here on nothing the build user runs can add or replace a file in Build/ (an object, a test binary, a
+# library found through $ORIGIN): root-owned and read-only; only the report directory stays writable.
+try:
+    meson_audit.lock_tree(APP / "Build", skip=("fw-reports",))
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
+counter = iter(range(10**9))
+library_ok: dict[Path, bool] = {}
+
+
+def trusted(binary: Path) -> bool:
+    """Still the executable that was fixed after the build (an earlier test run could have replaced it)."""
+    if binary.is_symlink() or not binary.is_file() or protected.blob_sha(binary) != sealed[binary]:
+        return False
+    if binary not in library_ok:  # no audit library (DT_AUDIT/DT_DEPAUDIT), libraries only from /usr
+        library_ok[binary] = not meson_audit.library_problems(str(binary), APP, set(), run_build)[0]
+    return library_ok[binary]
 
 
 def cmocka_results(binary: Path, xml: Path) -> dict[str, str]:
@@ -114,25 +378,16 @@ def cmocka_results(binary: Path, xml: Path) -> dict[str, str]:
 def probe(binary: Path) -> tuple[list[str], dict[str, str]]:
     """GoogleTest binaries answer --gtest_list_tests with their cases. cmocka binaries (UnitTest framework)
     ignore the flag and run all their tests once: read the XML report they write for that run."""
-    with tempfile.TemporaryDirectory() as tmp:
-        xml = Path(tmp) / "cmocka.xml"
-        env = {**ENV, "CMOCKA_MESSAGE_OUTPUT": "XML", "CMOCKA_XML_FILE": str(xml)}
-        try:
-            proc = subprocess.run(
-                [str(binary), "--gtest_list_tests"],
-                cwd=APP,
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=300,
-            )
-            out = proc.stdout
-        except subprocess.TimeoutExpired:
-            return [], {}
-        if xml.exists():  # only cmocka honours CMOCKA_XML_FILE
-            return [], cmocka_results(binary, xml)
+    if not trusted(binary):
+        return [], {}
+    xml = report_dir / f"{next(counter)}.xml"
+    proc = run_build(
+        f"{ENVS}CMOCKA_MESSAGE_OUTPUT=XML CMOCKA_XML_FILE={xml} {binary} --gtest_list_tests", 300
+    )
+    if xml.exists():  # only cmocka honours CMOCKA_XML_FILE
+        return [], cmocka_results(binary, xml)
     cases, suite = [], ""
-    for line in out.splitlines():
+    for line in proc.stdout.splitlines():
         if not line.strip() or line.startswith("Running main"):
             continue
         name = line.split("#")[0].rstrip()
@@ -147,21 +402,17 @@ def run_case(item: tuple[Path, str]) -> tuple[str, str]:
     """One GoogleTest case in its own process; the verdict comes from gtest's JSON report, not from stdout."""
     binary, case = item
     key = f"{binary.name}::{case}"
-    with tempfile.TemporaryDirectory() as tmp:
-        report = Path(tmp) / "report.json"
-        try:
-            proc = subprocess.run(
-                [str(binary), f"--gtest_filter={case}", f"--gtest_output=json:{report}"],
-                cwd=APP,
-                capture_output=True,
-                text=True,
-                env=ENV,
-                timeout=120,
-            )
-            data = json.loads(report.read_text())
-            tests = [t for s in data["testsuites"] for t in s["testsuite"]]
-        except (subprocess.TimeoutExpired, OSError, ValueError, KeyError):
-            return key, "FAIL"
+    if not trusted(binary):
+        return key, "FAIL"
+    report = report_dir / f"{next(counter)}.json"
+    proc = run_build(
+        f"{ENVS}{shlex.quote(str(binary))} --gtest_filter={shlex.quote(case)} --gtest_output=json:{report}", 120
+    )
+    try:
+        data = json.loads(report.read_text())
+        tests = [t for s in data["testsuites"] for t in s["testsuite"]]
+    except (OSError, ValueError, KeyError):
+        return key, "FAIL"
     ok = (
         proc.returncode == 0
         and data.get("tests") == 1
@@ -176,10 +427,10 @@ def run_case(item: tuple[Path, str]) -> tuple[str, str]:
 
 probed = {b: probe(b) for b in binaries}
 work = [(b, c) for b, (cases, _) in probed.items() for c in cases]
-with ThreadPoolExecutor(max_workers=8) as pool:
-    results = dict(pool.map(run_case, work))
+results = dict(map(run_case, work))  # one at a time: every step ends by stopping the build user's processes
 for _, cmocka in probed.values():
     results.update(cmocka)
+integrity("test run")
 details["binaries"] = [b.name for b in binaries]
 details["suites"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "OK"]

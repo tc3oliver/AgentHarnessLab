@@ -4,9 +4,58 @@ domain: general-coding
 coverage: direct
 level: agent
 status: available
-verification: Per-task test script in a Harbor verifier
+verification: Per-task test script in a Harbor verifier; no LLM judge
 dataset: configs/datasets/terminal-bench-2.1.yaml
+declared_images: true
+sandbox_network: open
+image_lock: benchmarks/locks/terminal-bench-2.1.yaml
 license: Apache-2.0
-notes: 89 tasks. Tasks may need network access; check sandbox_network before a run. A Quick subset is not pinned yet.
+notes: >-
+  89 tasks, Apache-2.0, pinned to commit 7131e43 of harbor-framework/terminal-bench-2-1 (same task content as the
+  Hugging Face mirror used before). Every task uses a prebuilt image `alexgshaw/<task>:20251031`, 1 to 4 CPUs,
+  and needs network access (run with sandbox_network open). Version choice: 2.1 over 4.x (4.1.0, 66 tasks):
+  4.x tasks use `[task]` and `verifier.environment_mode = separate`, agent timeouts of 8 hours, up to 16 CPUs
+  and 32 GB, and are written for frontier agents; 2.1 matches the Harbor 0.27.0 task schema this project pins and
+  is measurable on open models. Quick (20 tasks): stratified by task.toml category, proportional (largest
+  remainder), inside a category ordered by sha256("agentlab-quick-v1:" + task id); chosen without looking at any
+  model result. build-cython-ext, qemu-alpine-ssh, qemu-startup and torch-pipeline-parallelism (picked by that
+  rule) failed the oracle control on Harbor 0.27.0 in our sandbox and were replaced by the next task of the same
+  category (custom-memory-heap-crash, make-mips-interpreter, nginx-request-logging, sqlite-with-gcov). Control on
+  the 20 pinned tasks, Harbor 0.27.0: oracle 20 of 20 solved, nop 0 of 20. Smoke: the 3 quick tasks with the
+  lowest hash rank. Network: every task sets allow_internet = true, so open is the native setting and the benchmark runs with
+  sandbox_network open (declared here, not by convention); its results are labelled "open network" and are never
+  put beside inference_only ones. Known limit: with the internet the agent can reach the public
+  terminal-bench-2-1 repository, which holds the oracle solutions and tests. The dataset lists
+  contamination_patterns (repository and dataset URLs); a trial whose agent log contains one is marked invalid,
+  not solved. A text search only reduces the risk; it cannot catch a fetch that leaves no such text. Full (all 89) is pinned by hash but its oracle control was not run. The dated image tags can be moved; benchmarks/locks/terminal-bench-2.1.yaml holds the digest of each quick task's image (2026-12-14), checked before a run, and recorded in the manifest. The oracle and nop controls ran before the lock existed.
 profiles:
+  smoke:
+    - crack-7z-hash
+    - headless-terminal
+    - large-scale-text-editing
+  quick:
+    - bn-fit-modify
+    - break-filter-js-from-html
+    - cancel-async-tasks
+    - code-from-image
+    - count-dataset-tokens
+    - crack-7z-hash
+    - custom-memory-heap-crash
+    - distribution-search
+    - gpt2-codegolf
+    - headless-terminal
+    - large-scale-text-editing
+    - largest-eigenval
+    - make-mips-interpreter
+    - modernize-scientific-stack
+    - mteb-retrieve
+    - nginx-request-logging
+    - polyglot-c-py
+    - regex-log
+    - rstan-to-pystan
+    - sqlite-with-gcov
   full: all
+hashes:
+  smoke: sha256:5165ee47236606292f83561d83e0b4cf8826b9649a8dd672e98fc144de60e167
+  quick: sha256:072d1cd17ad95fdb7205baf4d93b390707021a29efa2c8721e7d2f91beed3970
+  full: sha256:9e8c68b8c83f5a35f5a7c9d3236fa5968b8e301b6f01082bd428f25b867b6e56

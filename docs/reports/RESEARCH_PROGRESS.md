@@ -4,7 +4,7 @@ A running log, newest first. Every result names its run directory (under
 `$AGENTLAB_EXPERIMENTS_DIR`, not in git), config and commit. Large logs, checkpoints and weights are
 never committed.
 
-## Current state (2026-12-04)
+## Current state (2026-12-18)
 
 | Area | Status |
 |---|---|
@@ -13,7 +13,8 @@ never committed.
 | Harnesses evaluated with a real model | Pi 1.5.2, OpenCode 2.2.7 (Harbor 0.27.0) |
 | Data | SWE-Gym (1,790 tasks, 9 repositories) and SWE-smith-py (36,590 built, 106 repositories; 28,446 once the 8,144 tasks with an empty problem statement are left out) prepared for RL: no answer in the image, graded offline in a fresh container, repositories of other benchmarks and copyleft ones left out, 8 SWE-smith repositories left out because a copy of their package is vendored in the image. The validation strata of the SWE baseline are A (141 tasks) and B (63 tasks, 5 repositories, after Amendment 6); the tasks of the baseline and the pool pass the full leak check |
 | SWE baseline | Calibration gate G0 passed on its third attempt (r = 41.8 per serving GPU; the adapter's p95 latency was accepted by the owner); the cap is 56 GPU-hours (Amendment 4). Base and reference ran inside the final three-arm evaluation: **H1 holds on stratum A** (reference +8.5 pp, CI [+2.1, +14.9]); no difference on B |
-| Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)); **S3c**, GRPO initialised from the reference adapter on a 38-task band screened with the reference (Amendments 10 and 11), is running (attempt 3, started 2026-12-04 04:27Z); Pi + OpenCode joint routing and the OpenCode v2 rollout fix are merged, and the OpenCode screen and a joint S0 wait for a GPU window |
+| Training | S3 (19 steps, fresh LoRA) and S3b showed no measurable difference from base in the final evaluation ([report](swe-grpo-run1-final.md)). **S3c** (GRPO from the reference adapter, 38-task band) ran 15 steps and stopped on its duration rule; the dev gate said go (final 14/36 against the reference's 13/36, CI spanning 0). An **RFT baseline** (2 epochs on the reference's own solved band rollouts) was evaluated on stratum A (below). The stratum A evaluation was interrupted by a host outage (2026-12-04 09:54Z to 2026-12-07) and rerun; **final (282 trials per arm): s3c - reference +4.3 pp, CI [0.0, +8.5] on A and +6.3 pp, CI [+1.6, +12.7] on B; the primary test (at least +5 pp with a CI excluding 0) and the +20% cost guard are not met on A**; s3c - base is +16.0 pp. RFT - reference is -0.7 pp (not significant). OpenCode (48 tasks, one attempt each, file watcher off, 34 of 93 graded trials hit the 1,800 s cap): reference - base +4.2 pp, CI [-8.3, +16.7], not significant. The joint Pi + OpenCode run `joint-g1` stopped on its duration rule after 10 steps; its dev evaluation found no difference from the reference (below). The larger screen is frozen at a 50-task band; S3d was cancelled. See the 2026-12-09 to 2026-12-11 entry |
+| Base model | **Qwen4-35B-A3B** since 2026-12-11 (Amendment 13). Base on stratum A: 34.2% (Qwen3.8 base 28.4%, reference 40.1%), median 100 tool calls, 48% of trials use the whole 100-turn budget. Training screen (Pi, 3 attempts per task): stage 1 gives a 12-task band, stage 2 a 26-task band, 38 tasks together (Amendment 14 asks for 16). **S0 (3-step smoke run, fresh LoRA) passed its gate**. **`q4-r1` trained 24 of 24 steps on its fifth attempt (2026-12-16)** with **no improvement shown over Qwen4 base**: -0.7 pp on A, CI [-5.0, +3.9]; 0.0 on B; still about 100 tool calls per trial (below). **`q4-rft1`** (rejection-sampling fine-tuning on Qwen4's own short solved trajectories, Amendment 20): no improvement shown in solve rate (+2.1 pp on A, CI [-2.8, +7.1]), but **fewer calls shown**: tool calls per task -16.4% [-21.5, -11.5], median input tokens -45% on A; not "compact" by the pre-registered 20% rule; H3 supported on A (one repository, base not time-paired), not on B. **Under OpenCode** (48 tasks, time-paired with base): -8.3 pp, CI [-16.7, -2.1], harm shown on 4 tasks, H3 not supported (below) |
 
 ## Environment status (2026-12-02)
 
@@ -96,9 +97,221 @@ never committed.
 | #62 | `PI_MAX_OUTPUT_TOKENS`: one knob for the OpenEnv server's output cap and Pi's `maxTokens` | `0a06a37` |
 | #64 | OpenCode v2 rollouts in OpenEnv: file watcher off in the agent's environment (start-up hang), title and compaction off in training, a FATAL finding makes a rollout not ok | `a2c4e94` |
 | #65 | `screen_swe.py --purpose train`: training sampling and seam settings, `capture_refused` recorded | `d639e32` |
-| — | #59 and #60 (S0c gate record, Amendment 11) are open; #63 (an eval-side `maxTokens` option) was closed unmerged: the eval harness already sends 16384 by default | — |
+| #59 | S0c gate and band record for Amendment 10 (measured headroom) | `08c2f46` |
+| #60 | Amendment 11: S3c's three attempts, the evaluation settings (training and dev at 8192, stratum A at the harness default) and the headroom | `5ff7217` |
+| #66, #67 | Log updates: S3c start and OpenCode unblock; call-limit and oracle corrections | `432d869`, `c4319fa` |
+| #68 | `HarnessConfig.env` passed to the Harbor agent (secrets rejected); `opencode-v2-noweb-nowatch` config | `5f70f20` |
+| #69 | Amendment 12: joint runs, S3d, cap 120 GPU-hours | `27c2aae` |
+| #84 | Log: Qwen4 screen frozen, S0 gate passed | `a89c0d8` |
+| #85 | GPU memory peak logged per log interval | `7bf4b49` |
+| #86, #88, #89 | Amendment 15: the first Qwen4 training run `q4-r1`, and how it is started | `af2da1a`, `1639563`, `b00e453` |
+| #87 | Engine and OpenEnv stopped when a training run ends (`STOP_SERVICES=1`) | `813d52d` |
+| #90 | Qwen4 run limits and stop rules of Amendment 15 | `11f3b60` |
+| #91, #92 | Amendments 16 (a corrected v1 check) and 17 (attempt 3 unchanged) | `bd08b89`, `9cec7d5` |
+| #93 | Pi's automatic compaction off in the training seam | `47acca1` |
+| #94 | Amendment 18: two harness fixes, cap 145 GPU-hours | `30baacf` |
+| #95 | A rollout whose adapter a weight sync unloaded (404 on record) is `stale_adapter`, not "no verdict" | `5159a4b` |
+| #96 | Amendment 19: the reset cause, attempt 5 | `82293ae` |
+| #97, #98 | `q4-r1` logged; its evaluation logged | `ffb8dc5`, `8a6367f` |
+| #99 | Amendment 20: rejection-sampling fine-tuning of Qwen4 (`q4-rft1`), cap 160 GPU-hours | `afbbb83` |
+| #107 | `q4-rft1` logged | `797311b` |
+| #108, #109, #111 | RFT trainer, RFT data pipeline and its `--max-model-calls` option in the repo | `abb3fdf`, `dccb416`, `de64332` |
+| #110 | Amendment 21: `q4-rft2` (stopped, see the log) | `02daf4b` |
+| #112, #113 | `q4-rft2` stop logged, README status; Amendment 22: `q4-rft1` and Qwen4 base under OpenCode | `728ed71`, `b7f6cbf` |
+| — | #63 (an eval-side `maxTokens` option) was closed unmerged | — |
 
 ## Log
+
+### 2026-12-18: `q4-rft1` under OpenCode: harm shown on 4 tasks; H3 supported on Pi stratum A only
+
+**OpenCode (Amendment 22).** `q4-rft1` (the Pi-trained RFT adapter) and Qwen4 base ran at the same time on the same two engines: 48 frozen OpenCode tasks (all dask/dask), one attempt each, OpenCode 2.2.7 with the file watcher off, 1,800 s per trial. Both runs completed; no infra errors and no trials without a model call.
+
+| | Qwen4 base | `q4-rft1` | Difference [95% CI] | Better / worse / ties |
+|---|---|---|---|---|
+| Solved (48 tasks, paired, bootstrap 10,000) | 16 (33.3%) | 12 (25.0%) | **-8.3 pp [-16.7, -2.1]** | 0 / 4 / 44 |
+
+- By the pre-registered rule (upper bound below 0) this reads **harm shown**. The whole difference is 4 tasks won by base and none by the adapter; the exact sign test on them is p = 0.125, one attempt, one repository.
+- Per trial the adapter is cheaper (medians: tool calls 90 to 65, input tokens -26%, output tokens -31%; wall time about equal); both arms have 3 timeouts.
+- **H3 under OpenCode: not supported.** On the 12 tasks solved by both, no median falls with a CI excluding 0. Cost per solved task over all 48 has point estimates above 1 with intervals that include 1 (tokens ratio 1.54 [0.86, 2.85], tool calls 1.37 [0.90, 2.25]): the adapter's per-trial medians are lower, but its totals are higher (tokens about 252M against 218M, +15%; tool calls +3%; a heavy tail) and it solved 4 fewer tasks.
+- Endings inferred from token counts (OpenCode logs no explicit event): 5 to 6 trials per arm had a step input of 120,000 tokens or more (close to the engine's 131,072-token limit); none of them solved.
+- Data note: 16 result rows (5 base, 11 adapter) had null tool and model call counts although the trials ran; they were recounted from OpenCode's event log, whose tool-use counts equal the result rows exactly where both exist (model calls within 1). `agentlab analyze` skips such rows.
+- Confounds: the adapter was trained on Pi trajectories only (other system prompt, tools and context management); the LoRA path is slower; no repeat run, so no run-to-run noise was measured; the paired interval resolves about ±12 pp.
+
+**H3 on the existing Pi results (CPU only).** H3 from RESEARCH.md: on tasks solved by both arms, median tool calls or tokens fall with a CI excluding 0, and cost per solved task over all tasks does not rise. The operational details (per-task means, strict "does not rise") were written after the Pi solve rates were known.
+
+| Arm | Stratum | Solved by both | A median falls (CI < 0) | Cost per solved does not rise | H3 |
+|---|---|---|---|---|---|
+| `q4-rft1` | A | 51 | tool calls, input and output tokens | yes (tokens -27.8%, calls -20.9%) | supported (limits below) |
+| `q4-rft1` | B | 37 | none | yes (tokens -37.2%, calls -18.3%) | not supported |
+| `q4-r1` | A | 50 | none | no (calls +0.2%, strict reading) | not supported |
+| `q4-r1` | B | 37 | none | no | not supported |
+
+Limits of the stratum A reading: all 141 tasks are one repository (dask/dask); the base arm ran on other days and without the LoRA path; three metrics are read with "or", and the tool-call interval's upper bound is -1.0, close to 0.
+
+**Reading for the research questions.** For Qwen4, one Pi-trained adapter does not improve both harnesses (RQ1): on Pi no change in solve rate is shown and calls fall; under OpenCode it solves 4 fewer of 48 tasks and its cost per solved task is not lower. On Qwen3.8 a different adapter (the reference, not RFT) was +4.2 pp [-8.3, +16.7] under OpenCode; this is not the same method on two generations, so it says little about RQ4. Joint against merged training (RQ2) is not run on Qwen4.
+
+GPU time: about 3.3 GPU-hours (engines 1.64 h on 2 GPUs, smoke included). Total about 150.3 against the cap of 160. Reports: `rl/qwen4/Q4RFT1-OPENCODE-EVAL.md`, `rl/qwen4/H3-Q4.md`.
+
+### 2026-12-17: `q4-rft2` stopped; the work goes back to the cross-harness questions
+
+`q4-rft2` (Amendment 21: RFT on the 87 trajectories of 30 model calls or fewer, 3 epochs) passed its smoke and was stopped at 23:58Z after 4 of 33 steps, on the owner's decision. It has no `final/` adapter and is not evaluated; its output is kept as a stopped run. GPU time about 0.2 (smoke about 0.05, 10 minutes of training).
+
+Why: since the base model changed to Qwen4, every training run and evaluation used Pi only, and the work had turned into finding a cheaper Pi adapter. The project's questions are cross-harness (README: one adapter for Pi and OpenCode, joint against merged training, cost, and transfer to another model generation). The next steps are:
+- the H3 cost analysis of `q4-rft1` as defined in RESEARCH.md (tasks solved by both arms, and cost per solved task over all tasks) on the existing Pi results, CPU only;
+- `q4-rft1` and Qwen4 base under OpenCode, time-paired, to see whether a Pi-trained Qwen4 adapter transfers to the other harness (RQ1, RQ4), under a new amendment within the remaining budget.
+
+Before the repo trainer was used for `q4-rft2`, its GPU smoke on the `q4-rft1` data matched the experiment trainer's one-step result exactly (step-0 negative log-likelihood 0.23952442, gradient norm 0.1252). Total about 147.0 GPU-hours against the cap of 160.
+
+### 2026-12-17: `q4-rft1` (RFT on Qwen4): fewer calls shown, no change in solve rate shown
+
+`q4-rft1` is Amendment 20: supervised fine-tuning of a fresh LoRA on Qwen4's own solved Pi trajectories, chosen short first, after GRPO (`q4-r1`) showed no change. Everything below was fixed in Amendment 20 before any GPU work.
+
+- **Data.** `rft1`'s selection rule with the differences the amendment lists: 384 clean solved trajectories with transcripts (95 from Qwen4 base, 289 from `q4-r1` adapters), none on an evaluation or dev task; exact re-tokenisation with Qwen4's template (99.1% of turns exact on the prompt); at most 4 per task, fewest model calls first. **147 trajectories on 48 tasks** (start floor 100 / 30), median 27 model calls (Qwen4 base on A: 98). 74 trajectories failed re-tokenisation only because their last message was the step-limit notice, not a model turn; dropping that notice would have given 157 on 51 tasks, but the frozen rule was kept (those trajectories all ended at the 64-call limit).
+- **Training.** 2 epochs, 38 steps, learning rate 1e-4, one GPU, 1.8 hours, no stop rule near its limit (gradient norm at most 0.10). The smoke checked memory (peak 148 GB), a finite loss, the Qwen4 patch's own log line and dense attention, and a non-zero LoRA `B` after one step. The loss started at 0.175 (the model's own samples) and fell little (epoch means 0.185 and 0.176).
+- **Dev screen** (go/no-go, nothing selected): 12 of 36 solved against `qwen4-base-dev`'s 15 (no-go at 9 or fewer), median tool calls 52 against 59: go.
+
+**Primary (A, paired by task, bootstrap 10,000): `q4-rft1` - Qwen4 base = +2.1 pp, 95% CI [-2.8, +7.1]: no improvement shown.** Per-task rates 36.2% against 34.0% (trial rates 102/282 and 96/281); 22 tasks better, 17 worse, 102 tied.
+
+| Pair | Stratum | Difference | 95% CI |
+|---|---|---|---|
+| q4-rft1 - Qwen4 base | A | +2.1 pp | [-2.8, +7.1] |
+| q4-rft1 - Qwen4 base | B | +3.2 pp | [-4.8, +12.7] |
+| q4-rft1 - `q4-r1` (context) | A | +2.8 pp | [-1.8, +7.4] |
+| q4-rft1 - Qwen3.8 reference adapter (context) | A | -3.9 pp | [-9.2, +1.4] |
+| q4-rft1 - Qwen3.8 S3c final (context) | A | -8.2 pp | [-14.2, -2.5] |
+
+**Secondary, compactness (pre-registered in Amendment 20 (d)4), stratum A:**
+
+| | Qwen4 base | q4-rft1 | Change |
+|---|---|---|---|
+| Tool calls per task (mean of 2 attempts), paired | 83.5 | 69.8 | **-16.4%, CI [-21.5, -11.5]** |
+| Trials at the 100-call limit | 136 / 282 (48.2%) | 95 / 282 (33.7%) | -14.5 pp |
+| Median tool calls / model calls per trial | 100 / 98 | 72 / 66 | |
+| Median input tokens per trial | 2.39M | 1.31M | -45% |
+
+Reading: **"fewer calls shown"** (the upper bound is below 0), **not "compact"** (the rule asks for a fall of at least 20% and a 100-call share of 38% or less; the second holds, the first does not). The solve-rate lower bound (-2.8 pp) is above the -5 pp trade-off line, so the fall in calls did not come at a shown cost in solve rate. On B, input tokens -24% and tool calls -8%. Latency rose (A median 233 s against 176 s), probably the LoRA serving path (single-stream speed in the smoke: 100 against 175 tokens/s), a confound of the serving setup.
+
+Confounds for every table here: the base arm ran on 2026-12-11 and was not repeated, so it is paired by task only and no run-to-run noise was measured; base A was partly resumed after a host outage; the base engine served no LoRA; the adapter was trained on 32,768-token, 64-call trajectories at T 1.0 and is evaluated at 131,072 tokens, 100 calls and T 0.8; it covers part of the model's modules and was trained with the dense-attention approximation; there is no control run, so the fall in calls cannot be attributed to the short-first selection rather than to more Pi-specific exposure.
+
+What this says:
+- This is the first Qwen4 adapter for which the pre-registered "fewer calls" test is met: on A, 16.4% fewer tool calls per task, trials ending on the call limit from 48.2% to 33.7% (14.5 pp, 30% fewer), and 45% fewer median input tokens, with no change shown in solve rate (interval -2.8 to +7.1 pp). The same test on `q4-r1` gives -2.5%, CI [-7.3, +2.6] (fewer calls not shown), although its median input tokens on A were 11% lower than base's.
+- It is still far from the Qwen3.8 reference's 14 tool calls, and it does not beat the Qwen3.8 reference or S3c final on solve rate; the best adapter in the project remains Qwen3.8 S3c final (44.3% on A).
+- The training loss moved little, consistent with data the model already assigns high likelihood to; whether more epochs, a higher learning rate or a stricter length cut would push calls further is not tested and needs a new amendment.
+
+GPU-hours: smoke 0.05, training 1.8, dev screen about 0.6, A/B about 8.4: about 10.9; total about 146.7 against the cap of 160 (Amendment 20 (e)).
+
+### 2026-12-16: `q4-r1` evaluated: no improvement shown over Qwen4 base
+
+The final adapter of `q4-r1` (24 steps, sha1 `1f3b5c45…bfc5`) was evaluated as in Amendment 15 (e): stratum A (141 tasks x 2) and B (63 x 1), Pi, the settings of `qwen4-base-final`, served as a LoRA module; the adapter was checked to change the output before any trial. Run `q4r1-final` (directory `q4r1-eval`; engines 10:47Z to about 15:15Z on two GPUs, about 9 GPU-hours), 345 trials, all graded, no infrastructure error.
+
+**Primary (A, paired by task, bootstrap 10,000): q4r1 - Qwen4 base = -0.7 pp, 95% CI [-5.0, +3.9]: no improvement shown.** Per-task rates 33.3% against 34.0% (trial rates 94/282 = 33.3% and 96/281 = 34.2%); 14 tasks better, 17 worse, 110 tied.
+
+| Pair | Stratum | Difference | 95% CI |
+|---|---|---|---|
+| q4r1 - Qwen4 base | A | -0.7 pp | [-5.0, +3.9] |
+| q4r1 - Qwen4 base | B | +0.0 pp | [-7.9, +7.9] |
+| q4r1 - Qwen3.8 reference adapter (context) | A | -6.7 pp | [-12.4, -1.1] |
+| q4r1 - Qwen3.8 S3c final (context) | A | -11.0 pp | [-17.0, -5.3] |
+
+Confounds for every table here: the base arm ran on 2026-12-11 and was not repeated, so it is paired by task only and no run-to-run noise was measured; base A was partly resumed after a host outage; the base engine served no LoRA; the adapter was trained at 32,768 tokens, 64 calls and T 1.0 and is evaluated at 131,072 tokens, 100 calls and T 0.8; the adapter covers only part of the model's modules (attention, linear-attention projections and shared experts).
+
+Cost against Qwen4 base (medians per trial; the arms ran at different times, the adapter on a LoRA engine):
+
+| | A: q4r1 / base | B: q4r1 / base |
+|---|---|---|
+| Model calls | 86 / 98 | 28 / 24 |
+| Tool calls | 98 / 100 | 30 / 24 |
+| Input tokens | 2.13M / 2.39M | 225k / 157k |
+| Latency (s) | 262 / 176 | 73 / 46 |
+
+What this says:
+- 24 steps of GRPO from a fresh LoRA showed no change in Qwen4's solve rate (on A a gain of 5 pp or more is excluded; B's interval is about ±8 pp), and did not make it compact: the median trial on A still uses about 100 tool calls (the Qwen3.8 reference uses 14), and 45% of A trials still reach the 100-call limit (base 48%). Model calls and input tokens on A fell by 11 to 12%, but on B input tokens (+43%) and tool calls (+25%) rose by more than 20% (the cost guard of Amendment 15 (e) calls that out; model calls +17%), and latency rose on both, part of which is LoRA serving; no cost gain is claimed.
+- The number of calls did not fall in 24 steps; why is not tested, nor whether more steps, a reward for length, or a start from imitation would change it.
+- The best adapter in this project remains the Qwen3.8 S3c final (44.3% on A).
+- What `q4-r1` did deliver is a training path for Qwen4 that runs 24 steps without an infrastructure stop, after the four defects of the entry below were fixed.
+
+Total about 136 GPU-hours against the cap of 145. Amendment 18 (e) names RFT as the next method if GRPO is not pursued; nothing further is started without the owner.
+
+### 2026-12-14 to 2026-12-16: `q4-r1`, the first full Qwen4 training run, after four stopped attempts
+
+`q4-r1` is GRPO on Qwen4 base with a fresh LoRA (rank 32), Pi only, the 38-task band, 24 steps of two groups of 8 rollouts, learning rate 1e-5, 64 model calls and 32,768 tokens per rollout (Amendment 15). It took five attempts; every failed one is kept with its output and logs.
+
+| Attempt | Steps | Stopped by | Cause | Fixed by |
+|---|---|---|---|---|
+| 1 | 0 | the v1 logprob check | the check measured engine noise: prompt log-probabilities beyond 2,048 tokens are not reproducible between identical requests | Amendment 16: a check on 2,000-token prefixes and on sampled tokens |
+| 2 | 11 | no verdict, 13 of 50 | 10 `no_turns` (connection resets) and 6 rollouts refused after Pi compacted its context | (resets misread as load, Amendment 17) |
+| 3 | 6 | no verdict, 11 of 50 | 3 compaction; 8 rollouts whose adapter a weight sync unloaded (404) | Amendment 18: compaction off in training (#93); such rollouts recorded as `stale_adapter` (#95) |
+| 4 | 14 | no verdict, 14 of 50 | 14 `no_turns`: stale Docker drop rules in the host firewall for the subnets reached after about 100 rollouts | Amendment 19: the rules removed on the owner's approval, a launch check, a probe that passed on all 4,096 training subnets (Amendment 19 (c) asked for 1,024) |
+| 5 | **24 of 24** | — | — | — |
+
+Attempt 5 (`out/q4-r1`, code `82293ae`, 2026-12-16 08:33Z to 10:46Z): 248 rollouts, 235 graded, 5 `stale_adapter`, 8 closed, **0 without a verdict**; no gate came near its limit (sampling log-probability difference 0.024 to 0.043 against 0.181, importance ratio at most 18.7 against 100, gradient norm at most 0.26). Final adapter sha1 `1f3b5c45…bfc5`. The step-11, step-6 and step-14 adapters of attempts 2 to 4 are kept and not evaluated.
+
+What was learned about the harness, beyond this run:
+- The capture check refuses a rollout in which Pi compacts its context; training now runs Pi without compaction (a rollout that outgrows the context ends as `context_limit` and is graded; checked on 16 rollouts, 12 of them past 24,000 tokens).
+- TRL unloads adapter `v{N-2}` when it loads `v{N}`; a rollout that spans two close weight syncs loses its adapter. It is stale by rule and dropped anyway, so it is no longer counted as an infrastructure failure, but only with the engine's 404 on record.
+- The resets that stopped attempt 4 were not load: a dropped connection between the sandbox's egress sidecar and its inference forwarder on subnets that still had leftover per-address drop rules. Reproduced with plain Docker, no GPU. How the rules were left behind is not known. The resets of attempt 2 and those the evaluation runner had rerun as infrastructure errors in the base evaluation look the same (their subnets were not checked).
+- Two diagnoses in this period were wrong at first and were corrected in the plan: "all attempt 3 failures were compaction" (8 of 11 were the unloaded adapter) and "the resets are load or timing".
+
+Cost: about 126.9 GPU-hours spent by the end of attempt 5 against a cap of 145 (Amendment 18 (f)); the evaluation of the final adapter (stratum A 141 x 2, stratum B 63 x 1, against `qwen4-base-final`, Amendment 15 (e)) started at 10:50Z (run `q4r1-final`) and added about 8.9. Its result is in the entry above.
+
+### 2026-12-14: Qwen4 training screen frozen; S0 passed its gate (Amendment 14)
+
+The screen and S0 ran on 2026-12-11 and were recorded on 2026-12-14.
+
+Screen: stage 2 (50 tasks, 3 attempts each, 150 graded rows, no infra errors) found 26 tasks with a solve count of 1 or 2 out of 3 (distribution of solved attempts 0/1/2/3 over tasks: 9/11/15/15). Union with the stage 1 band (12 tasks): **38 tasks**. Band hashes (sha256) `8685b91c…4f83` (stage 1), `c5d494ea…d7f2` (stage 2); union index `78847c48…3067cc`.
+
+S0 (`s0-qwen4`, 3 steps, Pi only, 32,768 context, gradient accumulation 2, fresh LoRA with B = 0, rank 32): **gate PASS**, no trigger line. Gate limits were rebased on the measured engine floor F = 0.0905 (standard error 0.0121 from 8 prompts, may overestimate; limit 2F = 0.181, trigger 1.5F = 0.136, importance ratio at most 100). The run would also have passed at the original F = 0.07 (mean over steps 0.0363 against a trigger of 0.105), so the rebase does not decide the outcome.
+
+| Step | `sampling_logp_difference/mean` | importance ratio max | loss | grad norm | trainer `step_s` |
+|---|---|---|---|---|---|
+| 1 | 0.033 | 4.9 | 0.049 | 0.079 | 62.7 s |
+| 2 | 0.039 | 14.3 | 0.037 | 0.083 | 20.1 s |
+| 3 | 0.037 | 3.8 | -0.007 | 0.108 | 11.0 s |
+
+The trainer `step_s` excludes waiting for rollouts: `perf/step_s` was 239.6 s and 179.6 s for steps 2 and 3, of which 219 s and 164 s were rollout wait.
+
+What this shows: the Qwen4 trainer (layer-type rewrite, tree convolution, FP8 dequantised load, gradient checkpointing with LoRA) runs three steps mechanically with finite loss; vLLM accepted the dotted `target_modules` and loaded the adapter versions v1 to v4 at runtime; the adapter B norm grew from 0.0704 to 0.0889. Peak GPU memory was about 146 GB in two-minute `amd-smi` samples (no OOM; rows up to 30.6k tokens).
+
+What it does not show, and what is open:
+- **No trained-model quality.** Three steps on one fresh adapter say nothing about solve rate. Qwen4 base is 34.2% on stratum A against 40.1% for the Qwen3.8 reference adapter; whether a LoRA trained from scratch can learn the compact behaviour (base median 100 tool calls, capped at the call limit; the 40.1% and 34.2% are different models, not time-matched) is the open question.
+- Not done: the logprob comparison of adapter v1 against base and v2 against v1 on fixed prompts; `max_memory_allocated` was not logged (the 146 GB figure includes the allocator cache); the A matrices did not change at three decimals (norm 51.644 at both checkpoints), so gradient flow into A is not shown; the routed experts and MTP are not adapted.
+- The FP8 weight load took 14 min 26 s (plan: about 1 min), so every real run needs about 15 minutes of start-up unless a BF16 copy is written.
+- Eight rollouts ended with "rollout produced no capture" 14 s after training stopped. They were dispatched for a step that never ran and are a shutdown artifact: their rows have status `closed`, which the stop-rule ledger does not count (the 24 completed rollouts had 0 verifier failures and 0 without verdict). Only a raw count over the last 32 rows of `rollouts.jsonl` would read 25% without verdict, so analysis of a run must leave `closed` rows out.
+- Cost: S0 used about 1 GPU-hour; the training engine then sat idle for about 58 hours after the run ended because the run-end event was not acted on, and a screening engine sat idle for about 90 minutes. Real runs need an owner who acts on the run-end event.
+
+Next: Amendment 15 (a Qwen4 training run with its own budget and stop rules) before any real run; none has started.
+
+### 2026-12-11: Qwen4 base measured on stratum A and B; training screen for Qwen4
+
+- **Qwen4-35B-A3B base, no adapter** (stratum A 141 tasks x 2, B 63 x 1; the settings of the Qwen3.8 final evaluation: T=0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, Pi 1,800 s and 100 turns; one run, nothing tuned; 282 of 282 A trials and 63 of 63 B trials have a verdict, 0 infrastructure errors after the merge of the interrupted run and two reruns by `merge_qwen4.py`, the rule of `merge_resumed.py` carried over: a graded row is never replaced; A has 1 verifier error, so 281 of 282 are graded):
+  - **A: 96 of 281 graded solved, 34.2% (Wilson 95% [28.9, 39.9]); B: 40 of 63, 63.5% [51.1, 74.3].** The 15/36 (41.7%) of the 36-task dev run was measured with other settings (T=1.0, 64 calls, 65,536 context, 36 tasks) and is not comparable with A; it is not a failed replication.
+  - Against the Qwen3.8 arms (different model and time, not time-paired): Qwen4 - Qwen3.8 base +5.7 pp on A (CI [+0.7, +10.6]); Qwen4 - reference -6.0 pp (CI [-11.0, -1.1]); Qwen4 - s3c-final -10.3 pp (CI [-15.2, -5.3]). On B the differences are within noise.
+  - **Cost, medians on A:** 2.39M input tokens, 100 tool calls (capped by the turn limit), 176 s per trial, against 132k, 14 and 65 s for the reference and 1.52M, 83 and 208 s for Qwen3.8 base. 136 of 282 A trials (48%) used the whole 100-turn budget (25 of them solved), as Qwen3.8 base did (43%); the reference and s3c-final did so in 1%.
+  - Reading: in cost, Qwen4 base resembles Qwen3.8 base (about half of the trials use the whole turn budget); in solve rate it lies between Qwen3.8 base (higher, CI excludes 0) and the reference (lower). On Qwen3.8 the reference adapter added 11.7 pp and cut median tool calls from 83 to 14. Whether LoRA training can do the same on Qwen4 is the open question; no Qwen4 adapter exists yet.
+- **Qwen4 training screen** (Amendment 14): the 38-task Pi band screened with the Qwen4 base through the training seam, 3 attempts each, gave solved counts 0/1/2/3 of 11/6/6/15 tasks: a band of 12, below the floor of 16, so the 50-task larger band is screened next. The first screen attempt failed on a missing engine flag for exact token capture (114 infrastructure errors of 0.4 to 1.4 s each, no result; the rows are kept as the attempt-1 file next to the rerun), and was rerun.
+- **Trainer:** pull requests 76 and 79 add Qwen4 support and the model-dependent S0 gate; the dense-attention approximation was measured against the engine's own prefill and decode (Amendment 13). S0 has not run.
+
+### 2026-12-09 to 2026-12-11: stratum A final result, joint Pi + OpenCode run, larger band; model change decided
+
+- **Stratum A, final** (141 tasks x 2 attempts, 282 trials per arm; B 63 x 1; the interrupted base and s3c arms were resumed, the merge rule is in `merge_resumed.py`, raw files untouched; 0 infrastructure errors after the merge):
+  - **s3c - reference:** A +4.3 pp (44.3% vs 40.1%), CI [0.0, +8.5], better/worse/tie 22/11/108, sign p = 0.080; B +6.3 pp, CI [+1.6, +12.7], 4/0/59. The pre-set primary test (at least +5 pp with a CI excluding 0) is **not met** on A. The s3c trials in the resumed runs are not time-paired with reference.
+  - **Cost guard** (median input tokens, wall time and tool calls within +20% of reference): **failed on A** (+31%, +35%, +29%); met on B (+3%, -11%, 0%).
+  - **s3c - base:** A +16.0 pp, CI [+9.9, +22.3]. **reference - base:** +11.7 pp. **RFT - reference:** -0.7 pp, CI [-6.0, +4.6]; **RFT - s3c:** -5.0 pp, CI [-9.9, -0.4], i.e. s3c is higher (the RFT arm ran late and is descriptive).
+- **OpenCode evaluation** (48 frozen tasks, single attempt, file watcher off, 34 of 93 graded trials hit the 1,800 s cap): base 25.0% (12/48), reference 29.2% (14/48); +4.2 pp, CI [-8.3, +16.7], not significant. Reference used 0.57M median input tokens against 1.87M and 32 tool calls against 68.
+- **Joint Pi + OpenCode run:** S0 passed (3 steps, logp gap 0.008 to 0.019, IS max 6.6). The longer run `joint-g1` stopped itself after 10 steps on the Pi duration rule (median rollout time 631 s over the last 24, limit half of 1200 s), using 4.9 of 8 GPU-hours. Training-time rollouts (not an evaluation): Pi 73/132 solved, OpenCode 48/69. Risks: 35% of OpenCode rollouts ended on the 65,536-token context limit; steps 2, 4 and 9 had almost no valid samples; 77 stale samples dropped. Stability gates held (logp gap 0.010 to 0.015, IS max 7.9). **Pi dev evaluation of the final adapter** (36 frozen dev tasks, one attempt each, run at the same time on two engines): reference 14/36 (38.9%, Wilson 95% [24.8%, 55.1%]), joint-g1-final 14/36; paired difference 0.0 pp, bootstrap CI [-13.9, +13.9], better/worse/tie 4/4/28, sign p = 1.0. No measurable effect of the 10 joint steps on Pi; with 36 tasks the CI is wide (±13.9 pp), so only large differences are excluded. The reference scored 13/36 in the earlier dev gate and 14/36 here (single samples at different times; one task is within noise). The median wall time was longer (229 s against 136 s), while p90 and max were lower (583 s and 976 s against 626 s and 1,228 s). The OpenCode dev check was not run. Per-trial token and tool-call counts were not recorded by the screener, so no cost comparison exists for this run.
+- **Larger screen:** 227 tasks passed oracle and nop (34 mypy tasks left out), 3 attempts each by the reference; the frozen band has 50 tasks (27 SWE-Gym, 23 SWE-smith-py). Solves out of 3 (0/1/2/3): SWE-Gym 64/9/18/23, SWE-smith-py 43/9/14/47. S3d was cancelled.
+- **Decision:** the base model will change to Qwen4-35B-A3B (Apache-2.0). Adapters trained on Qwen3.8-27B do not carry over; the pipeline, task sets, dev set and analysis do. Next: serving test, base score on the same 36 dev tasks, then a budget request.
+
+### 2026-12-04 to 2026-12-08: S3c result, dev gate, RFT, GPU-time ledger; stratum A interrupted by a host outage
+
+- **S3c** (attempt 3, code `6392757`, init adapter sha1 `322ca5a5`; `rl/grpo-swe/out/s3c`): 04:27 to 07:25Z, 15 optimiser steps, then the duration stop (median agent time of the last 24 rollouts 611 s, above 600 s). This is an evaluated stop class, so `final/` (identical to checkpoint 15) is the primary arm. Stability: loss finite, logp gap 0.011 to 0.017 (gate 0.02), IS max 1.6 to 3.6, grad norm 0.056 to 0.152, 10 to 45 samples and 1 to 6 groups a step. 440 rollouts: 411 graded, 15 without a verdict (3.6%, against 12% in attempt 2 before `PI_MAX_OUTPUT_TOKENS`), 235 solved (57%). The training solve rate shows no trend (by fifths 0.60, 0.61, 0.57, 0.51, 0.57). The weights moved: the B matrices are 8.6% from the init at step 4 and 17% at step 15. The window median wall swung between 77 and 689 s over the run, so the stop reflects the task mix of the last groups (5 of the last 24 rollouts hit the 1,240 s timeout).
+- **Dev gate** (36 frozen SWE-Gym tasks outside the pool and strata, all arms at the same time on two engines, 216 rollouts, all graded): base 7, reference 13, s3c step 4 11, step 8 16, step 12 12, final 14. final − reference = +2.8 pp (CI −13.9 to +22.2, 6 wins / 5 losses); final − step 4 = +8.3 pp. Both pre-registered conditions hold, so **go** to stratum A. Read plainly: not worse than the reference, no clear gain, and the checkpoint curve is not monotone. The one clear difference is reference − base = +16.7 pp (CI +5.6 to +30.6), which agrees with the final evaluation.
+- **Where S3c's GPU time went** (`analysis/s3c-gpu-time.md`, `analysis/s3c-token-ledger.md`, `token_ledger.py`): trainer busy 24%, waiting for rollouts 75%; engine generating 96%. Of 4.78M generated completion tokens, on one exact base: 37.1% in the loss, 7.8% in consumed samples but outside the loss, 19.9% stale drops, 14.4% zero-std groups, 4.2% closed or unverified, and 16.6% queued, unscored or in flight at the stop. An earlier estimate of 62% "trained" mixed these last lines in and is withdrawn. Agent-side token counts match the engine's (96.3%, with the rest in flight at the stop). The largest levers are the stale drops and the zero-std groups.
+- **RFT baseline** (`rl/rft/out/rft1`, run `rft1-20261204T0719Z`, frozen `rft_plan.md`): 2 epochs, 42 steps, from the reference adapter on the reference's own solved band rollouts; 1.84 GPU-hours; epoch losses 0.538 then 0.506; peak 98.5 GB. A first attempt failed in data preparation (a trained span ran one token past its sequence) and is kept. **Not evaluated yet.**
+- **Stratum A** (base, reference, s3c-final, the final run's setup, harness default output limit) started at 08:41Z and was **interrupted at 09:54Z**, when the host went down. It came back on 2026-12-07; the cause is not known to us. About half of each arm had finished. These partial results are biased toward fast tasks, so they are not reported as a result. Amendment 10 allows one stratum A run, and this run did not finish, so it is rerun in full, with the partial run kept aside.
+- **Load incident:** in the hour before the outage, the host load reached 700 to 880 three times. The cause was oracle/nop verifier containers of the larger screen: each mypy test run forks a worker per host CPU. Those runs were paused, then terminated. From now on, verifier checks run one container at a time.
+- **Not run yet:** the OpenCode evaluation of base and reference (48 frozen stratum A tasks; 24 of their images built), the larger reference screen (269 tasks pass the leak gates; oracle/nop partial), S3d, the joint S0 and the joint GRPO run.
+- **Next, in order:** rerun stratum A (base, reference, s3c-final), with the RFT dev arm alongside and rft-final added on dev ≥ reference; the OpenCode evaluation; the screen, then S3d (Amendment 12); then the joint S0 and a short joint GRPO run.
 
 ### 2026-12-04: S3c from the reference adapter; OpenCode rollouts unblocked
 
