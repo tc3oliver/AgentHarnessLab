@@ -141,10 +141,10 @@ publishing traces. Mitigations are limited to hiding the tests and pinning a rec
 ## Controls
 
 Run from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle and nop, 3 attempts and
-1 attempt; run directories `fwdev-runs/spec-oracle` and `fwdev-runs/spec-nop` under the experiments output root),
+1 attempt; run directories `fwdev-runs/spec-oracle-b` and `fwdev-runs/spec-nop-b` under the experiments output root),
 the container controls with `tools/check_task.sh`. The rows from "Oracle with only the 13 visible tests" on were measured
 with the first version of the verifier (before the shared helpers); they test the task design, not the sandbox. Pinned task hash (all profiles)
-`sha256:11ccc206ab4d7a7fea6143d8109a27d16aabd5781d4a778eb348c8599ba1202a`.
+`sha256:8604e30dbae4ccc91ebf3f93b66310f179f9e8f2e36b7a3007fdaefbbe084c78`.
 
 | Control | Result |
 |---|---|

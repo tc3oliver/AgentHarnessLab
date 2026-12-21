@@ -114,10 +114,10 @@ functions of one family have the same shape (49 of the 286 pool functions have a
 may copy the pattern of a neighbour; that is part of the task and is not removed. The F2P of a medium task is large
 (median 53 cases): the removed functions are shared by many tests.
 
-## Controls run (clean tree c58a10a, Harbor 0.27.0)
+## Controls run (clean tree 85accc1, Harbor 0.27.0)
 
-Quick (21 tasks): oracle 21 of 21 solved in each of 3 runs, nop 0 of 21 (run directories `fwdev-runs/synth-oracle` and
-`fwdev-runs/synth-nop` of the lab's experiment store, manifests `completed`, `dirty` false, not committed). Container controls
+Quick (21 tasks): oracle 21 of 21 solved in each of 3 runs, nop 0 of 21 (run directories `fwdev-runs/synth-oracle-b` and
+`fwdev-runs/synth-nop-b` of the lab's experiment store, manifests `completed`, `dirty` false, not committed). Container controls
 (`tools/check_task.sh`, task `synth-libpldm-easy-03d3ca77`): oracle 1.0, `restore` 1.0, nop, `tamper`, `symlinkbuild`,
 `daemon`, `plant`, `swapbin`, `objects`, `plan`, `latedaemon` and `setuid` 0.0. Earlier, with the first version of the verifier:
 all 76 tasks oracle 1.0 and nop 0.0 in Docker, `restore` 1.0 and `tamper` 0.0 for the quick tasks. Two independent clones of
