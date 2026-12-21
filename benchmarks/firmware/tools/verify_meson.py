@@ -240,8 +240,9 @@ def main() -> None:
     # From here on nothing the build user runs can add or replace a file in build/ (a library found through
     # $ORIGIN/.., an object, a test binary): root-owned and read-only, meson-logs/ included.
     try:
+        protected.wipe_scratch()  # nothing the build left in /tmp, /var/tmp or /dev/shm reaches a test
         meson_audit.lock_tree(app / "build")
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
     # The pass-to-pass tests are run by the verifier itself, one by one, as the separate unprivileged test
     # user (not by `meson test` as the build user): no file written by test code is a verdict.
@@ -265,7 +266,9 @@ def main() -> None:
             ):
                 why = [f"{exe} changed after it was audited"]
             if not why:
-                why, _ = meson_audit.library_problems(exe, app, build_libs, run_build)
+                why, _ = meson_audit.library_problems(
+                    exe, app, build_libs, run_build, (entry.get("env") or {}).get("LD_LIBRARY_PATH")
+                )
         elif meson_audit.is_test_path(meson_audit.relpath(exe, app), test_re):
             why = []  # a script from the pristine test files
         else:
@@ -277,6 +280,8 @@ def main() -> None:
             continue
         try:
             ok, note = protected.run_meson_test(entry, deadline - time.monotonic())
+        except protected.Tampered as exc:
+            finish(0.0, "tampered", step="test run", error=str(exc))
         except RuntimeError as exc:
             finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
         suites[key] = "OK" if ok else "FAIL"
@@ -314,9 +319,12 @@ def main() -> None:
             status, tail = protected.run_tester(
                 [output, f"--gtest_filter={case}", f"--gtest_output=xml:{report}"], timeout=300
             )
+        except protected.Tampered as exc:
+            finish(0.0, "tampered", step="test run", error=str(exc))
         except RuntimeError as exc:
             finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
-        xml_ok = report.is_file() and gtest_xml_passed(report.read_text(), case)
+        xml_text = protected.read_capped(report)  # None: missing, not a plain file or over the size cap
+        xml_ok = xml_text is not None and gtest_xml_passed(xml_text, case)
         if status != 0 or "[  PASSED  ] 1 test" not in tail or not xml_ok:
             f2p_bad.append(spec)
             details.setdefault("f2p_output", {})[spec] = f"xml_ok={xml_ok} exit={status} " + tail[-600:]

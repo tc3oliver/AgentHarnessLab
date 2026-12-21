@@ -236,6 +236,7 @@ for exe in to_relink:  # right before the run: nothing changed since the audit, 
     if again:
         untrusted.setdefault(exe, []).extend(again)
 
+
 def trusted(name: str) -> bool:
     """A test counts only if its executable was audited clean (a test that is not a built executable is one of
     the restored test files)."""
@@ -266,9 +267,13 @@ for test, gcases in sorted(grouped.items()):
         if names:
             cmd = [str(c) for c in entry.get("cmd") or []]
             raw_env = entry.get("env")
-            env = {k: v for k, v in raw_env.items() if isinstance(v, str)} if isinstance(raw_env, dict) else {}
+            env = (
+                {k: v for k, v in raw_env.items() if isinstance(v, str)} if isinstance(raw_env, dict) else {}
+            )
             status, tail = protected.run_tester(
-                [*cmd, "--gtest_filter=" + ":".join(names)], env, int(max(1, min(600, deadline - time.monotonic())))
+                [*cmd, "--gtest_filter=" + ":".join(names)],
+                env,
+                int(max(1, min(600, deadline - time.monotonic()))),
             )
             ok = status == 0 and re.search(rf"\[  PASSED  \] {len(names)} tests?\.", tail) is not None
         else:

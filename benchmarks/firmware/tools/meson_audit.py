@@ -510,13 +510,15 @@ def loader() -> str:
 
 
 def library_problems(
-    output: str, app: Path, build_libs: set[str], run_user: Run
+    output: str, app: Path, build_libs: set[str], run_user: Run, library_path: str | None = None
 ) -> tuple[list[str], dict[str, str]]:
     """Resolve every library the executable needs under a cleared environment (as the build user): gtest and
     gmock must come from /usr, any other library under the build dir must be an audited library target.
+    `library_path`: the LD_LIBRARY_PATH the executable will run with (same value, so both resolve alike).
     Returns (problems, sha of each build library it uses) so they can be rechecked right before the run."""
     build = (app / "build").resolve()
-    proc = run_user([loader(), "--list", output], 120)
+    prefix = ["--library-path", library_path] if library_path else []
+    proc = run_user([loader(), *prefix, "--list", output], 120)
     if proc.returncode != 0:
         return [f"cannot list the libraries of {relpath(output, build)}"], {}
     problems: list[str] = []

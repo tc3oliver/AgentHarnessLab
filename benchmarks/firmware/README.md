@@ -120,7 +120,7 @@ string). The verdict is the exit status the verifier reads from its own child, a
 file it opened, so no log, report or file that test code, a library linked into it or a daemon it leaves behind
 can write is read as a result (F2P of the meson stacks also reads a gtest XML report from the fresh
 `/home/fwtest`, but only together with exit status 0 and the pass line); everything left running is killed
-after each test. Tests run in a fresh `/home/fwtest` as their working directory, because some tests create scratch
+after each test. `/tmp`, `/var/tmp` and `/dev/shm` are emptied after the build and before every test, so nothing an earlier step or test left there reaches a later one. A test environment (from `meson introspect`) that sets `LD_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `HOSTALIASES`, `BASH_ENV` or `ENV` gives reward 0.0 with stage `tampered`; the one accepted exception is meson's own `LD_LIBRARY_PATH` when every entry is inside the (read-only) build directory, and the library audit resolves with that same value. A file the verifier reads from the test user's home (the gtest XML report) is read only if it is a plain file of at most 1 MiB. Tests run in a fresh `/home/fwtest` as their working directory, because some tests create scratch
 directories in the current directory. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after

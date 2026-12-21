@@ -449,10 +449,68 @@ def build_command(cmd: str) -> str:
     )
 
 
+FORBIDDEN_ENV = frozenset({"GCONV_PATH", "LOCPATH", "NLSPATH", "HOSTALIASES", "BASH_ENV", "ENV"})
+SCRATCH_DIRS = ("/tmp", "/var/tmp", "/dev/shm")  # noqa: S108
+REPORT_CAP = 1 << 20  # bytes the verifier will read from a file the test user could write
+
+
+class Tampered(Exception):
+    """The build or test environment contains something that can redirect code loading: result 0.0."""
+
+
+BUILD_ROOT = Path("/app/build")
+
+
+def forbidden_env(env: dict[str, str] | None, build: Path = BUILD_ROOT) -> list[str]:
+    """Names in `env` that change what the loader, libc or shells load (LD_*, GCONV_PATH, BASH_ENV, ...).
+    The one exception: meson sets LD_LIBRARY_PATH to the build directory for every test of a project with a
+    shared library; that is fine if each entry is a real path inside `build` (root-owned and read-only by
+    then), and the library audit resolves with that very value."""
+    bad = []
+    for key, value in (env or {}).items():
+        if key == "LD_LIBRARY_PATH":
+            entries = value.split(":")
+            if all(e and Path(e).resolve().is_relative_to(build.resolve()) for e in entries):
+                continue
+        elif not (key.startswith("LD_") or key in FORBIDDEN_ENV):
+            continue
+        bad.append(key)
+    return sorted(bad)
+
+
+def wipe_scratch() -> None:
+    """Empty /tmp, /var/tmp and /dev/shm (mode 1777, root-owned): nothing an earlier build step or test left
+    there reaches a later test. RuntimeError if that fails."""
+    for d in SCRATCH_DIRS:
+        for cmd in (
+            ["find", d, "-mindepth", "1", "-delete"],
+            ["chown", "root:root", d],
+            ["chmod", "1777", d],
+        ):
+            if subprocess.run(cmd, capture_output=True, check=False).returncode != 0:
+                raise RuntimeError(f"cannot clean {d}")
+
+
+def read_capped(path: Path, cap: int = REPORT_CAP) -> str | None:
+    """Text of a regular file the test user could write, or None if it is missing, not a regular file (a
+    symlink, a FIFO), or larger than `cap` bytes."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        st = os.fstat(handle.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > cap:
+            return None
+        return handle.read(cap + 1).decode(errors="replace")
+
+
 def tester_command(argv: list[str], extra_env: dict[str, str] | None = None) -> list[str]:
     """`argv` as the unprivileged test user: no new privileges, no capabilities, a cleared environment, a
     private D-Bus session bus, and /home/fwtest (fresh, its own) as the working directory. An argument
     vector all the way: nothing from the build is ever parsed by a shell."""
+    if bad := forbidden_env(extra_env):
+        raise Tampered(f"test environment sets {bad}")
     env = {"PATH": BUILD_PATH, "HOME": f"/home/{TEST_USER}", "LC_ALL": "C.UTF-8"}
     env.update({k: v for k, v in (extra_env or {}).items() if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)})
     script = 'cd "$1" && shift && DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$@"'
@@ -471,8 +529,11 @@ def run_tester(
     its output). The verdict is the status the verifier itself reads from its own child, and the output goes
     to an anonymous file the verifier opened: nothing the test, a library in it or a daemon it leaves
     behind can write is read as a result. Everything left running is killed afterwards (RuntimeError if
-    that fails). 124 means the time limit was exceeded."""
+    that fails; Tampered if the environment sets a loader variable). 124 means the time limit was exceeded."""
+    if bad := forbidden_env(extra_env):
+        raise Tampered(f"test environment sets {bad}")
     home = f"/home/{TEST_USER}"
+    wipe_scratch()
     for cmd in (
         ["rm", "-rf", home],
         ["mkdir", "-m", "700", home],

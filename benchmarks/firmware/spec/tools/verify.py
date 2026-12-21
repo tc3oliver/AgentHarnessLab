@@ -234,6 +234,7 @@ for exe in to_relink:  # right before the run: nothing changed since the audit, 
     if again:
         untrusted.setdefault(exe, []).extend(again)
 
+
 def trusted(name: str) -> bool:
     """A suite counts only if its test executable was audited clean (a test that is not a built executable is
     one of the restored test files)."""
