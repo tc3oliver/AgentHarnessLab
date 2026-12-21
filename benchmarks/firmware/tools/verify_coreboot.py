@@ -6,6 +6,8 @@ verdicts are read from the XML report cmocka writes, never from stdout. Details 
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -14,16 +16,62 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import meson_audit
-import plan_rebuild
-import protected
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
+LOG = Path("/logs/verifier")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+    LOG.mkdir(parents=True, exist_ok=True)
+    (LOG / "reward.txt").write_text("0.0\n")
+    (LOG / "details.json").write_text(
+        json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+    )
+    raise SystemExit(0)
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+meson_audit = load("meson_audit")
+plan_rebuild = load("plan_rebuild")
+protected = load("protected")
 
 APP = Path("/app")
-CONFIG = json.loads(Path("/tests/config.json").read_text())
-LOG = Path("/logs/verifier")
+CONFIG = json.loads((TESTS / "config.json").read_text())
 details: dict[str, object] = {"stage": "start"}
 
 
@@ -39,24 +87,23 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
     try:
-        return subprocess.run(
-            ["bash", "-c", cmd],
-            cwd=APP,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
 
-def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run repository code (build, tests) as the unprivileged build user, then stop everything that user left
     running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
-    result = run(protected.build_command(cmd), timeout)
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
+    )
     try:
         protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
@@ -93,7 +140,7 @@ if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test
 # Restore the harness first, then the test files, so edits to either (committed or not) cannot survive.
 restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
 restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
 # Repo code runs during the build and the test run. The restored tests and the protected files must come out
@@ -112,14 +159,15 @@ if failed := protected.prepare_sandbox(APP, run):  # a fresh build/ is the one p
 # The test framework library comes from the restored (trusted) source, built by root with a cleared
 # environment into a root-owned directory; the test executables are relinked against it.
 CMOCKA = "/opt/cmocka"
-if (
-    r := run(
-        f"rm -rf {CMOCKA} && mkdir -p {CMOCKA} && cd {CMOCKA} && env -i PATH=/usr/bin:/bin HOME=/root"
-        " sh -c 'cmake /app/3rdparty/cmocka >/dev/null && make -j8 >/dev/null'",
-        900,
-    )
-).returncode != 0:
-    finish(0.0, "env_error", error=(r.stdout + r.stderr)[-800:])
+CLEAN_ENV = ["env", "-i", "PATH=/usr/bin:/bin", "HOME=/root"]
+for step in (
+    ["rm", "-rf", CMOCKA],
+    ["mkdir", "-p", CMOCKA],
+    [*CLEAN_ENV, "cmake", "-S", "/app/3rdparty/cmocka", "-B", CMOCKA],
+    [*CLEAN_ENV, "make", "-C", CMOCKA, "-j8"],
+):
+    if (r := run(step, 900)).returncode != 0:
+        finish(0.0, "env_error", error=(r.stdout + r.stderr)[-800:])
 build = "make build-unit-tests USE_SYSTEM_CMOCKA=0 -j8"
 if (r := run_build(build, 2400)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1800:])
@@ -141,7 +189,7 @@ def rebuild_tests() -> None:
     and the test executables are rebuilt from the plan `make -n` prints, with toolchain argument vectors
     only, as the build user. Objects of agent sources stay what the build produced; their sha is fixed
     before the rebuild and checked again right before the link."""
-    run("find /app/build -name '*.d' -delete", 300)  # no stale rule can be pulled into the plan
+    run(["find", "/app/build", "-name", "*.d", "-delete"], 300)  # no stale rule can be pulled into the plan
     plan = run_build("make -n -B build-unit-tests USE_SYSTEM_CMOCKA=0", 900)
     compiles: dict[str, list[str]] = {}
     links: dict[str, list[str]] = {}
@@ -227,10 +275,23 @@ def is_elf(path: Path) -> bool:
 binaries = sorted(p for p in base.rglob("run") if is_elf(p))
 sealed = {p: protected.blob_sha(p) for p in binaries}  # the executables are fixed right after the build
 xml_dir = APP / "build" / "fw-xml"
-if run(f"mkdir {xml_dir} && chown {protected.BUILD_USER} {xml_dir}", 60).returncode != 0:
+if (
+    run(["mkdir", str(xml_dir)], 60).returncode != 0
+    or run(["chown", protected.BUILD_USER, str(xml_dir)], 60).returncode != 0
+):
     finish(0.0, "env_error", error="cannot create the report directory")
+# From here on nothing the build user runs can add or replace a file in build/ (an object, a test binary, a
+# library found through $ORIGIN): root-owned and read-only; only the report directory stays writable.
+try:
+    meson_audit.lock_tree(APP / "build", skip=("fw-xml",))
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 for number, binary in enumerate(binaries):
     label = binary.parent.relative_to(base).as_posix()
+    if bad := meson_audit.library_problems(str(binary), APP, set(), run_build)[0]:
+        results[f"{label}::<libraries>"] = "FAIL"  # an audit library, or one that does not come from /usr
+        details.setdefault("library_problems", {})[label] = bad[:3]
+        continue
     if not is_elf(binary) or protected.blob_sha(binary) != sealed[binary]:
         results[f"{label}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue

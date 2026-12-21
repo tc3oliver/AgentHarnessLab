@@ -7,6 +7,8 @@ only if its `Test:` line is followed by the next test or by the summary without 
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -15,15 +17,61 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import meson_audit
-import plan_rebuild
-import protected
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
+LOG = Path("/logs/verifier")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+    LOG.mkdir(parents=True, exist_ok=True)
+    (LOG / "reward.txt").write_text("0.0\n")
+    (LOG / "details.json").write_text(
+        json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+    )
+    raise SystemExit(0)
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+meson_audit = load("meson_audit")
+plan_rebuild = load("plan_rebuild")
+protected = load("protected")
 
 APP = Path("/app")
-CONFIG = json.loads(Path("/tests/config.json").read_text())
-LOG = Path("/logs/verifier")
+CONFIG = json.loads((TESTS / "config.json").read_text())
 details: dict[str, object] = {"stage": "start"}
 
 
@@ -39,19 +87,23 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
     try:
-        return subprocess.run(
-            ["bash", "-c", cmd], cwd=APP, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
 
-def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run repository code (build, tests) as the unprivileged build user, then stop everything that user left
     running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
-    result = run(protected.build_command(cmd), timeout)
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
+    )
     try:
         protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
@@ -83,21 +135,18 @@ if "protected" not in CONFIG:  # a missing section must not mean "nothing is pro
     finish(0.0, "config_error", error="config.json has no protected section")
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 # In-tree build output of an honest agent (ignored files) is dropped: the verifier builds out of tree.
-if (
-    run(
-        "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false"
-        " -c core.hooksPath=/dev/null -c safe.directory='*' clean -fdXq",
-        300,
-    ).returncode
-    != 0
-):
+clean = [
+    "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", "clean", "-fdXq",
+]  # fmt: skip
+if run(clean, 300).returncode != 0:
     finish(0.0, "env_error", error="cannot clean ignored files")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
     finish(0.0, "tampered", tampered_paths=tampered[:50])
 
 restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
 restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
 # Repo code runs during the build and the test run. The restored tests and the protected files must come out
@@ -174,7 +223,7 @@ def rebuild_tests() -> None:
         elif line.startswith("gcc ") and " -c " in line and " -o " in line:
             toks = shlex.split(line)
             out = toks[toks.index("-o") + 1]
-            if out.endswith(".o") and out.startswith("test/"):
+            if out.endswith(".o") and re.fullmatch(r"test/[\w./+-]+", out) and ".." not in out:
                 seen.setdefault(out, []).append(toks)
     build = APP / "build"
     compiles: dict[str, list[str]] = {}
@@ -219,6 +268,12 @@ def rebuild_tests() -> None:
             dtc = ["/usr/bin/dtc", *map(str, chain["dtc"])]  # type: ignore[call-overload]
             if pre is None or any(t.startswith("/") and not t.startswith(("/app/", "/usr/")) for t in dtc):
                 finish(0.0, "tampered", step="rebuild", error=f"unsafe device tree command for {out}")
+            derived = [toks[-1], str(chain["out"]), str(chain["cpp_out"]), *([chain["cat"][1]] if chain["cat"] else [])]  # type: ignore[index]
+            if not all(
+                re.fullmatch(r"[\w./+-]+", p) and os.path.normpath(build / p).startswith(f"{build}/test/")
+                for p in derived
+            ):  # the log is the build user's: written as root, so only plain paths below test/
+                finish(0.0, "tampered", step="rebuild", error=f"unsafe path in the device tree line of {out}")
             text = "\n".join(re.findall(r"echo '([^']*)'", asm[toks[-1]][0])) + "\n"
             (build / toks[-1]).write_text(text)
             if chain["cat"]:
@@ -241,7 +296,7 @@ def rebuild_tests() -> None:
         (build / out).unlink(missing_ok=True)
     for chain in dtbs.values():
         (build / str(chain["out"])).unlink(missing_ok=True)
-    run(f"chown -R {protected.BUILD_USER} {build}/test", 120)  # the generated files written above
+    run(["chown", "-R", protected.BUILD_USER, f"{build}/test"], 120)  # the generated files written above
     others = {
         p: protected.blob_sha(p)
         for p in build.rglob("*")
@@ -264,13 +319,21 @@ integrity("rebuild")
 if binary.is_symlink() or not binary.is_file() or binary.read_bytes()[:4] != b"\x7fELF":
     finish(0.0, "build_failed", error="the rebuild produced no u-boot executable")
 sealed = protected.blob_sha(binary)  # fixed right after the rebuild
+# From here on nothing the build user runs can add or replace a file in build/ (an object, the executable, a
+# library found through $ORIGIN): root-owned and read-only. The tests run in the home of the build user.
+try:
+    meson_audit.lock_tree(APP / "build")
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
+if bad := meson_audit.library_problems(str(binary), APP, set(), run_build)[0]:
+    finish(0.0, "tampered", step="test run", error=f"the executable's libraries: {bad[:3]}")
 
 results: dict[str, str] = {}
 for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
     if binary.is_symlink() or protected.blob_sha(binary) != sealed:
         results[f"{command}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue
-    proc = run_build(f"timeout 900 {binary} -T -c 'ut {command}'", 1000)
+    proc = run_build(f"cd /home/fwbuild && timeout 900 {binary} -T -c 'ut {command}'", 1000)
     lines = proc.stdout.replace("\r", "").splitlines()
     current: str | None = None
     for line in lines:

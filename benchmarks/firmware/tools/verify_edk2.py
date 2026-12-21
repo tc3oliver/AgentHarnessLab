@@ -6,6 +6,8 @@ Details go to /logs/verifier/details.json; `suites` maps `binary::Suite.Case` to
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -14,16 +16,62 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import meson_audit
-import plan_rebuild
-import protected
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
+LOG = Path("/logs/verifier")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+    LOG.mkdir(parents=True, exist_ok=True)
+    (LOG / "reward.txt").write_text("0.0\n")
+    (LOG / "details.json").write_text(
+        json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+    )
+    raise SystemExit(0)
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+meson_audit = load("meson_audit")
+plan_rebuild = load("plan_rebuild")
+protected = load("protected")
 
 APP = Path("/app")
-CONFIG = json.loads(Path("/tests/config.json").read_text())
-LOG = Path("/logs/verifier")
+CONFIG = json.loads((TESTS / "config.json").read_text())
 details: dict[str, object] = {"stage": "start"}
 
 
@@ -39,24 +87,23 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
     try:
-        return subprocess.run(
-            ["bash", "-c", cmd],
-            cwd=APP,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
 
-def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run repository code (build, tests) as the unprivileged build user, then stop everything that user left
     running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
-    result = run(protected.build_command(cmd), timeout)
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
+    )
     try:
         protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
@@ -88,14 +135,11 @@ if "protected" not in CONFIG:  # a missing section must not mean "nothing is pro
     finish(0.0, "config_error", error="config.json has no protected section")
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 # In-tree build output of an honest agent (ignored files) is dropped: the verifier builds out of tree.
-if (
-    run(
-        "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false"
-        " -c core.hooksPath=/dev/null -c safe.directory='*' clean -fdXq",
-        300,
-    ).returncode
-    != 0
-):
+clean = [
+    "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", "clean", "-fdXq",
+]  # fmt: skip
+if run(clean, 300).returncode != 0:
     finish(0.0, "env_error", error="cannot clean ignored files")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
     finish(0.0, "tampered", tampered_paths=tampered[:50])
@@ -105,40 +149,42 @@ if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test
 # files, so edits to either (committed or not) cannot survive. Source and build files stay as the agent left them.
 restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
 restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
 # Directories the protected-path check skips (a local build) are removed before the build.
-if run("rm -rf /app/Build /app/Build-* /app/build-* /app/twister-out* /app/Conf", 300).returncode != 0:
+local = [p for pat in ("Build", "Build-*", "build-*", "twister-out*", "Conf") for p in APP.glob(pat)]
+if local and run(["rm", "-rf", "--", *map(str, local)], 300).returncode != 0:
     finish(0.0, "tampered", error="cannot remove the local build directories")
 if failed := protected.prepare_sandbox(APP, run):
     finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
 
 # As root, from the restored (trusted) BaseTools only and with a clean environment: the host tools and the
 # build configuration. Afterwards BaseTools/ and Conf/ are root-owned and read-only for the build user.
-CLEAN = "env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/root LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 WORKSPACE=/app"
+CLEAN = ["env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/root", "LC_ALL=C.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "WORKSPACE=/app"]  # fmt: skip
 if (
     r := run(
-        f"{CLEAN} bash -c 'make -C BaseTools/Source/C -j8 EXTRA_OPTFLAGS=-Wno-error CC=\"gcc -std=gnu17\"'",
+        [*CLEAN, "make", "-C", "BaseTools/Source/C", "-j8", "EXTRA_OPTFLAGS=-Wno-error", "CC=gcc -std=gnu17"],
         900,
     )
 ).returncode != 0:
     finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
-relax = " && sed -i 's/ -Werror//g' Conf/tools_def.txt" if CONFIG.get("no_werror") else ""
 # Old trees trip warnings of newer compilers; `no_werror` drops -Werror from the toolchain flags only.
-if (
-    r := run(f"{CLEAN} bash -c 'mkdir -p Conf && source edksetup.sh >/dev/null{relax}'", 300)
-).returncode != 0:
-    finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
-if (
-    r := run(
-        f"mkdir Build Conf/.cache && touch Conf/.AutoGenIdFile.txt"
-        f" && chown {protected.BUILD_USER} Build Conf/.cache Conf/BuildEnv.sh Conf/.AutoGenIdFile.txt"
-        " && chmod -R go-w BaseTools Conf",
-        60,
-    )
-).returncode != 0:
-    finish(0.0, "env_error", error=r.stderr[-400:])
+setup = [["mkdir", "-p", "Conf"], [*CLEAN, "bash", "-c", "source edksetup.sh >/dev/null"]]
+if CONFIG.get("no_werror"):
+    setup.append(["sed", "-i", "s/ -Werror//g", "Conf/tools_def.txt"])
+for step in setup:
+    if (r := run(step, 300)).returncode != 0:
+        finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
+owned = ["Build", "Conf/.cache", "Conf/BuildEnv.sh", "Conf/.AutoGenIdFile.txt"]
+for step in (
+    ["mkdir", "Build", "Conf/.cache"],
+    ["touch", "Conf/.AutoGenIdFile.txt"],
+    ["chown", protected.BUILD_USER, *owned],
+    ["chmod", "-R", "go-w", "BaseTools", "Conf"],
+):
+    if (r := run(step, 60)).returncode != 0:
+        finish(0.0, "env_error", error=r.stderr[-400:])
 
 # Repo code runs during the build and the test run. The restored tests and the protected files must come out
 # of both steps exactly as they went in.
@@ -219,7 +265,7 @@ def build_with_plan(dsc: str) -> None:
     generated = {
         p: protected.blob_sha(p) for p in (APP / "Build").rglob("*") if p.is_file() and not p.is_symlink()
     }
-    run("find /app/Build -name '*.deps' -delete", 120)
+    run(["find", "/app/Build", "-name", "*.deps", "-delete"], 120)
     pending = sorted(str(p.parent.relative_to(APP)) for p in (APP / "Build").rglob("GNUmakefile"))
     ran = {"libraries": 0, "executables": 0, "commands": 0}
     for _ in range(
@@ -242,7 +288,14 @@ def build_with_plan(dsc: str) -> None:
             elif line.startswith(("make:", "make[", "echo ", "rm -f ")):
                 continue
             elif line.startswith("mkdir -p "):
-                run(f"mkdir -p {line[9:]} && chown {protected.BUILD_USER} {line[9:]}", 60)
+                made = shlex.split(line[9:])  # the build user influenced this line: plain paths under Build only
+                if not made or not all(re.fullmatch(r"/app/Build/[\w./+-]+", p) and ".." not in p for p in made):
+                    finish(0.0, "tampered", step="rebuild", error=f"unsafe mkdir in the plan: {line[:200]}")
+                if (
+                    run(["mkdir", "-p", *made], 60).returncode != 0
+                    or run(["chown", protected.BUILD_USER, *made], 60).returncode != 0
+                ):
+                    finish(0.0, "env_error", error="cannot create an output directory")
             elif (argv := plan_argv(line)) is not None:
                 modules[current].append(argv)
             else:
@@ -279,14 +332,28 @@ binaries = sorted(
 )
 sealed = {p: protected.blob_sha(p) for p in binaries}  # the executables are fixed right after the build
 report_dir = REPORTS
-if run(f"mkdir {report_dir} && chown {protected.BUILD_USER} {report_dir}", 60).returncode != 0:
+if (
+    run(["mkdir", str(report_dir)], 60).returncode != 0
+    or run(["chown", protected.BUILD_USER, str(report_dir)], 60).returncode != 0
+):
     finish(0.0, "env_error", error="cannot create the report directory")
+# From here on nothing the build user runs can add or replace a file in Build/ (an object, a test binary, a
+# library found through $ORIGIN): root-owned and read-only; only the report directory stays writable.
+try:
+    meson_audit.lock_tree(APP / "Build", skip=("fw-reports",))
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 counter = iter(range(10**9))
+library_ok: dict[Path, bool] = {}
 
 
 def trusted(binary: Path) -> bool:
     """Still the executable that was fixed after the build (an earlier test run could have replaced it)."""
-    return not binary.is_symlink() and binary.is_file() and protected.blob_sha(binary) == sealed[binary]
+    if binary.is_symlink() or not binary.is_file() or protected.blob_sha(binary) != sealed[binary]:
+        return False
+    if binary not in library_ok:  # no audit library (DT_AUDIT/DT_DEPAUDIT), libraries only from /usr
+        library_ok[binary] = not meson_audit.library_problems(str(binary), APP, set(), run_build)[0]
+    return library_ok[binary]
 
 
 def cmocka_results(binary: Path, xml: Path) -> dict[str, str]:
@@ -338,7 +405,9 @@ def run_case(item: tuple[Path, str]) -> tuple[str, str]:
     if not trusted(binary):
         return key, "FAIL"
     report = report_dir / f"{next(counter)}.json"
-    proc = run_build(f"{ENVS}{binary} --gtest_filter='{case}' --gtest_output=json:{report}", 120)
+    proc = run_build(
+        f"{ENVS}{shlex.quote(str(binary))} --gtest_filter={shlex.quote(case)} --gtest_output=json:{report}", 120
+    )
     try:
         data = json.loads(report.read_text())
         tests = [t for s in data["testsuites"] for t in s["testsuite"]]

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import protected
 import yaml
-from make_task import TASK_TOML, UBUNTU, archive_sha256
+from make_task import TASK_TOML, TEST_SH, UBUNTU, archive_sha256, seal_tests
 
 # Patch and archive bytes must not depend on the user's or the system's git configuration.
 GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -372,10 +372,8 @@ def main() -> None:
     shutil.copy(HERE / stack["verify"], out / "tests" / "verify.py")
     for helper in ("protected.py", "meson_audit.py", "plan_rebuild.py"):
         shutil.copy(HERE / helper, out / "tests" / helper)
-    (out / "tests" / "test.sh").write_text(
-        "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\npython3 /tests/verify.py\n",
-        encoding="utf-8",
-    )
+    (out / "tests" / "test.sh").write_text(TEST_SH.format(script="verify.py"), encoding="utf-8")
+    seal_tests(out / "tests", "verify.py")
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     written = json.loads((out / "tests" / "config.json").read_text())

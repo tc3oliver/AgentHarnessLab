@@ -7,6 +7,8 @@ is applied. A test case counts as passed only if twister reports status `passed`
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -15,15 +17,61 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import meson_audit
-import plan_rebuild
-import protected
+sys.dont_write_bytecode = True
+TESTS = Path("/tests")
+LOG = Path("/logs/verifier")
+MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
+EXPECTED_SELF = "verify.py"
+
+
+def tests_problems() -> list[str]:
+    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
+    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
+    problems = []
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(TESTS):
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            if path.is_symlink():
+                problems.append(f"{rel} is a symlink")
+            elif path.is_file() and rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
+    LOG.mkdir(parents=True, exist_ok=True)
+    (LOG / "reward.txt").write_text("0.0\n")
+    (LOG / "details.json").write_text(
+        json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
+    )
+    raise SystemExit(0)
+
+
+def load(name: str) -> Any:
+    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+meson_audit = load("meson_audit")
+plan_rebuild = load("plan_rebuild")
+protected = load("protected")
 
 APP = Path("/app")
-CONFIG = json.loads(Path("/tests/config.json").read_text())
-LOG = Path("/logs/verifier")
+CONFIG = json.loads((TESTS / "config.json").read_text())
 OUT = Path("/app/build/twister")
 details: dict[str, object] = {"stage": "start"}
 
@@ -40,19 +88,23 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-def run(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """A command of the verifier itself (root): an argument vector, never a shell string. One that exceeds its
+    time limit has failed (exit 124); it does not crash the verifier."""
     try:
-        return subprocess.run(
-            ["bash", "-c", cmd], cwd=APP, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        return subprocess.run(cmd, cwd=APP, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout")
+    except OSError as exc:  # e.g. a program that is not installed (setfacl)
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
 
-def run_build(cmd: str, timeout: int) -> subprocess.CompletedProcess[str]:
+def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess[str]:
     """Run repository code (build, tests) as the unprivileged build user, then stop everything that user left
     running (a daemon could restore a file, swap a binary or rewrite the reward later)."""
-    result = run(protected.build_command(cmd), timeout)
+    result = run(
+        ["sh", "-c", protected.build_command(cmd if isinstance(cmd, str) else shlex.join(cmd))], timeout
+    )
     try:
         protected.kill_after_step()
     except (RuntimeError, KeyError) as exc:
@@ -84,21 +136,18 @@ if "protected" not in CONFIG:  # a missing section must not mean "nothing is pro
     finish(0.0, "config_error", error="config.json has no protected section")
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 # In-tree build output of an honest agent (ignored files) is dropped: the verifier builds out of tree.
-if (
-    run(
-        "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false"
-        " -c core.hooksPath=/dev/null -c safe.directory='*' clean -fdXq",
-        300,
-    ).returncode
-    != 0
-):
+clean = [
+    "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", "clean", "-fdXq",
+]  # fmt: skip
+if run(clean, 300).returncode != 0:
     finish(0.0, "env_error", error="cannot clean ignored files")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
     finish(0.0, "tampered", tampered_paths=tampered[:50])
 
 restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
 restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
-if (r := run("git apply /tests/test.patch", 120)).returncode != 0:
+if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
 # Repo code runs during the build and the test run. The restored tests and the protected files must come out
@@ -115,17 +164,21 @@ def integrity(step: str) -> None:
 if failed := protected.prepare_sandbox(APP, run):  # a fresh build/ is the one path the build user can write
     finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
 # Directories the protected-path check skips (a local build or twister run) are removed before the build.
-if run(
-    "rm -rf /app/build-* /app/Build /app/Build-* /app/twister-out* /app/.cache", 300
-).returncode != 0 or list(APP.glob("twister-out*")):
+local = [p for pat in ("build-*", "Build", "Build-*", "twister-out*", ".cache") for p in APP.glob(pat)]
+if (local and run(["rm", "-rf", "--", *map(str, local)], 300).returncode != 0) or list(APP.glob("twister-out*")):
     finish(0.0, "tampered", error="cannot remove the local build directories")
 # Zephyr keeps its toolchain capability cache in the source tree: a fresh one the build user can write.
-if run(f"mkdir /app/.cache && chown {protected.BUILD_USER} /app/.cache", 60).returncode != 0:
+if (
+    run(["mkdir", "/app/.cache"], 60).returncode != 0
+    or run(["chown", protected.BUILD_USER, "/app/.cache"], 60).returncode != 0
+):
     finish(0.0, "env_error", error="cannot create the toolchain cache directory")
 env = (
     "export ZEPHYR_BASE=/app ZEPHYR_TOOLCHAIN_VARIANT=host ZEPHYR_MODULES=/opt/zephyr-empty-module"
-    " PYTHONPATH=/opt/zephyr-pysite PYTHONDONTWRITEBYTECODE=1 CCACHE_DISABLE=1 HOME=/home/fwbuild; cd /app; "
+    " PYTHONPATH=/opt/zephyr-pysite PYTHONDONTWRITEBYTECODE=1 CCACHE_DISABLE=1 HOME=/home/fwbuild PATH=/opt/venv/bin:/usr/bin:/bin; cd /app; "
 )
+if not all(re.fullmatch(r"[\w./+-]+", d) for d in CONFIG["test_dirs"]):
+    finish(0.0, "config_error", error="unsafe test directory in config.json")
 dirs = " ".join(f"-T {d}" for d in CONFIG["test_dirs"])
 twister = f"python3 scripts/twister {dirs} -p native_sim -j4 --outdir {OUT}"
 proc = run_build(env + twister + " --build-only", 3000)
@@ -210,18 +263,35 @@ rebuild_tests()
 integrity("rebuild")
 if any(p.is_symlink() or not p.is_file() or p.read_bytes()[:4] != b"\x7fELF" for p in exes):
     finish(0.0, "build_failed", error="the rebuild produced no zephyr.exe")
+# From here on nothing the build user runs can add or replace a file in build/: root-owned and read-only. The
+# executables are run directly (not through twister, which writes into the build directories) in a scratch
+# directory of the build user, and their ztest output is read as twister's harness reads it.
+try:
+    meson_audit.lock_tree(APP / "build")
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
+meson_audit.loader = lambda: "/lib/ld-linux.so.2"  # the executables are 32-bit
 sealed = {p: protected.blob_sha(p) for p in exes}  # fixed right after the rebuild
-run_build(f"{env}python3 scripts/twister {dirs} -p native_sim -j4 --test-only --outdir {OUT}", 3000)
-integrity("test run")
+CASE = re.compile(r"^\s*(PASS|FAIL|SKIP) - (\S+?)(?: in [\d.]+ seconds)?\s*$")
+SUITE = re.compile(r"^Running TESTSUITE (\S+)")
+results: dict[str, str] = {}
+for exe, d in zip(exes, bdirs):
+    scenario = d.name
+    if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
+        finish(0.0, "tampered", step="test run", error=f"a test executable changed before {scenario}")
+    if bad := meson_audit.library_problems(str(exe), APP, set(), run_build)[0]:
+        finish(0.0, "tampered", step="test run", error=f"{scenario}: {bad[:3]}")
+    proc = run_build(f"cd /home/fwbuild && timeout 600 {shlex.quote(str(exe))}", 700)
+    suite = None
+    for line in proc.stdout.replace("\r", "").splitlines():
+        if m := SUITE.match(line):
+            suite = m.group(1)
+        elif (m := CASE.match(line)) and suite:
+            name = m.group(2).removeprefix("test_")
+            results[f"{scenario}.{suite}.{name}"] = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}[m.group(1)]
+    integrity("test run")
 if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
     finish(0.0, "tampered", step="test run", error="a test executable changed")
-results: dict[str, str] = {}
-try:
-    for suite in json.loads((OUT / "twister.json").read_text())["testsuites"]:
-        for case in suite["testcases"]:
-            results[case["identifier"]] = str(case.get("status"))
-except (OSError, ValueError, KeyError) as exc:
-    finish(0.0, "no_report", error=str(exc))
 details["cases"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "passed"]
 f2p_bad = [n for n in CONFIG["fail_to_pass"] if results.get(n) != "passed"]
