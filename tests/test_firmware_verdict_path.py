@@ -38,7 +38,7 @@ def test_nothing_after_the_tests_is_read_from_the_build_user(path: Path) -> None
 def test_no_second_copy_of_the_stray_process_logic() -> None:
     for tool in (ROOT / "benchmarks/firmware/spec/tools", ROOT / "benchmarks/firmware-synthetic/tools"):
         for py in tool.glob("*.py"):
-            # the boot block (tools/boot_block.txt) is the one deliberate copy: it runs before protected.py is trusted
+            # the boot block (tools/boot_block.txt) is the one deliberate copy (runs before protected.py)
             text = re.sub(r"# --- boot:begin.*?# --- boot:end\n", "", py.read_text(), flags=re.S)
             assert "SIGSTOP" not in text, py
 

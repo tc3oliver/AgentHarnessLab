@@ -892,3 +892,60 @@ def test_the_library_audit_resolves_with_the_library_path_the_test_will_run_with
 
     audit.library_problems(str(tmp_path / "t"), tmp_path, set(), run_user, "/app/build/")
     assert seen[0][1:3] == ["--library-path", "/app/build/"] and seen[0][3] == "--list"
+
+
+def _tar(files: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        for name, target in (links or {}).items():
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tar.addfile(info)
+    return buf.getvalue()
+
+
+def test_restore_tree_replaces_matching_files_and_keeps_the_rest(tmp_path):
+    (tmp_path / "test").mkdir()
+    (tmp_path / "test/a.cpp").write_text("forged")
+    (tmp_path / "test/extra.cpp").write_text("added by the agent")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/x.cpp").write_text("agent code")
+    assert protected.restore_tree(tmp_path, [r"^test/"], _tar({"test/a.cpp": b"pristine"})) == []
+    assert (tmp_path / "test/a.cpp").read_text() == "pristine"
+    assert not (tmp_path / "test/extra.cpp").exists() and (tmp_path / "src/x.cpp").read_text() == "agent code"
+
+
+@pytest.mark.parametrize("shape", ["dir_link_above", "file_link_matching", "link_to_tar_file", "link_member"])
+def test_restore_tree_refuses_symlinks_instead_of_writing_through_them(tmp_path, shape):
+    (tmp_path / "shadow").mkdir()
+    (tmp_path / "shadow/a.cpp").write_text("agent's copy")
+    (tmp_path / "other").mkdir()
+    tar = _tar({"test/a.cpp": b"pristine"})
+    if shape == "dir_link_above":
+        (tmp_path / "test").symlink_to("shadow")  # the restored directory is really the agent's
+    elif shape == "file_link_matching":
+        (tmp_path / "test").mkdir()
+        (tmp_path / "test/a.cpp").symlink_to("../shadow/a.cpp")
+    elif shape == "link_to_tar_file":
+        (tmp_path / "test").mkdir()
+        (tmp_path / "test/b.cpp").symlink_to("../other")
+        tar = _tar({"test/b.cpp/inner.cpp": b"x"})
+    else:
+        tar = _tar({"test/a.cpp": b"x"}, {"test/l": "/etc"})
+    result = protected.restore_tree(tmp_path, [r"^test/"], tar)
+    assert result and (tmp_path / "shadow/a.cpp").read_text() == "agent's copy"
+    assert not list((tmp_path / "other").iterdir())
+
+
+def test_both_meson_verifiers_restore_through_the_symlink_safe_helper():
+    for name in ("verify.py", "verify_meson.py"):
+        src = (Path(__file__).parent.parent / "benchmarks/firmware/tools" / name).read_text()
+        assert "protected.restore_tree(" in src and "extractall" not in src

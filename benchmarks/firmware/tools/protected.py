@@ -29,12 +29,14 @@ trajectory audit.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import shlex
 import signal
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 from collections.abc import Callable
@@ -577,6 +579,59 @@ def run_meson_test(entry: dict[str, object], budget: float) -> tuple[bool, str]:
     status, tail = run_tester(cmd, env, limit)
     passed = status != 0 and status != 124 if entry.get("should_fail") else status == 0
     return passed, f"exit {status}: {tail[-600:]}"
+
+
+def _strict_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
+    """Only plain files and directories with relative names without `..`: no link of any kind."""
+    if (
+        not (member.isreg() or member.isdir())
+        or member.name.startswith("/")
+        or ".." in Path(member.name).parts
+    ):
+        raise tarfile.TarError(f"refused tar member {member.name!r}")
+    return tarfile.data_filter(member, dest)
+
+
+def restore_tree(
+    app: Path, regexes: list[str], tar_bytes: bytes, skip_top: tuple[str, ...] = (".git", "build")
+) -> list[str]:
+    """Replace every file under `app` that matches `regexes` by its pristine copy in the tarball. Returns the
+    problems (empty: done). A symlink is refused, never followed: any symlink whose path matches a pattern
+    and any symlink (file or directory) that is, or lies above, a path of the tarball, since extraction would
+    write through it and leave the restored path pointing somewhere the agent controls."""
+    rx = [re.compile(p) for p in regexes]
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as pristine:
+        members = pristine.getmembers()
+        tops = {
+            "/".join(Path(m.name).parts[:i]) for m in members for i in range(1, len(Path(m.name).parts) + 1)
+        }
+        problems: list[str] = []
+        doomed: list[Path] = []
+        for root, dirs, files in os.walk(app):
+            dirs[:] = [d for d in dirs if not (Path(root) == app and d in skip_top)]
+            for name in [*dirs, *files]:
+                path = Path(root) / name
+                rel = path.relative_to(app).as_posix()
+                if path.is_symlink():
+                    if rel in tops or any(r.search(rel) or r.search(rel + "/") for r in rx):
+                        problems.append(f"symlink {rel}")
+                elif name in files and any(r.search(rel) for r in rx):
+                    doomed.append(path)
+        for m in members:  # a link above a tarball path that the walk did not reach
+            parts = Path(m.name).parts
+            for i in range(1, len(parts)):
+                link = f"symlink {'/'.join(parts[:i])}"
+                if (app / Path(*parts[:i])).is_symlink() and link not in problems:
+                    problems.append(link)
+        if problems:
+            return problems[:20]
+        for path in doomed:
+            path.unlink()
+        try:
+            pristine.extractall(app, filter=_strict_member)  # noqa: S202
+        except (tarfile.TarError, OSError) as exc:
+            return [str(exc)]
+    return []
 
 
 def prepare_sandbox(
