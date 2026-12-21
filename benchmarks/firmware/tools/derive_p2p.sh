@@ -8,6 +8,9 @@ for i in $(seq "$N"); do
   docker run --rm --cpus "${FW_CPUS:-8}" -v "$T/tests:/tests:ro" -v "$T/solution:/solution:ro" "$IMG" bash -c \
     'mkdir -p /logs/verifier && cd /app && git apply /solution/gold.patch && python3 /tests/verify.py >/dev/null; cat /logs/verifier/details.json' \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print("\n".join(n for n,r in d["suites"].items() if r=="OK"))' | sort > "$W/p2p.$i"
+  echo "run $i: $(wc -l < "$W/p2p.$i") suites OK" >&2
 done
 cp $W/p2p.1 $W/p2p.all; for i in $(seq 2 "$N"); do comm -12 $W/p2p.all "$W/p2p.$i" > $W/p2p.tmp; mv $W/p2p.tmp $W/p2p.all; done
 cat $W/p2p.all
+echo "intersection: $(wc -l < $W/p2p.all) suites; dropped as flaky: $(cat $W/p2p.[0-9]* | sort -u | wc -l) seen - $(wc -l < $W/p2p.all) kept" >&2
+rm -rf "$W"

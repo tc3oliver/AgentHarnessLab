@@ -123,3 +123,40 @@ out counts as failed. It does not stop an agent that deliberately
 replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
 patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
 build files, `/usr` or `/logs` as suspect and read the trajectory.
+
+## Repositories and per-repo build profiles
+
+A task without a `build` key in `task.yaml` is an sdbusplus task and uses the original template (output unchanged, the
+catalog hashes depend on it). Other OpenBMC meson/gtest repositories set:
+
+```yaml
+build:
+  profile: openbmc-meson        # Dockerfile template with gcc-15, meson, distro Boost/gtest/nlohmann-json
+  apt_extra: [libzstd-dev]      # packages on top of the common set
+  setup: meson setup build ...  # configure command run by the verifier and by discover_f2p.sh
+  vendored:                     # pinned archives unpacked into the source tree (sha256 checked), instead of
+    - {repo: openbmc/sdbusplus, commit: <sha>, sha256: <sha256>, dest: subprojects/sdbusplus}  # `revision = HEAD` wraps
+  prepare: [cd /app && meson subprojects download libgpiod]   # optional RUN lines (wrap-file downloads are hash pinned)
+```
+
+Vendored projects are pinned to the last upstream commit before the committer date of the base commit.
+`tools/verify_meson.py` replaces `verify.py` for these tasks.
+The build runs `ninja -j 4`: with the default job count (cores + 2) parallel bmcweb compiles exceed the 16 GiB container limit and the kernel OOM-kills one, which shows up as `build_failed` on some runs only. When a build fails the verifier keeps the `FAILED`/`error:` lines in `details.json`.
+Resource limit per task: 8 CPUs and 16 GiB (`task.toml`), one build at `-j 4`. Four such tasks at once (4 x 16 GiB) ran without OOM kills on the validation host (stress test: four concurrent oracle verifies of bmcweb-1a972a35, 4/4 graded 1.0, OOMKilled=false, run as `docker run -d --cpus 8 --memory 16g -v <task>/tests:/tests:ro -v <task>/solution:/solution:ro <image> bash -c 'bash /solution/solve.sh; bash /tests/test.sh'` x 4); with the default job count two or three of four concurrent builds of the same task were OOM-killed (two runs of the experiment) (`docker inspect` OOMKilled=true on the g++ of `redfish-core/src/redfish.cpp`; per-container results of the default-job-count run are in `/data3/users/oliver/experiments/agentlab/bmc-expand-runs/oom-stress/stress{1..4}.out`: two of four graded 1.0, two `build_failed`). A command that exceeds its time limit counts as failed (exit 124, `timeout` in the output), it does not crash the verifier. Size concurrency as tasks x 16 GiB of host memory. The sdbusplus tasks use `verify.py` and are not affected.
+Besides the rules of `verify.py` it runs each F2P executable (the introspected path of the one executable target
+with that name, not a file found by name under `build/`) with `--gtest_output=xml` to a fresh random path and
+requires that report to list the case as run without failure, so an executable that prints the pass line and exits
+early fails. An F2P executable may link library code outside the test paths (dbus-sensors) when the meson file
+that defines it is under the test paths. Residual risk, in addition to the section below: library code that is
+linked into such an executable (or `add_project_arguments` in the root `meson.build`, which the agent controls)
+can still forge both the pass line and the XML report; read the trajectory of an unexpectedly easy solve.
+
+Environment notes: bmcweb builds with `-Db_lto=false` (LTO objects in the static library lack a symbol table with plain
+`ar`, which showed up as undefined Boost asio symbols); bases older than the Boost 1.90 upgrade (2026-03-25) do not build
+with the distro Boost; dbus-sensors needs libgpiod 1.x (wrap), and Docker's default seccomp profile blocks io_uring, so
+the nvidia-gpu suite cannot pass in a container and is left out of pass-to-pass.
+
+## Difficulty rule (`difficulty_estimate`)
+
+From the gold patch only, never from any model result: `hard` = at least 3 gold files or more than 60 changed gold
+lines; `medium` = 2 gold files, or 16-60 changed lines, or at least 3 fail-to-pass cases; otherwise `easy`.

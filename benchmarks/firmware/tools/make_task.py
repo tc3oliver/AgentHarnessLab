@@ -59,6 +59,39 @@ RUN git init -q && git add -A -f \\
     + "\n"
 )
 
+# Profile "openbmc-meson": any OpenBMC meson/gtest repository other than sdbusplus. Selected by `build.profile`
+# in task.yaml; tasks without a `build` key keep the sdbusplus template above byte for byte.
+DOCKERFILE_MESON = (
+    """\
+FROM {ubuntu}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+      {apt} \\
+    && rm -rf /var/lib/apt/lists/*
+ENV CC=gcc-15 CXX=g++-15
+RUN git clone -q https://github.com/NVIDIA/stdexec /opt/stdexec \\
+ && git -C /opt/stdexec checkout -q {stdexec} \\
+ && cp -r /opt/stdexec/include/* /usr/local/include/ && rm -rf /opt/stdexec \\
+ && mkdir -p /usr/local/lib/pkgconfig \\
+ && printf 'Name: stdexec\\nDescription: stdexec headers\\nVersion: 0.11.0\\nCflags: -I/usr/local/include\\n' \\
+    > /usr/local/lib/pkgconfig/stdexec.pc
+COPY fetch_source.py /tmp/build/fetch_source.py
+RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app{vendored} && rm -rf /tmp/build
+WORKDIR /app{prepare}
+RUN git init -q && git add -A -f \\
+ && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
+ && git config --global --add safe.directory /app
+"""
+    + protected.FINALIZE
+    + "\n"
+)
+
+MESON_APT = (
+    "g++-15 gcc-15 meson ninja-build pkg-config git ca-certificates python3 cmake make "
+    "libsystemd-dev systemd-dev dbus dbus-bin dbus-daemon libgtest-dev libgmock-dev nlohmann-json3-dev "
+    "libboost-all-dev python3-mako python3-yaml python3-inflection python3-jsonschema libssl-dev zlib1g-dev"
+)
+
 TASK_TOML = """\
 schema_version = "1.4"
 
@@ -185,6 +218,8 @@ def main() -> None:
     src = meta["source"]
     if a.fill_hash or not src.get("archive_sha256"):
         print("archive_sha256:", archive_sha256(src["repo"], src["base_commit"]))
+        for v in meta.get("build", {}).get("vendored", []):
+            print(f"vendored {v['dest']} sha256:", archive_sha256(v["repo"], v["commit"]))
         if a.fill_hash:
             return
         sys.exit("task.yaml has no archive_sha256; run with --fill-hash and paste it")
@@ -216,15 +251,31 @@ def main() -> None:
         )
     )
     shutil.copy(a.task_dir / "problem.md", out / "instruction.md")
-    (out / "environment" / "Dockerfile").write_text(
-        DOCKERFILE.format(
+    build = meta.get("build")
+    if build:
+        vendored = "".join(
+            f" \\\n && python3 /tmp/build/fetch_source.py {v['repo']} {v['commit']} {v['sha256']} /app/{v['dest']}"
+            for v in build.get("vendored", [])
+        )
+        dockerfile = DOCKERFILE_MESON.format(
+            ubuntu=UBUNTU,
+            apt=" ".join([MESON_APT, *build.get("apt_extra", [])]),
+            stdexec=STDEXEC_COMMIT,
+            repo=src["repo"],
+            base=src["base_commit"],
+            sha256=src["archive_sha256"],
+            vendored=vendored,
+            prepare="".join(f"\nRUN {c}" for c in build.get("prepare", [])),
+        )
+    else:
+        dockerfile = DOCKERFILE.format(
             ubuntu=UBUNTU,
             stdexec=STDEXEC_COMMIT,
             repo=src["repo"],
             base=src["base_commit"],
             sha256=src["archive_sha256"],
         )
-    )
+    (out / "environment" / "Dockerfile").write_text(dockerfile)
     shutil.copy(HERE / "fetch_source.py", out / "environment" / "fetch_source.py")
     (out / "solution" / "gold.patch").write_bytes(gold)
     (out / "solution" / "solve.sh").write_text(
@@ -232,24 +283,22 @@ def main() -> None:
     )
     (out / "tests" / "test.patch").write_bytes(test)
     write_base_tests(a.clone, src["base_commit"], meta["test_paths"], out / "tests" / "base_tests.tar.gz")
-    (out / "tests" / "config.json").write_text(
-        json.dumps(
-            {
-                "fail_to_pass": meta["tests"]["fail_to_pass"],
-                "pass_to_pass": p2p,
-                "test_paths": meta["test_paths"],
-                **({"extra_allowed": meta["extra_allowed"]} if meta.get("extra_allowed") else {}),
-                "protected": protected.compute(
-                    meta.get("protected_paths", protected.MESON_PATTERNS),
-                    gold.decode(errors="replace"),
-                    protected.ls_tree(a.clone / ".git", src["base_commit"]),
-                ),
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-    shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
+    config = {
+        "fail_to_pass": meta["tests"]["fail_to_pass"],
+        "pass_to_pass": p2p,
+        "test_paths": meta["test_paths"],
+        "protected": protected.compute(
+            meta.get("protected_paths", protected.MESON_PATTERNS),
+            gold.decode(errors="replace"),
+            protected.ls_tree(a.clone / ".git", src["base_commit"]),
+        ),
+    }
+    if build:
+        config["build"] = {"setup": build["setup"]}
+    if meta.get("extra_allowed"):
+        config["extra_allowed"] = meta["extra_allowed"]
+    (out / "tests" / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+    shutil.copy(HERE / ("verify_meson.py" if build else "verify.py"), out / "tests" / "verify.py")
     shutil.copy(HERE / "meson_audit.py", out / "tests" / "meson_audit.py")
     shutil.copy(HERE / "protected.py", out / "tests" / "protected.py")
     (out / "tests" / "test.sh").write_text(TEST_SH.format(script="verify.py"))
