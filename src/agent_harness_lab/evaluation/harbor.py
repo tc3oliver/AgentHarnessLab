@@ -10,7 +10,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from agent_harness_lab.core.config import EvalConfig, HarborRunnerConfig, canonical_hash
 from agent_harness_lab.core.results import Outcome, TrialResult
+from agent_harness_lab.core.signals import signals_ignored
 from agent_harness_lab.dataset.loaders import hash_task
 from agent_harness_lab.errors import ConfigError, RunError
 from agent_harness_lab.evaluation import images, networks
@@ -303,9 +304,12 @@ class HarborRunner:
             if _prebuilt(config, harness.name):
                 used = {s.task.path: s.task for s in plan if s.harness.name == harness.name}
                 for task in used.values():
-                    images.check_task(task)
+                    images.check_task(task, runner.declared_images)
                 runtime[f"image.{harness.name}"] = images.required_id(images.harness_tag(harness))
-                ids = sorted(f"{t.task_id}={images.prebuilt_image(t, harness)}" for t in used.values())
+                flags = (runner.declared_images, runner.verifier_prep)
+                ids = sorted(
+                    f"{t.task_id}={images.prebuilt_image(t, harness, *flags)}" for t in used.values()
+                )
                 runtime[f"task_images.{harness.name}"] = canonical_hash(ids)
         if config.inference.backend != "none":
             runtime.update(self._probe(config))
@@ -339,7 +343,9 @@ class HarborRunner:
         runner = _harbor(config)
         # Look up every image before the first job, and pin ids: a tag could move while the run is going on.
         pinned = {
-            (s.harness.name, s.task.task_id, s.dataset): images.prebuilt_image(s.task, s.harness)
+            (s.harness.name, s.task.task_id, s.dataset): images.prebuilt_image(
+                s.task, s.harness, runner.declared_images, runner.verifier_prep
+            )
             for s in plan
             if _prebuilt(config, s.harness.name)
         }
@@ -587,6 +593,17 @@ def convert(
     outcome, error = classify(
         trial, runner.reward_key, runner.pass_threshold, finished=agent_finished(trajectory.parent)
     )
+    dataset = next((d for d in config.datasets if d.name == spec.dataset), None)
+    marker = dataset.verifier_marker if dataset is not None else None
+    graded = outcome in {Outcome.SOLVED, Outcome.FAILED}
+    if marker and graded and not _printed(trial_dir / "verifier" / "test-stdout.txt", marker):
+        outcome = Outcome.VERIFIER_ERROR
+        error = f"verifier printed no result (no '{marker}' in test-stdout.txt)"
+    if dataset is not None and dataset.contamination_patterns and outcome.graded:
+        found = _mentioned(trial_dir / "agent", dataset.contamination_patterns)
+        if found is not None:
+            outcome = Outcome.VERIFIER_ERROR
+            error = f"possible contamination: the agent log mentions '{found}'"
     version = trial.observed_version
     if trial.agent_info.name != spec.harness.name:
         raise RunError(f"asked Harbor for '{spec.harness.name}', got '{trial.agent_info.name}'")
@@ -631,6 +648,29 @@ def convert(
     )
 
 
+def _mentioned(agent_dir: Path, patterns: Sequence[str]) -> str | None:
+    """The first pattern found in the agent's logs (trajectory and harness output), ignoring case."""
+    wanted = [p.lower() for p in patterns]
+    for path in sorted(agent_dir.rglob("*")):
+        if (
+            not path.is_file()
+            or "setup" in path.relative_to(agent_dir).parts
+            or path.stat().st_size > 50_000_000
+        ):
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        if hit := next((p for p in wanted if p in text), None):
+            return hit
+    return None
+
+
+def _printed(path: Path, marker: str) -> bool:
+    try:
+        return marker in path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def _redact(config: EvalConfig, text: str | None, trial_dir: Path) -> str | None:
     """Error text ends up in results that people publish: drop the key and local paths."""
     key = os.environ.get(config.inference.api_key_env or "")
@@ -670,29 +710,6 @@ def _group_alive(process: subprocess.Popen[Any]) -> bool:
     return True
 
 
-@contextmanager
-def _signals_ignored() -> Iterator[None]:
-    """Cleanup must not be cut short by Ctrl-C or SIGTERM; one that arrives is delivered afterwards."""
-    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    received: list[int] = []
-
-    def hold(number: int, _frame: Any) -> None:
-        received.append(number)
-
-    try:
-        before = {n: signal.signal(n, hold) for n in numbers}
-    except ValueError:  # not the main thread
-        yield
-        return
-    try:
-        yield
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
-        if received:
-            os.kill(os.getpid(), received[0])
-
-
 def _stop_all(jobs: Sequence[_Job]) -> None:
     """Harbor removes its containers on SIGTERM. SIGINT may be ignored when inherited from a script.
 
@@ -700,7 +717,7 @@ def _stop_all(jobs: Sequence[_Job]) -> None:
     goes to Harbor alone: its group also holds the `docker compose down` that does the removing. A job gives
     its subnet back only when its whole group is gone.
     """
-    with _signals_ignored():
+    with signals_ignored():
         live = [j for j in jobs if _group_alive(j.process)]
         for job in live:
             if job.process.poll() is None:
