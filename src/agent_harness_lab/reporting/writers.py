@@ -128,6 +128,14 @@ def _synthetic(manifest: Manifest) -> list[str]:
     ]
 
 
+def _network(manifest: Manifest) -> list[str]:
+    runner = manifest.config.runner
+    mode = getattr(runner, "sandbox_network", None)
+    if mode == "open":
+        return ["- Sandbox network: **open** (agent has internet; not comparable with inference_only)"]
+    return [] if mode is None else [f"- Sandbox network: {mode}"]
+
+
 def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
     model = manifest.config.model
     adapter = f"{model.adapter.id}@{model.adapter.revision[:12]}" if model.adapter else "none"
@@ -140,6 +148,7 @@ def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
         f"- Status: {manifest.status} ({manifest.n_recorded} of {manifest.n_planned} trials)",
         f"- Model: `{model.id}@{revision}`, adapter: `{adapter}`",
         f"- Seed: {manifest.seed}",
+        *_network(manifest),
         f"- Code: `{commit}`" + (" (uncommitted changes)" if manifest.code.dirty else ""),
         f"- Config hash: `{manifest.config_hash}`",
         *_synthetic(manifest),
@@ -152,6 +161,7 @@ def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
                 "Errors (infra / verifier / agent)",
                 "Solved / graded (all attempts)",
                 "pass@1 (first attempts)",
+                "pass@1 strict (verifier errors = fail)",
                 "Output tokens (mean)",
                 "Tool calls (mean)",
                 "Latency s (median)",
@@ -165,6 +175,7 @@ def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
                     f"{s.n_infra_errors} / {s.n_verifier_errors} / {s.n_agent_errors}",
                     f"{s.n_solved} / {s.n_graded}",
                     _num(s.pass_at_1, ".1%"),
+                    _num(s.strict_pass_at_1, ".1%"),
                     _num(s.mean_output_tokens, ".0f"),
                     _num(s.mean_tool_calls),
                     _num(s.median_latency_s),
@@ -254,7 +265,7 @@ def render_analysis(a: Analysis) -> str:
             [
                 "Condition", "Dataset", "Harness", "Graded", "Infra / verifier err",
                 "Ungraded tasks", "Timeouts",
-                "Solved", "Solve rate (Wilson 95%)", "Latency s med / p95",
+                "Solved", "Solve rate (Wilson 95%)", "Strict (verifier err = fail)", "Latency s med / p95",
                 "Input tok med", "Output tok med", "Tool calls med", "Model calls med",
                 "USD / solved", "GPU-s / solved",
             ],
@@ -264,6 +275,7 @@ def render_analysis(a: Analysis) -> str:
                     f"{c.n_infra_errors} / {c.n_verifier_errors}", c.n_tasks_ungraded,
                     c.n_timeouts, c.n_solved,
                     _rate(c),
+                    _num(c.strict_solve_rate, ".1%"),
                     f"{_num(c.latency_median_s, '.0f')} / {_num(c.latency_p95_s, '.0f')}",
                     _num(c.input_tokens_median, ".0f"), _num(c.output_tokens_median, ".0f"),
                     _num(c.tool_calls_median, ".0f"), _num(c.model_calls_median, ".0f"),

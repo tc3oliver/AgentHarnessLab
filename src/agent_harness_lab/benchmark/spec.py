@@ -59,6 +59,16 @@ class BenchmarkEntry(Strict):
     synthetic: bool = False
     """The tasks are made from real code by a fixed rule (for example by removing function bodies), not taken
     from upstream history. Reports label such a run, and its scores are not mixed with real-task scores."""
+    declared_images: bool = False
+    """The tasks name their own published image (`environment.docker_image`); the run uses it as the base."""
+    sandbox_network: Literal["inference_only", "open"] = "inference_only"
+    """What the agent can reach. `open` only for a benchmark whose tasks need the internet (Terminal-Bench);
+    its results are labelled and never mixed with `inference_only` ones."""
+    verifier_prep: Literal["uv-offline"] | None = None
+    """Layer added to each task image at build time so the verifier works without network."""
+    image_lock: str | None = None
+    """Path of a file mapping task ids to the digest of their base image, for tasks whose Dockerfile builds
+    `FROM` a mutable tag. `benchmark run` checks the local image against it."""
     profiles: dict[Profile, list[str] | Literal["all"]] = Field(default_factory=dict)
     """Pinned task names per profile. `all` means the dataset config's whole task list. A profile that is
     not listed is not offered by this benchmark."""

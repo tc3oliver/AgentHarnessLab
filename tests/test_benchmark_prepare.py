@@ -155,7 +155,7 @@ def _cli(tmp_path, monkeypatch, pins: str, found: dict[str, str]):
     entry_file.write_text(entry_file.read_text() + pins)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "prepare", lambda entry, cache: Prepared(entry.name, Path("generated/tasks"), 2))
-    monkeypatch.setattr(cli, "profile_hashes", lambda entry: found)
+    monkeypatch.setattr(cli, "profile_hashes", lambda entry, root=None: found)
     del catalog
     return CliRunner().invoke(cli.app, ["benchmark", "prepare", "--suite", "s"])
 

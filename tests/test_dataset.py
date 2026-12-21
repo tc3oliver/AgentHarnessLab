@@ -122,3 +122,10 @@ def test_local_source_expands_environment_references(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("AGENTLAB_TEST_DIR", str(tmp_path))
     assert source.resolved_path() == f"{tmp_path}/tasks"
     assert LocalSource(type="local", path="plain/dir").resolved_path() == "plain/dir"
+
+
+def test_excluded_tasks_are_dropped_and_cannot_be_named(tasks: Path) -> None:
+    ids = [t.task_id for t in LocalDataset().load(cfg(tasks, exclude_task_names=["t1"])).tasks]
+    assert "t1" not in ids and "t0" in ids
+    with pytest.raises(ConfigError, match="no task matches"):
+        LocalDataset().load(cfg(tasks, exclude_task_names=["t1"], task_names=["t1"]))

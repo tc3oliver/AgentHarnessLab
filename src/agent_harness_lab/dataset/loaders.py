@@ -140,6 +140,7 @@ def _select(config: DatasetConfig, root: Path, boundary: Path) -> tuple[TaskRef,
     dirs = sorted(p.parent for p in root.glob("*/task.toml"))
     for d in dirs:
         _contained(config, d, boundary)
+    dirs = [d for d in dirs if not any(fnmatch(d.name, n) for n in config.exclude_task_names)]
     if config.task_names is not None:
         missing = [n for n in config.task_names if not any(fnmatch(d.name, n) for d in dirs)]
         if missing:
@@ -172,7 +173,7 @@ def _verify(config: DatasetConfig, root: Path, tasks: tuple[TaskRef, ...]) -> No
         for t in tasks
         if t.task_id in listed and listed[t.task_id] != t.content_hash
     ]
-    if config.task_names is None and config.n_tasks is None:
+    if config.task_names is None and config.n_tasks is None and not config.exclude_task_names:
         loaded = {t.task_id for t in tasks}
         problems += [f"{name}: listed but missing" for name in sorted(listed) if name not in loaded]
     if problems:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 import subprocess
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, mo
 
 from agent_harness_lab import __version__
 from agent_harness_lab.core.config import EvalConfig, canonical_hash
+from agent_harness_lab.core.endpoint import EndpointInfo
 from agent_harness_lab.dataset.base import LoadedDataset, Provenance
 from agent_harness_lab.dataset.loaders import tasks_hash
 from agent_harness_lab.errors import RunError
@@ -69,9 +71,19 @@ class BenchmarkInfo(BaseModel):
     skipped: dict[str, str] = {}
     synthetic: list[str] = []
     """Benchmarks among `benchmarks` whose tasks are made from real code by a rule (not upstream tasks)."""
+    base_images: dict[str, str] = {}
+    """Task id to the digest of the base image the run was checked against (`benchmark run`, from the
+    benchmark's image lock). Tasks without a lock entry are absent: their base image is not pinned."""
+    mode: Literal["controlled", "native"] | None = None
+    """Declared at run time. `controlled`: same harness and configuration for every model. `native`: each
+    model with its own recommended settings. Never inferred; absent means unlabelled."""
 
 
 class Manifest(BaseModel):
+    """`schema_version` stays 1 because every field added since is optional with a default: a newer reader
+    accepts an older manifest. An older reader rejects a newer one (`extra="forbid"`) rather than ignoring
+    fields it does not know. Add a field only with a default; bump `schema_version` for anything else."""
+
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
@@ -96,6 +108,13 @@ class Manifest(BaseModel):
     """Versions reported by the runner at preflight: Harbor, Docker, served model, engine."""
     benchmark: BenchmarkInfo | None = None
     """Set by `agentlab benchmark run`; absent for runs made from a config file."""
+    endpoint: EndpointInfo | None = None
+    """What the serving endpoint reported at run start; absent for simulated runs and older manifests."""
+    pid: int | None = None
+    host: str | None = None
+    """Process and machine of the run, so a reader can tell a killed run (SIGKILL cannot be caught) from a
+    live one when the status is still `running`. Absent in older manifests. `host` is the machine's own name:
+    it stays in manifest.json and is not written to report.md or any other published output."""
 
     @model_validator(mode="before")
     @classmethod
@@ -115,7 +134,9 @@ class Manifest(BaseModel):
         c = self.config
         return {
             "simulated": self.simulated,
-            "benchmark": None if self.benchmark is None else self.benchmark.model_dump(exclude={"skipped"}),
+            "benchmark": None
+            if self.benchmark is None
+            else self.benchmark.model_dump(exclude={"skipped", "base_images"}),
             "package_version": self.code.package_version,
             "seed": self.seed,
             "n_attempts": c.n_attempts,
@@ -205,6 +226,7 @@ def new_manifest(
     simulated: bool,
     runtime: dict[str, str],
     benchmark: BenchmarkInfo | None = None,
+    endpoint: EndpointInfo | None = None,
 ) -> Manifest:
     return Manifest(
         name=config.name,
@@ -235,4 +257,7 @@ def new_manifest(
         packages=installed_packages(),
         runtime=runtime,
         benchmark=benchmark,
+        endpoint=endpoint,
+        pid=os.getpid(),
+        host=platform.node(),
     )
