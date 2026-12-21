@@ -288,7 +288,12 @@ except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 for number, binary in enumerate(binaries):
     label = binary.parent.relative_to(base).as_posix()
-    if bad := meson_audit.library_problems(str(binary), APP, set(), run_build)[0]:
+    bad = [  # the test framework library is the one built by root from the restored source above
+        p
+        for p in meson_audit.library_problems(str(binary), APP, set(), run_build)[0]
+        if not p.startswith(f"libcmocka.so.0 resolves to {CMOCKA}/src/libcmocka.so.0,")
+    ]
+    if bad:
         results[f"{label}::<libraries>"] = "FAIL"  # an audit library, or one that does not come from /usr
         details.setdefault("library_problems", {})[label] = bad[:3]
         continue

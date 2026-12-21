@@ -320,7 +320,7 @@ if binary.is_symlink() or not binary.is_file() or binary.read_bytes()[:4] != b"\
     finish(0.0, "build_failed", error="the rebuild produced no u-boot executable")
 sealed = protected.blob_sha(binary)  # fixed right after the rebuild
 # From here on nothing the build user runs can add or replace a file in build/ (an object, the executable, a
-# library found through $ORIGIN): root-owned and read-only. The tests run in the home of the build user.
+# library found through $ORIGIN): root-owned and read-only. The tests run from the (read-only) source tree: some read files of it.
 try:
     meson_audit.lock_tree(APP / "build")
 except OSError as exc:
@@ -333,7 +333,9 @@ for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
     if binary.is_symlink() or protected.blob_sha(binary) != sealed:
         results[f"{command}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue
-    proc = run_build(f"cd /home/fwbuild && timeout 900 {binary} -T -c 'ut {command}'", 1000)
+    proc = run_build(f"cd /app && timeout 900 {binary} -T -c 'ut {command}'", 1000)
+    if proc.returncode != 0:
+        details.setdefault("ut_tail", {})[command] = (proc.stdout + proc.stderr)[-600:]
     lines = proc.stdout.replace("\r", "").splitlines()
     current: str | None = None
     for line in lines:
