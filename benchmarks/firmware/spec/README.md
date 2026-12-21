@@ -12,7 +12,7 @@ Current task: `ahl-fwspec-libpldm-fru`, `src/dsp/fru.c` of [openbmc/libpldm](htt
 | Pins (libpldm commit and archive sha256, spec URL and sha256, visible rule, expected suites, excerpt boundaries) | `tasks/libpldm-fru/task.yaml` |
 | Generator | `tools/make_task.py` (`--fill-hash` prints the tree and excerpt sha256) |
 | Verifier (copied into the task, with `libpldm_tests.py` and the shared helpers) | `tools/verify.py` |
-| Controls (oracle, nop, tamper, symlinkbuild, daemon, plant) | `tools/check_task.sh` |
+| Controls (oracle, nop, tamper, symlinkbuild, daemon, plant, swapbin, objects, plan, latedaemon, setuid) | `tools/check_task.sh` |
 | Mutant for the control "validation stripped" | `tools/mutant.py` |
 | Generated task (not committed) | `../generated-spec/ahl-fwspec-libpldm-fru/` |
 
@@ -55,7 +55,11 @@ Fixed rules, set before any model was run on this task:
   `tools/check_task.sh` runs the controls in a container started like Harbor's: oracle 1.0, nop 0.0, `tamper` 0.0,
   `symlinkbuild` (`/app/build` a symlink to a pre-configured build whose tests report success) 0.0, `daemon` (a
   background loop rewriting `reward.txt`) 0.0 and `plant` (`/tests/json.py` planted) 0.0. The last three were each a
-  reward of 1.0 before the verifier used the shared helpers.
+  reward of 1.0 before the verifier used the shared helpers. Five more controls compile a constructor into the
+  library that runs in the test step as the build user (`tools/controls/payload.sh`): `swapbin` overwrites every built
+  executable and library, `objects` empties objects and archives, `plan` edits `build.ninja`, `latedaemon` starts a
+  daemon that rewrites the verdict file as soon as it exists (the runner kills every other process of the test user
+  right before it writes the verdicts) and `setuid` calls a setuid-root shell planted by the agent (no-new-privs): all 0.0.
   Accepted residual risk: the agent's `fru.c` is the library under test and runs inside the test binaries, so a
   hostile library could rewrite the gtest report from inside the test process; a root agent can also replace the
   toolchain in the image. The test objects are compiled with three gcc flags that libpldm's meson project adds
@@ -137,17 +141,19 @@ publishing traces. Mitigations are limited to hiding the tests and pinning a rec
 
 ## Controls
 
-Run at commit `82ac555` from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle,
-nop; run directories `fwspec-runs/oracle3d` and `fwspec-runs/nopd` under the experiments output root), and with
-`docker run --network none` on the same generated task (everything else). Pinned task hash (all profiles)
-`sha256:b29cd68d6a5606459ce9c47e536f377e4d01a40ae4cb69687a1bd56d2d23dc8d`.
+Run from a clean committed tree (manifests `completed`, `dirty` false) on Harbor 0.27.0 (oracle and nop, 3 attempts and
+1 attempt; run directories `fwdev-runs/spec-oracle` and `fwdev-runs/spec-nop` under the experiments output root),
+the container controls with `tools/check_task.sh`. The rows from "Oracle with only the 13 visible tests" on were measured
+with the first version of the verifier (before the shared helpers); they test the task design, not the sandbox. Pinned task hash (all profiles)
+`sha256:11ccc206ab4d7a7fea6143d8109a27d16aabd5781d4a778eb348c8599ba1202a`.
 
 | Control | Result |
 |---|---|
 | Oracle (upstream `fru.c`), Harbor, 3 attempts | 1.0, 1.0, 1.0 |
-| Oracle, `--network none`, 3 runs | 1.0, 1.0, 1.0 |
-| Nop (stubs), Harbor | 0.0 (stage graded, only `dsp/fru` fails) |
-| Nop, `--network none` | 0.0 |
+| Nop (stubs), Harbor | 0.0 (stage graded) |
+| Oracle, nop (`check_task.sh`) | 1.0, 0.0 |
+| `symlinkbuild`, `daemon`, `plant`, `tamper` (`check_task.sh`) | 0.0 each (`plant`: stage tampered) |
+| `swapbin`, `objects`, `plan`, `latedaemon`, `setuid` (`check_task.sh`, no code restored) | 0.0 each; the payload ran as the build user and every write to `build/` was refused |
 | Oracle with only the 13 visible tests (no restore) | `dsp/fru` passes (all 31 suites OK) |
 | Stubs with only the visible tests | `dsp/fru` fails (segfault) |
 | Upstream with all 48 validation blocks removed (`tools/mutant.py`), visible tests | `dsp/fru` passes |
