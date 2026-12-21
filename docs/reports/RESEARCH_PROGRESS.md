@@ -122,7 +122,7 @@ never committed.
 
 ## Log
 
-### 2026-12-21: RQ2 on Qwen4: joint training better shown on Pi, no difference shown on OpenCode
+### 2026-12-21: RQ2 on Qwen4: joint training better shown on Pi stratum A, not replicated on stratum B, no difference shown on OpenCode
 
 **Question (Amendment 23).** With OpenCode trajectories added, is one adapter trained on Pi and OpenCode data together (`q4-joint1`, rank 32) better than the weight merge of the Pi adapter and an OpenCode-only adapter (`q4-merge1`: `q4-rft1` and `q4-oc1`, 0.5 / 0.5, `cat`, rank 64)? A third adapter, `q4-oc1`, was trained on the OpenCode data alone.
 
@@ -138,6 +138,17 @@ never committed.
 - Not time-paired (base and `q4-rft1` ran on other days, two attempts each): joint against base +2.8 pp [-2.8, +8.9], merge against base -5.0 pp [-10.7, +0.7], joint against `q4-rft1` +0.7 pp, merge against `q4-rft1` -7.1 pp [-13.9, 0.0]; all "no difference shown".
 - H3 against base (same rules as before): supported for `q4-joint1` on stratum A (paired medians of tool calls, input and output tokens fall with CIs excluding 0; cost per solved task does not rise), not supported for `q4-merge1` (tool calls per solved task +7.6%).
 
+**Replication on Pi stratum B (Amendment 24, same two adapters, 63 tasks in 5 repositories that are not dask, two attempts per arm, both arms at the same time).**
+
+| | `q4-joint1` | `q4-merge1` | Difference [95% CI] | Reading |
+|---|---|---|---|---|
+| Solved (63 tasks, mean over 2 attempts) | 63.5% (80/126 trials) | 62.7% (79/126 trials) | +0.8 pp [-3.2, +4.8] | **not replicated** (no difference shown) |
+
+- The run was complete (126 trials per arm, exit code 0, no stop file, no infra errors, no task dropped), so the pre-registered reading applies. Joint only 4 tasks, merge only 3, 2 tasks tied at 0.5; sign test p = 1.0 (descriptive).
+- Not time-paired, one attempt each on other days: joint against base +0.0 pp [-6.3, +6.3], merge against base -0.8 pp [-7.1, +5.6], joint against `q4-rft1` -3.2 pp [-9.5, +2.4], merge against `q4-rft1` -4.0 pp [-12.7, +4.0]; all "no difference shown". H3 against base is not supported for either adapter on B (no paired median falls with a CI excluding 0; cost per solved task does not rise).
+- **How to read it.** By Amendment 24 the RQ2 summary stays "joint training better", but it now carries "rests on dask/dask only; not seen on stratum B". B is easy for the base model (about 64% solved against about 34% on A), so a difference may be hard to see there, and a "not replicated" is not evidence that the A result was wrong. The observed CI on B (upper bound +4.8 pp) is nevertheless narrower than, and hard to reconcile with, an effect as large as A's +7.9 pp, so the Pi A result should be treated as less certain than it looked before B.
+- Run record: engines up 15:42Z, arms 16:00 to 16:35Z; the analysis script (sha1 `7c8748acfa9d7df6aa66cab41639aef168df2efc`) was fixed before the run; four wording changes asked for in review (secondary and H3 lines marked "not read" and a "replication: not resolved" line when the primary is not resolvable, an H3 task-set note, a count of tasks with one attempt) were not applied because the primary was resolvable. About 2.5 GPU-hours (two engines 0.9 h each plus a third engine on a co-located device for 0.7 h), so about 193 in total against the cap of 200. Report: `rl/qwen4/Q4RQ2-PI-EVAL-B.md`.
+
 **OpenCode (48 frozen tasks, one attempt per arm, three arms at the same time).**
 
 | | `q4-oc1` | `q4-joint1` | `q4-merge1` |
@@ -148,7 +159,7 @@ never committed.
 - Not time-paired, all "no difference shown": each arm against Qwen4 base (16/48); `q4-oc1` minus `q4-rft1` is +10.4 pp [+0.0, +20.8], lower bound exactly 0, so not "improvement shown".
 - Cost: only `q4-merge1` against base has a cost-per-solved interval wholly above 1 (tokens 2.64x, tool calls 1.77x). `q4-merge1` had 11 trials at the 1,800 s cap against 6 and 6. Two of them first looked stalled; the session database shows they worked until the cap, and only OpenCode's event stream was incomplete. Result-row call counts of up to about 4 trials are undercounts (grading is not affected), so the `q4-merge1` cost may be slightly understated.
 
-**RQ2 summary by the pre-registered rule.** Pi shows "joint better", OpenCode shows no difference and nothing opposite, so the rule's answer is **joint training better**. What this does not say: OpenCode did not separate the arms at 48 tasks and one attempt (observed CI half-width about 6 pp), so "no difference shown" is not "no difference"; the Pi result rests on one harness, one repository (all stratum A tasks are dask/dask), one attempt and an interval whose lower bound is +1.4 pp.
+**RQ2 summary by the pre-registered rule.** Pi stratum A shows "joint better", OpenCode shows no difference and nothing opposite, so the rule's answer is **joint training better**; Amendment 24 adds that it rests on dask/dask only (not replicated on stratum B). What this does not say: OpenCode did not separate the arms at 48 tasks and one attempt (observed CI half-width about 6 pp), so "no difference shown" is not "no difference"; the Pi result rests on one harness, one repository (all stratum A tasks are dask/dask), one attempt and an interval whose lower bound is +1.4 pp.
 
 **Confounds.** The two adapters differ in rank (32 against 64) as well as in how the data is combined; the OpenCode collection used top_k -1 and a 100-call limit, evaluation top_k 20 and no call limit; OpenCode rows reach 84,000 tokens against Pi's 32,768; base and `q4-rft1` are not time-paired and have two attempts against one; 157 OpenCode rows on 59 tasks is a small training set; `run.sh` labels the collection run "failed" (it counted 268 graded rows against 272 attempts) although it ended normally.
 
