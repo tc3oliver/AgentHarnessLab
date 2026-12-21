@@ -803,3 +803,92 @@ def test_a_verdict_is_not_taken_from_files_the_tests_or_their_daemons_can_write(
         src = (Path(__file__).parent.parent / "benchmarks/firmware/tools" / name).read_text()
         assert "testlog" not in src and "meson test" not in src.replace("`meson test`", "")
         assert 'skip=("meson-logs",)' not in src  # the whole build dir is locked, logs included
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "LD_AUDIT",
+        "GCONV_PATH",
+        "LOCPATH",
+        "NLSPATH",
+        "HOSTALIASES",
+        "BASH_ENV",
+        "ENV",
+    ],
+)
+def test_a_loader_variable_in_the_test_environment_is_tampering(monkeypatch, name):
+    ran = []
+    monkeypatch.setattr(protected.subprocess, "run", lambda *a, **k: ran.append(a))
+    with pytest.raises(protected.Tampered):
+        protected.run_tester(["/t"], {name: "/x/y"})
+    with pytest.raises(protected.Tampered):
+        protected.run_meson_test({"cmd": ["/t"], "env": {name: "/x/y"}}, 100)
+    assert ran == []  # refused before anything was cleaned or run
+    assert protected.forbidden_env({"PATH": "/usr/bin", "MALLOC_PERTURB_": "1"}) == []
+
+
+def test_scratch_dirs_are_emptied_before_every_test_run(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == "rm":
+            raise OSError("stop after the preparation")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(protected.subprocess, "run", fake_run)
+    with pytest.raises(OSError, match="stop"):
+        protected.run_tester(["/t"])
+    wiped = [c[1] for c in calls if c[0] == "find"]
+    assert (
+        wiped == list(protected.SCRATCH_DIRS) and calls[-1][0] == "rm"
+    )  # wiped before the test home is made
+    assert ["chmod", "1777", "/tmp"] in calls  # noqa: S108
+
+
+def test_files_written_by_the_test_user_are_read_only_when_plain_and_small(tmp_path):
+    ok = tmp_path / "ok.xml"
+    ok.write_text("<a/>")
+    assert protected.read_capped(ok) == "<a/>"
+    big = tmp_path / "big.xml"
+    big.write_text("x" * 100)
+    assert protected.read_capped(big, cap=99) is None
+    link = tmp_path / "link.xml"
+    link.symlink_to(ok)
+    assert protected.read_capped(link) is None
+    fifo = tmp_path / "fifo.xml"
+    os.mkfifo(fifo)
+    assert protected.read_capped(fifo) is None  # a FIFO must not block the verifier
+    assert protected.read_capped(tmp_path / "missing") is None
+
+
+def test_the_verifiers_turn_a_loader_variable_into_stage_tampered():
+    for name in ("verify.py", "verify_meson.py"):
+        src = (Path(__file__).parent.parent / "benchmarks/firmware/tools" / name).read_text()
+        assert src.count("except protected.Tampered") == 2 and "wipe_scratch()" in src
+
+
+def test_only_meson_own_library_path_inside_the_build_dir_is_accepted(tmp_path):
+    build = tmp_path / "build"
+    (build / "sub").mkdir(parents=True)
+    ok = f"{build}/:{build}/sub"
+    assert protected.forbidden_env({"LD_LIBRARY_PATH": ok}, build) == []
+    for bad in (f"{build}:/usr/local/lib", "", f"{build}::", f"{build}/../x", "/x/y", f"{build}-other"):
+        assert protected.forbidden_env({"LD_LIBRARY_PATH": bad}, build) == ["LD_LIBRARY_PATH"], bad
+    assert protected.forbidden_env({"LD_LIBRARY_PATH": ok, "LD_PRELOAD": f"{build}/x.so"}, build) == [
+        "LD_PRELOAD"
+    ]
+
+
+def test_the_library_audit_resolves_with_the_library_path_the_test_will_run_with(tmp_path):
+    seen = []
+
+    def run_user(cmd, timeout):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    audit.library_problems(str(tmp_path / "t"), tmp_path, set(), run_user, "/app/build/")
+    assert seen[0][1:3] == ["--library-path", "/app/build/"] and seen[0][3] == "--list"

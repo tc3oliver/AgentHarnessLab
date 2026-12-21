@@ -223,8 +223,9 @@ for _exe in sorted(to_relink):
 # From here on nothing the build user runs can add or replace a file in build/ (a library found through
 # $ORIGIN/.., an object, a test binary): root-owned and read-only, meson-logs/ included.
 try:
+    protected.wipe_scratch()  # nothing the build left in /tmp, /var/tmp or /dev/shm reaches a test
     meson_audit.lock_tree(APP / "build")
-except OSError as exc:
+except (OSError, RuntimeError) as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 # The pass-to-pass tests are run by the verifier itself, one by one, as the separate unprivileged test user
 # (not by `meson test` as the build user): no meson log or other file written by test code is a verdict.
@@ -249,7 +250,9 @@ for name in CONFIG["pass_to_pass"]:
         ):
             why = [f"{exe} changed after it was audited"]
         if not why:
-            why, _ = meson_audit.library_problems(exe, APP, build_libs, run_build)  # right before it is run
+            why, _ = meson_audit.library_problems(
+                exe, APP, build_libs, run_build, (entry.get("env") or {}).get("LD_LIBRARY_PATH")
+            )  # right before it is run
     else:  # a script or program that is not built here: only a pristine test file is trusted
         why = (
             []
@@ -263,6 +266,8 @@ for name in CONFIG["pass_to_pass"]:
         continue
     try:
         ok, note = protected.run_meson_test(entry, deadline - time.monotonic())
+    except protected.Tampered as exc:
+        finish(0.0, "tampered", step="test run", error=str(exc))
     except RuntimeError as exc:
         finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
     suites[key] = "OK" if ok else "FAIL"
@@ -297,6 +302,8 @@ for spec in CONFIG["fail_to_pass"]:
         continue
     try:
         status, tail = protected.run_tester([output, f"--gtest_filter={case}"], timeout=300)
+    except protected.Tampered as exc:
+        finish(0.0, "tampered", step="test run", error=str(exc))
     except RuntimeError as exc:
         finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
     if status != 0 or "[  PASSED  ] 1 test" not in tail:
