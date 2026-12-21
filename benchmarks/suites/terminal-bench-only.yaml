@@ -1,0 +1,4 @@
+name: terminal-bench-only
+version: 1
+description: Terminal-Bench only, for runs that report one benchmark.
+members: [terminal-bench-2.1]

@@ -30,6 +30,8 @@ class Selection:
     profile: str
     included: list[BenchmarkEntry]
     skipped: list[Skipped] = field(default_factory=list)
+    root: Path = Path()
+    """Repository root (parent of the catalog directory); dataset and harness configs are found here."""
 
     def info(self) -> BenchmarkInfo:
         return BenchmarkInfo(
@@ -69,12 +71,19 @@ def select(catalog: Catalog, suite: str, profile: str) -> Selection:
     if not included:
         why = "; ".join(f"{s.benchmark} ({s.reason})" for s in skipped)
         raise ConfigError(f"suite '{suite}' has nothing to run for profile '{profile}': {why}")
-    return Selection(suite, catalog.suites[suite].version, profile, included, skipped)
+    return Selection(suite, catalog.suites[suite].version, profile, included, skipped, catalog.root.parent)
 
 
-def dataset_data(entry: BenchmarkEntry, profile: str, *, pinned: bool = True) -> dict[str, Any]:
+def dataset_data(
+    entry: BenchmarkEntry, profile: str, *, pinned: bool = True, root: Path = Path()
+) -> dict[str, Any]:
     assert entry.dataset is not None  # noqa: S101 (validated by the spec)
-    data: dict[str, Any] = dict(read_yaml(Path(entry.dataset)))
+    path = root / entry.dataset
+    if not path.is_file():
+        raise ConfigError(
+            f"{entry.name}: dataset config {path} not found (relative to the catalog's repository)"
+        )
+    data: dict[str, Any] = dict(read_yaml(path))
     tasks = entry.profiles[profile]  # type: ignore[index]
     if tasks != "all":
         unknown = sorted(set(tasks) - set(data.get("task_names") or tasks))
@@ -88,17 +97,17 @@ def dataset_data(entry: BenchmarkEntry, profile: str, *, pinned: bool = True) ->
     return data
 
 
-def profile_hashes(entry: BenchmarkEntry) -> dict[str, str]:
+def profile_hashes(entry: BenchmarkEntry, root: Path = Path()) -> dict[str, str]:
     """The `tasks_hash` of each profile as loaded now, ignoring the pins (what `benchmark pin` prints)."""
     found: dict[str, str] = {}
     for profile in entry.profiles:
-        config = DatasetConfig.model_validate(dataset_data(entry, profile, pinned=False))
+        config = DatasetConfig.model_validate(dataset_data(entry, profile, pinned=False, root=root))
         found[profile] = tasks_hash(DATASETS.get(config.source.type)().load(config).tasks)
     return found
 
 
-def harness_config(name: str) -> dict[str, Any]:
-    path = Path(name) if name.endswith((".yaml", ".yml")) else HARNESS_DIR / f"{name}.yaml"
+def harness_config(name: str, root: Path = Path()) -> dict[str, Any]:
+    path = Path(name) if name.endswith((".yaml", ".yml")) else root / HARNESS_DIR / f"{name}.yaml"
     if not path.is_file():
         raise ConfigError(f"unknown harness '{name}': no {path}")
     return dict(read_yaml(path))
@@ -121,7 +130,7 @@ def build_config(
     seed: int = 0,
     harbor_version: str = "0.27.0",
     harbor_command: list[str] | None = None,
-    sandbox_network: str = "inference_only",
+    sandbox_network: str | None = None,
     trial_subnets: str | None = None,
     output_dir: str = "runs",
     sampling: dict[str, Any] | None = None,
@@ -129,9 +138,17 @@ def build_config(
 ) -> EvalConfig:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
         raise ConfigError(f"run name '{name}' may use letters, digits, '.', '_' and '-' only")
+    modes = {e.sandbox_network for e in selection.included}
+    if len(modes) > 1:
+        raise ConfigError(
+            "the selected benchmarks need different sandbox networks "
+            f"({', '.join(f'{e.name}: {e.sandbox_network}' for e in selection.included)}); "
+            "run them as separate suites, for example terminal-bench-only"
+        )
+    sandbox_network = sandbox_network or modes.pop()
     harness_list = []
     for h in harnesses:
-        data = harness_config(h)
+        data = harness_config(h, selection.root)
         if timeout_s is not None:
             data["timeout_s"] = timeout_s
         harness_list.append(data)
@@ -146,6 +163,14 @@ def build_config(
     }
     if harbor_command:
         runner["command"] = harbor_command
+    if any(e.declared_images for e in selection.included):
+        runner["declared_images"] = True
+    if preps := {e.verifier_prep for e in selection.included if e.verifier_prep}:
+        if len(preps) > 1:
+            raise ConfigError(
+                f"the selected benchmarks need different verifier preparations: {sorted(preps)}"
+            )
+        runner["verifier_prep"] = preps.pop()
     if trial_subnets:
         runner["trial_subnets"] = trial_subnets
     inference: dict[str, Any] = {"backend": backend, "base_url": base_url, "served_model": model}
@@ -165,7 +190,7 @@ def build_config(
         "model": model_data,
         "inference": inference,
         "harnesses": harness_list,
-        "datasets": [dataset_data(e, selection.profile) for e in selection.included],
+        "datasets": [dataset_data(e, selection.profile, root=selection.root) for e in selection.included],
         "runner": runner,
         "n_attempts": attempts,
     }

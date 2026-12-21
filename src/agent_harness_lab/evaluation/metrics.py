@@ -18,7 +18,10 @@ class Summary(BaseModel):
     n_graded: int
     n_solved: int
     pass_at_1: float | None
-    """First attempts only."""
+    """First attempts only, verifier errors left out (like infrastructure errors)."""
+    strict_pass_at_1: float | None
+    """First attempts only, every verifier error counted as a failure: an agent that breaks the verifier's
+    environment is not excluded. Shown next to `pass_at_1` everywhere."""
     mean_input_tokens: float | None
     mean_output_tokens: float | None
     mean_tool_calls: float | None
@@ -48,6 +51,9 @@ def _cell(dataset: str, harness: str, trials: list[TrialResult]) -> Summary:
     graded = [t for t in trials if t.outcome.graded]
     first = [t for t in graded if t.attempt == 1]
     n_solved = sum(t.outcome is Outcome.SOLVED for t in graded)
+    strict = [
+        t for t in trials if t.attempt == 1 and (t.outcome.graded or t.outcome is Outcome.VERIFIER_ERROR)
+    ]
     latencies = _complete([t.latency_s for t in graded])
     costs = _complete([t.cost_usd for t in trials])
     return Summary(
@@ -60,6 +66,7 @@ def _cell(dataset: str, harness: str, trials: list[TrialResult]) -> Summary:
         n_graded=len(graded),
         n_solved=n_solved,
         pass_at_1=sum(t.outcome is Outcome.SOLVED for t in first) / len(first) if first else None,
+        strict_pass_at_1=sum(t.outcome is Outcome.SOLVED for t in strict) / len(strict) if strict else None,
         mean_input_tokens=_mean([t.input_tokens for t in graded]),
         mean_output_tokens=_mean([t.output_tokens for t in graded]),
         mean_tool_calls=_mean([t.tool_calls for t in graded]),

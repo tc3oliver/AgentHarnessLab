@@ -1,0 +1,13 @@
+name: swebench-multilingual
+source:
+  type: git
+  url: https://github.com/laude-institute/harbor-datasets.git
+  commit: 37db108843a49bb31a592e37a75e2c40dc3f9749
+  path: datasets/swebench_multilingual
+split: test
+exclude_task_names:
+  - jekyll__jekyll-8761
+  - jekyll__jekyll-8771
+verifier_marker: "SWEBench Multilingual results starts here"
+license: MIT
+notes: 298 tasks (300 minus 2 whose FAIL_TO_PASS scenario only the gold patch defines), 42 repositories, 8 languages (Ruby, Java, Rust, JavaScript, PHP, Go, C, C++), adapted by Harbor from SWE-bench Multilingual. The licence is that of the SWE-bench Multilingual dataset card; each repository keeps its own licence and the harbor-datasets repository declares none. Base images are `swebench/sweb.eval.*:latest` (mutable tags). Evaluation only; never train on it.
