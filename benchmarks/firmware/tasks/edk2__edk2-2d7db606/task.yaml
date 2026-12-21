@@ -1,0 +1,31 @@
+id: edk2__edk2-2d7db606
+stack: edk2-host
+domain: bios
+category: bugfix
+language: [c]
+difficulty_estimate: medium
+source:
+  repo: tianocore/edk2
+  base_commit: ea233527e7b7df004abce5c7b6cf98f5db6628dc
+  gold_commit: 2d7db606364eb28805e9875891d6b6f3695702ef
+  archive_sha256: 277399661f9fe76f157629c2058f26d971f69d8196b209921abb51bc934d1ee0
+  author_date: "2026-09-09"
+  license: BSD-2-Clause-Patent
+submodules:
+  - UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+  - UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+  - UnitTestFrameworkPkg/Library/SubhookLib/subhook
+  - BaseTools/Source/C/BrotliCompress/brotli
+  - MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+  - MdePkg/Library/MipiSysTLib/mipisyst
+  - CryptoPkg/Library/OpensslLib/openssl
+  - CryptoPkg/Library/MbedTlsLib/mbedtls
+test_paths: ["/GoogleTest/", "HostTest\\.dsc$"]
+tests:
+  runner: gtest-edk2
+  dsc: [NetworkPkg/Test/NetworkPkgHostTest.dsc]
+  fail_to_pass:
+    - "Ip6DxeGoogleTest::Ip6ExtensionHeaderTest.ChecksHeaderAtEndOfQuote"
+    - "Ip6DxeGoogleTest::Ip6ExtensionHeaderTest.RejectsHeadersLongerThanQuotedData"
+    - "Ip6DxeGoogleTest::Ip6ExtensionHeaderTest.RejectsTruncatedHeaders"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 1800}

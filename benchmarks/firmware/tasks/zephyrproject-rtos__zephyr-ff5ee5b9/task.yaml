@@ -1,0 +1,32 @@
+id: zephyrproject-rtos__zephyr-ff5ee5b9
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 7f31488cd27ec3cdce18e13761acca5d2d4b8aba
+  gold_commit: ff5ee5b900856fc2c15538891bf8136287857b96
+  archive_sha256: 15a6eb52b9bd0559027a96e844b1e4c90f786287b2e3a1cf7f9141aac69b7425
+  author_date: '2026-12-15'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/net/ptp/port_events
+  - tests/net/ptp/tlv_mgmt
+  fail_to_pass:
+  - net.ptp.port_events.hybrid.ptp_port_events.management_set_rejects_invalid_pdelay_interval
+  - net.ptp.port_events.ptp_port_events.management_set_rejects_invalid_pdelay_interval
+  - net.ptp.tlv_mgmt.ptp_tlv_mgmt.management_error_status_without_display_data_round_trip
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

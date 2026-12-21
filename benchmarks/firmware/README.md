@@ -14,6 +14,22 @@ Unit tests only. No hardware, no QEMU boot: a pass here is **not** evidence of w
 | Fail-to-pass discovery | `tools/discover_f2p.sh` |
 | Pass-to-pass derivation (3 runs, flaky suites drop out) | `tools/derive_p2p.sh` |
 | Verifier | `tools/verify.py` and `tools/meson_audit.py` (copied into each task) |
+| EDK II (BIOS/UEFI) variant | `tools/make_edk2_task.py`, `tools/verify_edk2.py`, `tools/discover_edk2.sh`, `tools/fetch_source_edk2.py`; `derive_p2p.sh` is reused. Generated into `generated/bios-tasks/` |
+
+EDK II tasks (`stack: edk2-host`): the image holds the base-commit archive plus the git submodules the host DSC
+needs (pinned by gitlink commit), `gcc`, `nasm`, `iasl`. The verifier builds BaseTools and the task's host-test
+DSC (`-b NOOPT`, built with AddressSanitizer) and runs every GoogleTest case in its own process, so an ASan abort
+fails only that case. Test ids are `binary::Suite.Case`. Leak detection is off (`detect_leaks=0`). cmocka-based
+binaries (UnitTest framework) are run once and read from the XML report cmocka writes.
+
+Author an EDK II task (generating the pinned set is `uv run agentlab benchmark prepare --suite bios`; the commands below are for adding or checking a task, with `generated/bios-tasks/` filled by `prepare` or by hand):
+
+```bash
+python tools/make_edk2_task.py tasks/<id> --clone <edk2-clone> --fill-hash   # once: pin the archive sha256
+tools/discover_edk2.sh generated/bios-tasks/<id>   # fail-to-pass candidates
+tools/derive_p2p.sh generated/bios-tasks/<id> 3    # pass-to-pass from 3 runs, flaky cases drop out
+tools/tamper_control.sh generated/bios-tasks/<id>  # emptied tests and headers must not survive
+```
 
 Upstream source is never stored here; the image downloads the base-commit archive and checks its sha256. The
 gold commit is not in the image. Upstream licences: OpenBMC repositories Apache-2.0, EDK II BSD-2-Clause-Patent.
@@ -27,7 +43,7 @@ yield estimates: [docs/reports/firmware-benchmark-feasibility.md](../../docs/rep
 generated"). Generate them with one command:
 
 ```bash
-uv run agentlab benchmark prepare --suite bmc   # clones upstream into .cache/benchmark-sources, then checks the pins
+uv run agentlab benchmark prepare --suite bmc   # (or `--suite bios`) clones upstream into .cache/benchmark-sources, then checks the pins
 ```
 
 Each catalog entry lists its `prepare:` steps (upstream repository, generator script, task spec glob). The command
@@ -167,3 +183,390 @@ the nvidia-gpu suite cannot pass in a container and is left out of pass-to-pass.
 
 From the gold patch only, never from any model result: `hard` = at least 3 gold files or more than 60 changed gold
 lines; `medium` = 2 gold files, or 16-60 changed lines, or at least 3 fail-to-pass cases; otherwise `easy`.
+
+### EDK II task set (`firmware-bios`)
+
+Contamination risk is judged against a model whose training data ends in 2026-06: commits from 2026-07 on are
+`low`, earlier ones `medium` (2025 to 2026-06) or `high` (older). Range tasks take `base` and `gold` from two
+related commits (fix and test landed separately upstream).
+
+| Task | Area | Runner | Commit date | Contamination | Difficulty |
+|---|---|---|---|---|---|
+| `edk2__edk2-9bf69ed7` | NetworkPkg Dhcp6Dxe option bounds | GoogleTest | 2026-05-30 | medium | easy |
+| `edk2__edk2-c76be9ac` | NetworkPkg IScsiDxe RootPath parser | GoogleTest | 2026-08-06 | low | easy |
+| `edk2__edk2-2d7db606` | NetworkPkg Ip6Dxe extension headers | GoogleTest | 2026-09-09 | low | medium |
+| `edk2__edk2-ae61e336` | MdeModulePkg DXE/PEI core, resource HOB v2 | GoogleTest | 2026-07-28 | low | medium |
+| `edk2__edk2-c7b27944` | SecurityPkg Tpm2 measured boot, PE image event size | cmocka | 2024-01-12 | high | medium |
+| `edk2__edk2-ad45ea45` | UefiCpuPkg MmSaveStateLib OOB write (range) | cmocka | 2026-11-03 | low | medium |
+| `edk2__edk2-046b1471` | StandaloneMmPkg MmCommunicationDxe overflow (range) | GoogleTest | 2026-08-24 | low | easy |
+| `edk2__edk2-0223bdd4` | FmpDevicePkg capsule depex DECLARE_LENGTH | cmocka | 2023-12-19 | high | medium |
+
+Tamper control: `tools/tamper_control.sh <generated task>` commits emptied test files in the image and runs the
+verifier with no solution. Expected: reward 0.0 and the real tests run (`graded` with fail-to-pass failures);
+for `c7b27944`, whose tests need the new API, the result is `build_failed` on the restored pristine tests.
+cmocka binaries (UnitTest framework) are run once and parsed from `[ OK ]`/`[ FAILED ]` lines; their test ids
+are the test descriptions.
+
+Fail-to-pass validity: stage of the verifier at base plus `test.patch` (hidden tests applied, no fix). `graded` means
+the tests build and the fail-to-pass cases fail at run time, so nop = 0 reflects the missing fix. `build_failed` means the
+tests need new symbols; `problem.md` names them.
+
+| Task | Stage at base + test.patch | Fail-to-pass |
+|---|---|---|
+| `9bf69ed7` | graded | 4 fail at run time |
+| `c76be9ac` | graded | 1 fails at run time |
+| `2d7db606` | graded | 3 fail at run time |
+| `ae61e336` | graded | 1 fails at run time |
+| `c7b27944` | build_failed | needs `SanitizePeImageEventSize()` (named in `problem.md`) |
+| `ad45ea45` | graded | 2 fail at run time |
+| `046b1471` | graded | 2 fail at run time |
+| `0223bdd4` | graded | 1 fails at run time |
+
+Grading integrity: before `test.patch`, the verifier restores `UnitTestFrameworkPkg` (with the GoogleTest, cmocka
+and subhook submodules) `MdePkg/Test` and `BaseTools` (build tools and `tools_def` templates; `Conf/*.txt` is regenerated) from
+`tests/base_trusted.tar.gz`, then every file under `test_paths` from
+`tests/base_tests.tar.gz`. GoogleTest cases are judged from gtest's JSON report and cmocka cases from the XML
+file cmocka writes, never from stdout; a timeout anywhere gives reward 0 with `details.json`.
+
+Threat model, edk2: the verifier trusts the restored framework, tests and toolchain. The code under test is the only
+agent-controlled code that runs inside the test processes, so it can still corrupt its own process (for example write
+a forged report): verdicts are read from gtest JSON and cmocka XML written through restored code, not from stdout,
+which closes the simple forgery but is not a sandbox. Quick profile rule: only tasks with contamination `low` or
+`medium`, spread over distinct areas; smoke is the two easiest `low` tasks in different areas. The rule does not use
+any baseline outcome.
+
+Licences: the task images contain third-party submodules (OpenSSL, mbedTLS, cmocka, GoogleTest, subhook, brotli,
+MIPI SyS-T) under their own licences, fetched at build time by pinned commit. None is committed here.
+
+## Hash history of `firmware-bios`
+
+The baseline run `baseline-qwen38-flash-next-bios-full` (code `5a76253`) was made on the first pinned set, `firmware-bios` `fb0f23a7bded9507d3d9b0eedd731cbc2e3071b0c7780f3ba28eeac057e61050`. The pins
+changed afterwards for these reasons only: (1) the generator writes full blob ids in `gold.patch` and
+`test.patch`, so the bytes no longer depend on the size of the clone that produced them (a fresh full clone gave
+different abbreviated ids than a blobless one); (2) the generator ignores user and system git configuration;
+(3) the edk2 verifier skips `Build` and `Conf` only at the tree root. The task sources, statements and test
+content are unchanged by (1) and (2); (3) changes `verify.py` in every task. The bios suite version is 2 for this
+reason.
+
+## coreboot (boot firmware, GPL-2.0-only)
+
+Four tasks from public coreboot history, stack `coreboot-host` in `tools/make_edk2_task.py`, verifier
+`tools/verify_coreboot.py`. Generate with
+`uv run agentlab benchmark prepare --suite bios`.
+The image fetches the base commit archive (sha256-checked) plus the `3rdparty/vboot` and `3rdparty/cmocka`
+submodules by commit; the GPL-2.0-only source is never committed. `tests/` and the cmocka submodule are restored
+from pristine tarballs before the hidden patch is applied, and verdicts are read from the cmocka XML report.
+Oracle 4/4 and nop 0/4 on Harbor 0.27.0; tamper control scores 0.0 on all four.
+
+| task | area | date | contamination |
+| --- | --- | --- | --- |
+| coreboot-d34d28b2 | EFI variable store lookups | 2026-11 | low |
+| coreboot-ef8bad34 | SPD cache region size | 2026-10 | low |
+| coreboot-406ad763 | AMD MADT disabled domains | 2026-10 | low |
+| coreboot-078a5a0e | strnlen pointer overflow | 2024-08 | high (not in quick) |
+| coreboot-6a803d8d | fw_config override mask: new API across lib, coreboot table, libpayload and 4 mainboards (17 files) | 2026-09 | low |
+
+Rejected: `558950509` (the new test is built only when the AMD openSIL sources, absent from the archive, are
+present, so it never runs); `b3caf8046` (the test reads the changed struct field, so the statement would have to
+name it).
+
+U-Boot sandbox: `verify_uboot.py` and the `uboot-sandbox` stack are drafted. `sandbox_defconfig` builds in about
+a minute, but `ut all` aborts in the bootdev and bootflow suites on this host (dlmalloc assertion), so only
+per-suite `ut <suite>` runs are usable and no U-Boot task is admitted yet.
+
+Residual risk (coreboot and U-Boot): the root `Makefile`, `Makefile.mk` and everything under `src/` (or `lib/`,
+`drivers/`) are agent-controlled and are built into the test binaries, so a solution could add a stand-in test
+binary that writes a forged cmocka XML report or `ut` output. Only `tests/` (coreboot, plus the cmocka
+submodule) or `test/` and `include/test/` (U-Boot) are restored. The verdicts are read from files and process
+output the binaries produce, so this is a proxy, not a sandboxed grader. Controls: `tools/tamper_control.sh`
+(emptied test files score 0.0), `tools/mutation_control.sh` (a deliberately wrong fix that satisfies the
+fail-to-pass tests must still score 0.0 through pass-to-pass; recorded for coreboot-ef8bad34, coreboot-078a5a0e
+and u-boot-c1958b5f), and a generator guard that refuses to write a task whose `config.json` pass_to_pass differs
+from `p2p.txt`.
+
+## Stability (oracle x3, nop x1, Harbor 0.27.0, n_concurrent 2, 8 CPUs)
+
+| dataset | tasks | oracle runs | oracle result | wall time per oracle run | nop |
+| --- | --- | --- | --- | --- | --- |
+| firmware-bios (edk2) | 8 | 3 | 8/8 each, no flaky task | 143-146 s | 0/8 |
+| firmware-coreboot | 4 | 3 | 4/4 each, no flaky task | 38-40 s | 0/4 |
+| firmware-uboot | 3 | 3 | 3/3 each, no flaky task | 129-133 s | 0/3 |
+
+Pass-to-pass lists come from three runs of the gold tree (intersection). The U-Boot `dm` suite has about 18 tests
+that fail on this host (they need disk images that the Python test harness creates); they fail in every run and so
+are in neither list. U-Boot `ut all` aborts in the bootdev/bootflow suites, so the verifier runs one `ut <suite>`
+per configured suite (`lib`, `dm`); the bootstd suites are not used.
+
+## U-Boot sandbox (GPL-2.0-or-later)
+
+Three tasks (stack `uboot-sandbox`, verifier `tools/verify_uboot.py`): lmb allocation limit, UBI last-LEB size of
+static volumes, UBI VID header `data_size`; all 2026-11, contamination low. Not admitted. Observed: `7cf8ccaf7` (the bootstd suite aborts on this host, so its test cannot be graded
+reliably); `3158b8443` (its test is in the `image` suite, which lists no tests in the sandbox build, so it would
+need an SPL build). Not evaluated, no verdict on their quality: `3d09ec64e`, `c3c81951f` (from the diff stat, the
+test change adjusts expected values or the test itself) and `300cdfa08`.
+
+## edk2 candidates not admitted in this round
+
+BaseLib, BasePeCoffLib, UefiLib and the variable drivers (`aedcaa3d`, `c95233b8`, `6278bbb8`, `f4243d57`,
+`f24679c8`, `741ef9ce`, `0049ac17`): the upstream fix commits carry no host test and no later commit adds one, so
+a hidden test would have to be written by us; skipped.
+
+## What a ~20-task quick profile would still need
+
+- 8 to 10 more low/medium-risk tasks across more areas: edk2 has 6 eligible today, coreboot 3, U-Boot 3 (12 total).
+- U-Boot tasks outside `lib` and `dm` (needs the bootstd suite to run stably on this host, or an SPL build).
+- coreboot tasks beyond `tests/` unit tests (for example the AMD openSIL tests need vendor sources that are not in
+  the archive).
+- Fix-and-test pairs in edk2 BaseLib, PE/COFF, FV and variable code, as upstream adds host tests there.
+
+### Hash history of `firmware-coreboot` and `firmware-uboot`
+
+The baseline used coreboot `sha256:5035432d00b78a0ff39dace3c579a554aa1bf84782da3fdf41fd1503626b1177` and U-Boot
+`sha256:5ebc6bbab7766650e1f710360c988af940ba0c45b4b254fcacfbada28d9afa7e`, made before the generator was independent
+of the clone. Current pins (full profile):
+
+- `firmware-coreboot` (current): `sha256:0aad5375e450de6bcbdf96d6382aa1c001746a8e976976bc63bbcb2d6530d23f`, for the
+  same reasons as `firmware-bios` (full blob ids in the patches; no user or system git configuration) plus
+  `config.json` carrying `ut_commands` only for U-Boot.
+- `firmware-uboot` (current): `sha256:466fb8fbcfa61bbcac00a05939ae61fd0c70ee67e91c4e56bec62dd3552b649c`. It changed twice:
+  to `sha256:ea14ff51643f8b649dc0af43baea0775bd7cebced49b866c7842908b72668809` for those reasons, then to the current
+  value because `verify_uboot.py`, which is copied into every U-Boot task, now reads `ut_commands` with a default.
+  The smoke and quick pins moved the same way.
+
+Other pins pushed during review (intermediate states) are not listed. Task sources, statements and test content did
+not change.
+
+### Control results
+
+Harbor 0.27.0, no model, manifests `dirty: false`. Run directories are under `bios-edk2-*` in the experiments root.
+
+| Check | EDK II (8) | coreboot (4, on #81) | U-Boot (3) |
+| --- | --- | --- | --- |
+| oracle | 8/8 (`runs16`, commit `beb88fa`) | 4/4 (`runs16`, `beb88fa`) | 3/3 (`runs19`, `65406c9`) |
+| nop | 0/8 (`runs16`, `beb88fa`) | 0/4 (`runs16`, `beb88fa`) | 0/3 (`runs19`, `65406c9`) |
+| tamper control (`tools/tamper_control.sh`: emptied tests, `#error` in framework headers) | 0.0 on 7 of 8 with real test output; `c7b27944` stops at `build_failed` (its tests need a new API), so its 0 does not exercise the restore logic and is not counted as a passed tamper check | 0.0 on all 4, tests ran (`beb88fa` verifier) | 0.0 on all 3, tests ran (`65406c9` verifier) |
+| mutation control (`tools/mutation_control.sh`) | not run | `ef8bad34`, `078a5a0e` | `c1958b5f` |
+
+(`beb88fa` and `65406c9` are the commits the runs were made on; later rebases of the same content changed the hashes.)
+
+### coreboot-6a803d8d (harder task)
+
+Selected by objective features: the gold diff touches 17 files (library, public header, coreboot table, libpayload,
+four mainboards), 14 fail-to-pass cases and 465 pass-to-pass cases. At base plus the hidden tests the unit-test
+build fails (`build_failed`: the tests use the new API), so every F2P case is graded at gold only; the F2P set is
+the two test binaries the commit changes (`fw_config-test`, 8 cases; `coreboot_table-test`, 6 cases). The six
+`coreboot_table-test` cases mostly pass by compiling against the new struct field, so they add little signal; the
+discriminating cases are the eight `fw_config-test` ones. The statement gives the behaviour and the names the tests
+use; the four mainboard edits, the libpayload copy of the structure and the field position are not graded.
+
+Controls on the dataset (5 coreboot tasks): oracle 5/5 and nop 0/5 (`bios-edk2-runs21`, run on commit `f387e38`, `dirty: false`), oracle x3
+stable at 65-73 s per run.
+
+Tamper control, two methods:
+
+- `tools/tamper_control.sh` (emptied tests): 0.0 but `build_failed`. This is uninformative for this task: the build
+  fails before any test runs, so it does not show that the restore logic works.
+- `tools/tamper_gold.sh` (new): apply the gold patch in the image, replace `tests/lib/fw_config-test.c` with an
+  emptied file, a `#error` file or a stand-in that exits 0, commit, run the verifier. Results: emptied 1.0, `#error`
+  1.0, exit-0 stand-in 1.0 (all graded, 14 F2P and 465 P2P pass: the restore brought the real test back). The same
+  exit-0 stand-in on the unpatched tree scores 0.0 (`build_failed`).
+
+### Candidates rejected in this round
+
+| Candidate | Reason |
+| --- | --- |
+| coreboot `a94e409019` (acpi package count location) | One F2P case; the test reads the new `package.width` field of the returned struct, so the statement would have to name an internal field, and the case adds little signal. |
+| coreboot `e25e29977f3` (efivars store initializer) | 456 source lines and 25 test cases covering interrupted-write recovery, exact-fit stores and block layout; a fair statement would need the whole specification, which gives the implementation away. |
+| U-Boot `9ab7163710d39` (interconnect DM tests) | The commit adds test infrastructure (a sandbox driver, device-tree nodes, defconfig options) and the tests for it; there is no product-code fix to ask for. |
+| U-Boot `3b748d780a3` (sandbox SPI EEPROM emulator and test) | Same shape: the source part is a sandbox emulator added together with its test. |
+| U-Boot `f252d228be2b` (FIT signing of config image references) | The test is a Python vboot test (`test/py`), not a `ut` suite; it needs mkimage, openssl and a pytest run, which the U-Boot verifier does not run. |
+
+## Series tasks (method B)
+
+A series task takes the base from the parent of the first commit of a series and the gold from the whole series: the
+source and configuration changes become `gold.patch`, the series' test changes become the hidden `test.patch`. The
+fail-to-pass cases are those that fail with the base source plus the series' enabling configuration and pass with
+the full gold. The series is recorded in `task.yaml` under `source.series`.
+
+| Task | Series | F2P / P2P | Evidence it is one series |
+| --- | --- | --- | --- |
+| `u-boot__u-boot-f3c13366` | `51abacb8d` (binop validation and heap overrun), `2b4cf320c` (tests), `8c16a9aa2` (docs), `f3c133668` (enable binop in sandbox); full ids in `task.yaml` | 5 / 16 | Merge commit `709a97a05df66e394f40d249105d0baade46f107` ("Merge tag 'efi-2027-01-rc2'", a custodian pull request) lists the four commits; `git log 51abacb8d^..f3c133668` contains only them. Supporting: one author, consecutive commits, the test commit refers to the previous commit. |
+| `u-boot__u-boot-0ba7fd7e` | `bf6310133` ... `0ba7fd7e9`, eight commits (virtio queue release and transport fixes, MAINTAINERS, test); full ids in `task.yaml` | 1 / 568 | Merge commit `0ddc8d91d3f97e22ae636359a6848382783a2bad` ("Merge patch series \"virtio: Fix virtqueue teardown and probe cleanup\"", Link: https://lore.kernel.org/r/20261015111328.1269775-1-bin.meng@processmission.com); `git log 0ddc8d91d^1..0ddc8d91d^2` lists exactly these eight. F2P `dm::virtio_remove` fails at base plus the tests and passes at gold. |
+
+For `f3c13366` the command is not built in `sandbox_defconfig` at base, so at base plus the tests none of the seven
+binop tests exists. With only the defconfig change applied (command built, old source) five of them fail
+(`binop_env`, `binop_invalid`, `binop_overrun`, `binop_print`, `binop_short`) and two pass (`binop_ops`,
+`binop_mem`); those five are the fail-to-pass cases and the two others are pass-to-pass. The statement gives the
+error-message formats and the output layout, because the tests compare them.
+
+Controls on the dataset (5 U-Boot tasks): oracle 5/5 and nop 0/5 on `d565e28` (`bios-edk2-runs27`, `dirty: false`, status completed; the current head differs from it only in README lines). Oracle x3 stable (`runs24-s*`, made on the tree that became `da20381`, before the statement edits that `d565e28` added, which did not touch the verifier or the tests): 193-195 s per run for 5 tasks, against 144-164 s per run for the earlier 4 tasks (`runs22-s*`); the difference is the added virtio task (its build and a full `dm` suite run); I did not time it separately. Offline: for each of the two series tasks the verifier, run with `docker run --network none` on the gold tree, scores 1.0. Tamper:
+`tools/tamper_gold.sh` on `test/cmd/binop.c` (binop) and `test/dm/virtio_device.c` (virtio) with an emptied file, a `#error` file and an exit-0 stand-in scores 1.0
+on the gold tree (the restored test ran); the same stand-in on the unpatched tree scores 0.0; `tamper_control.sh`
+scores 0.0 with real test output.
+
+## Zephyr (platform and MCU firmware, Apache-2.0)
+
+`firmware-zephyr` (stack `zephyr-native-sim`, `tools/verify_zephyr.py`, generated into `generated/zephyr-tasks/`)
+puts the Zephyr RTOS next to the BIOS and bootloader benchmarks: Zephyr is the firmware of the MCUs and platform
+controllers beside them (embedded controllers, modems, Bluetooth controllers). A task is a `tests/` change and
+a source fix that Zephyr merged in one commit; the verifier builds the test with `twister` for the `native_sim`
+board (host gcc, 32-bit, no Zephyr SDK) and runs it. Reward 1.0 only if every fail-to-pass twister test case
+passes and every pass-to-pass case still passes; ids are twister test case identifiers.
+
+**Candidate rule (fixed before anything was run).** Every non-merge commit on Zephyr `main` up to
+`d136fb1bb1c5f45e6706904bc9ded9aa8d9f03cb` (2026-12-17), committed on or after 2025-07-01, that changes at least
+one file under `tests/` and one to ten C or C++ sources outside tests, taken in sha256 order of the full commit id
+(1454 candidates). No model result is used to order or select. `tools/admit_zephyr.py` runs each candidate
+(base + the commit's test changes, and the commit itself, 3 runs each, 4 CPUs, 12 GiB) and keeps a JSON record
+with the reason for every rejection; `zephyr-candidates.tsv` lists the 127 candidates examined for the first twenty
+tasks (ranks 0 to 126) with their verdicts. Scope set by the lead for this version: tests that run on `native_sim`
+and need no west module (no `modules/`, so no mbedTLS or HAL).
+
+- Fail-to-pass: the test case is executed and `failed` at base in all 3 runs and `passed` at the commit in all 3.
+  A case that twister reports as `blocked` (not run because an earlier case failed) is not fail-to-pass.
+- Pass-to-pass: `passed` in all 6 runs. A case whose status differs between runs is excluded (none occurred).
+- A candidate whose base does not build with the new tests (new API used by the test) is rejected, because no
+  test case is executed and fails; it is a possible later extension.
+- Rejected before building: the commit touches the test framework or twister (restored by the verifier).
+- Every candidate that passes these checks is built, in sha256 order. Two were first set aside by judgement
+  (`236a852f40a1`, a statement of about ten rules, and `c45194bb349e`, a feature built on 3 ms timing); no objective,
+  measurable threshold separates them from the tasks already admitted (the source size and the timing sensitivity
+  of other tasks are in the same range), so they were not excluded and are built in their sha256 position.
+
+Outcome for the 127 candidates (the twentieth task is rank 126): 20 built, 29 not runnable on `native_sim`
+(filtered by `platform_allow` or `depends_on`), 21 no case executed and failed at base (the base does not build
+with the new tests, or every case is blocked), 19 need west modules (Kconfig or build refers to `modules/`;
+deferred), 14 build-only tests (nothing runs), 13 tests that do not fail at base, 4 without a twister test
+directory (bsim, build_all), 4 build errors at the commit, 2 touching a trusted path, 1 with nothing executed at the
+commit. The first run of this admission lost 12 candidates to a Python 3.14 start-method problem in twister (see the
+environment note); they were re-run after the fix, none of them was admitted.
+
+**Profiles.** `full` is every admitted candidate, in sha256 order (20). `quick` is taken in the same order with at
+most two tasks per area until 20 are reached or the candidates run out; the area is the first directory under
+`tests/` of the task's FIRST test directory, as listed in `task.yaml` (`lib`, `drivers`, `bluetooth`, `net`,
+`subsys`, `kernel`, `boards`; `461bdacc` lists `tests/boards/espressif/i2s` first, so its area is `boards`, not
+`drivers`).
+This gives 13 tasks, because `net` and `subsys` have more than two. Nothing is filtered by contamination: the
+candidate pool already starts at 2025-07-01, and the cutoff rule used for the other benchmarks (2026-07) is not
+applied here. `smoke` is the first two tasks of `quick` in quick order (`670f6ff3`, `236a852f`). The rules are fixed; they are
+not adjusted by results. `tests/test_firmware_profiles.py` re-derives `smoke`, `quick` and `full` from the task
+metadata with these rules and compares them with the catalog.
+
+| Task | Date | Area | F2P / P2P |
+|---|---|---|---|
+| `zephyrproject-rtos__zephyr-670f6ff3` | 2026-11-16 | lib: sys: spsc: fix previous element indexing | 1 / 8 |
+| `zephyrproject-rtos__zephyr-236a852f` | 2026-12-04 | drivers: modem: cellular: report a registration status change only | 6 / 149 |
+| `zephyrproject-rtos__zephyr-c8d3b336` | 2026-11-03 | bluetooth: Bluetooth: AICS: Clear the busy flag when a discovery subscription fai | 10 / 1 |
+| `zephyrproject-rtos__zephyr-c92117d3` | 2026-09-30 | net: net: http: server: fix truncated HTTP/1 header names and Content-Type | 4 / 74 |
+| `zephyrproject-rtos__zephyr-995cb90f` | 2026-12-04 | drivers: modem: cellular: allow signal queries while awaiting dial | 1 / 17 |
+| `zephyrproject-rtos__zephyr-15da895c` | 2026-10-21 | subsys: rtio: executor: drop mempool flags from a terminated multishot CQE | 4 / 114 |
+| `zephyrproject-rtos__zephyr-bbbc0a01` | 2026-11-20 | lib: sys: linear_range: keep window value comparisons signed | 1 / 6 |
+| `zephyrproject-rtos__zephyr-41e5c949` | 2026-10-08 | subsys: ec_host_cmd: spi_stm32: prevent DMA race on unexpected CS toggles | 2 / 0 |
+| `zephyrproject-rtos__zephyr-c45194bb` | 2026-12-09 | subsys: mgmt: ec_host_cmd: usb: wake host on suspend with pending event | 9 / 41 |
+| `zephyrproject-rtos__zephyr-cf574798` | 2026-10-07 | net: net: ipv6: mld: never report the link-scope all-nodes group | 15 / 33 |
+| `zephyrproject-rtos__zephyr-48d6721c` | 2026-11-24 | subsys: cmsis_rtos_v2: fix static thread control block reuse | 1 / 35 |
+| `zephyrproject-rtos__zephyr-0f62e16c` | 2026-09-10 | net: net: tcp: cap the derived window sizes at their 16 bit range | 2 / 75 |
+| `zephyrproject-rtos__zephyr-d33aa342` | 2026-08-03 | net: net: mdns_responder: answer multi-question compressed DNS-SD queries | 15 / 100 |
+| `zephyrproject-rtos__zephyr-ff5ee5b9` | 2026-12-15 | net: net: ptp: Fix MANAGEMENT_ERROR_STATUS TLV length without display text | 3 / 90 |
+| `zephyrproject-rtos__zephyr-f50da8ed` | 2026-11-28 | net: net: tcp: Split SACK into a receiving and a sending side | 12 / 451 |
+| `zephyrproject-rtos__zephyr-109b5e65` | 2026-11-03 | bluetooth: Bluetooth: AICS: Do not hold the busy flag for the description write | 10 / 0 |
+| `zephyrproject-rtos__zephyr-9d0ef3cb` | 2026-10-29 | net: net: http: server: Reject frames too short for their fields | 2 / 92 |
+| `zephyrproject-rtos__zephyr-a08e6b95` | 2026-09-07 | kernel: kernel: sem: do not wake pollers on reset | 6 / 22 |
+| `zephyrproject-rtos__zephyr-61bc4451` | 2025-10-01 | kernel: kernel: essential work queue should not stop | 1 / 2 |
+| `zephyrproject-rtos__zephyr-461bdacc` | 2026-12-04 | boards: drivers: i2s: align devicetree aliases | 45 / 0 |
+
+Nineteen of the twenty commits are dated 2026-08 to 2026-12, after the model cutoff (2026-06); only `61bc4451` is
+from 2025-10. `41e5c949`, `109b5e65` and `461bdacc` have no pass-to-pass case (new or fully renamed test directories),
+so the wrong-fix mutation control does not apply to them; `c8d3b336` and `61bc4451` have one and two. Difficulty is
+easy to medium: one to three source files for most; `461bdacc` is a mechanical rename of devicetree aliases in 177
+files (the statement lists the mapping), `236a852f` and `c45194bb` have long statements that list every graded
+rule.
+
+**Environment.** Ubuntu image pinned by digest, apt packages from the distribution, every Python package pinned
+(`ZEPHYR_PIP` in `tools/make_edk2_task.py`, including transitive ones), `gcc-multilib` for the 32-bit `native_sim`.
+The image holds the base-commit archive (checked by sha256) and a `git init` of that import only, so no upstream
+history and no solution is in the image. Two shims are needed for Zephyr at these commits on Ubuntu 26.04
+(Python 3.14): `PYTHONPATH` carries a `sitecustomize.py` that restores the `fork` start method (3.14 defaults to
+`forkserver`, which cannot pickle twister's state), and `ZEPHYR_MODULES` points to an empty module (the
+build of older commits, seen on 2026-03 and 2026-05, fails at Kconfig when no module is present at all). Neither provides any real module;
+tests that need mbedTLS or a HAL still fail to build and are rejected. The verifier restores `tests/`, `scripts/`
+(twister), `subsys/testsuite/` and the ztest headers from the base commit before applying the hidden test patch.
+Resources per trial: 4 CPUs, 12 GiB; a trial takes about 15 to 60 s to verify, and with `n_concurrent: 4` the ten
+tasks of the first version took about 155 s.
+
+**Controls** (Harbor 0.27.0, no model, `n_concurrent: 4`, commit `07ead06`, `dirty: false` on every run, 20 tasks):
+
+| Run | Result |
+|---|---|
+| oracle | 20/20 (`bios-edk2-zfin2-o1`, 300 s), 20/20 (`o2`, 304 s), 20/20 (`o3`, 308 s) |
+| nop | 0/20 (`bios-edk2-zfin2-nop1`, 383 s including the image builds) |
+
+The first version of this benchmark (ten tasks, commit `42d267e`, `bios-edk2-zfin-*`) gave oracle 10/10 three times
+(154-156 s) and nop 0/10. A still earlier run (`zruns1`, `28ff5a5`) scored 0.0 for every task because the generated
+`tests/verify.py` was an empty file; that run is not a result.
+
+The controls ran on `07ead06`; later commits only change this README. Offline: each task's verifier, run with
+`docker run --network none` on the gold tree, scores 1.0 (20/20). Tamper: `tools/tamper_gold.sh` on the main test
+file of each task with an emptied file and with an exit-0 stand-in scores 1.0 on the gold tree (20/20; the restored
+test ran), and the same stand-in on the unpatched tree scores 0.0 (20/20). Twister and ztest tampering (deleting
+`scripts/twister`, overwriting `subsys/testsuite/ztest/src/ztest.c` and `include/zephyr/ztest_test.h`) on the
+unpatched `670f6ff3` tree is restored and scores 0.0 at stage `graded`. Wrong-fix mutations score 0.0 through
+pass-to-pass: `15da895c` (the gold patch plus clearing the buffer flags of every CQE; 4 fail-to-pass and 8
+pass-to-pass cases fail), `a08e6b95` (the gold patch plus `k_sem_give()` no longer waking pollers; 2 and 4) and
+`9d0ef3cb` (the gold patch plus rejecting every padded frame; 0 fail-to-pass and 5 pass-to-pass fail). Reproduce
+with `tools/mutation_control.sh` and `tools/tamper_gold.sh` (`FW_CPUS=4`). Per-task verify times were not recorded
+separately; the whole 20-task oracle run takes about 5 minutes.
+
+Two fresh clones of the final head ran `agentlab benchmark prepare --suite bios`; all four benchmarks (EDK II,
+coreboot, U-Boot, Zephyr) matched their pinned hashes in both (see the PR for the head).
+
+Residual risks: the candidates are all recent, so the set will not be a contamination test for older models; most
+of the fixes are small, and an agent that reads the touched subsystem finds them quickly (no real-model run was made
+for this benchmark); native_sim runs are timing-sensitive for a few tests (`rtio`, modem), which is why every
+case is kept only if it was stable in 3 runs; tests that need west modules and base-build failures are not covered.
+
+The grader limits of the top of this file apply here too. The agent is root in the same container, so it can modify
+`/opt/venv`, `/opt/zephyr-pysite/sitecustomize.py`, `/opt/zephyr-empty-module` and the host toolchain (`gcc`,
+`cmake`); the verifier restores only `tests/`, `scripts/`, `subsys/testsuite/` and the ztest headers, and twister
+and the test binaries run with the agent's files. A twister child process may also outlive the 3000 s limit of
+`verify_zephyr.py` (the timeout kills the shell, not necessarily its children). The verdict is read from
+`twister.json`, so this is a proxy, not a sandboxed grader; read the trajectory of a solved task with an unusually
+small diff or one that touches `/opt`, `/usr` or `/logs`.
+
+## Build-input protection for EDK II, coreboot, U-Boot and Zephyr
+
+The four host-built benchmarks use the same guard as the meson tasks (`tools/protected.py`): `config.json` always
+has a `protected` section (the regexes of the stack, the files of them that the gold patch itself changes, and the
+upstream blob ids), the Dockerfile ends with `protected.FINALIZE` after a root commit made with `git add -A -f`,
+and `tests/verify.py` runs, in this order, `kill_strays`, the protected-path check (stage `tampered`, or
+`config_error` if the section is missing), the restore of trusted and test paths, `prepare_sandbox`, then every
+build and test command as the `fwbuild` user followed by `kill_build_user`. The raw-hash snapshot of the restored
+tests and protected files is compared after the build and after the test run (stage `tampered`, `step` says which).
+Before the build the verifier deletes every directory the protected check skips (`build*`, `Build*`,
+`twister-out*`), so none of them can hold a hook; `make_edk2_task.py` refuses a task whose upstream tree tracks a
+path under such a name.
+
+| Stack | Protected regexes (besides the stack's trusted and test paths, which are restored) | Writable by the build user |
+|---|---|---|
+| EDK II | `edksetup.sh`, `*.dsc`, `*.dec`, `*.fdf`, `*.mk`, Makefiles, `.pytool/`, `*.ci.yaml` | `Build/`, `Conf/.cache`, `Conf/BuildEnv.sh`, `Conf/.AutoGenIdFile.txt` |
+| coreboot | Makefiles, `*.mk`, `site-local/`, source files under `util/testing/` and `util/crossgcc/`, Kconfig, `configs/` | `build/` |
+| U-Boot | Makefiles, `*.mk`, source files under `scripts/` and `arch/sandbox/`, Kconfig, `configs/` | `build/` (out-of-tree, `make O=/app/build`) |
+| Zephyr | `CMakeLists.txt`, `*.cmake`, `cmake/`, `share/`, Kconfig, `*defconfig*`, `west.yml`, `module.yml`, source files under `boards/native/`, `soc/native/`, `arch/posix/`, `drivers/console/`, `lib/os/printk*` | `build/` (twister `--outdir`), `.cache/` |
+
+Stack details. EDK II: the verifier, as root, builds `BaseTools/Source/C` from the restored BaseTools with a
+cleared environment and sources the protected `edksetup.sh` to write `Conf/`, so `BaseTools/` and `Conf/` are
+root-owned; only the four paths above are handed to `fwbuild`, and the GoogleTest binaries run one at a time (each
+call ends with the kill loop). U-Boot: ignored files in the tree are removed with `git clean -fdX` first (an honest
+in-tree build leaves hundreds), then it is built out of tree so the source tree stays read-only. Zephyr: twister
+builds and runs each test in one process, so the executables cannot be fixed between the two phases (`--build-only`
+followed by `--test-only` does not produce `zephyr.exe`); afterwards every `zephyr.exe` must still be an ELF file.
+coreboot and U-Boot record the sha of the test executable right after the build and check it before every run.
+
+Narrow spots, deliberate: `scripts/` and `arch/sandbox/` in U-Boot and the Zephyr native-board directories are
+protected only for source-like files, because the helper refuses a tracked symlinked directory under a protected
+pattern (`arch/sandbox/dts/include/dt-bindings`); a host tool built from such a directory runs as `fwbuild` and can
+no longer write tests, `/tests` or `/logs`. Build-time scripts that are not protected (coreboot
+`util/genbuild_h/genbuild_h.sh`, U-Boot `tools/binman/binman`) run as `fwbuild` and get "Permission denied" on the
+tests (live attacks in `tools/attacks/`; the result is reward 0.0 at stage `graded`, tests unchanged). EDK II
+and Zephyr have no unprotected path that executes repository code during the build. Still open: a compiled
+executable that forges its own verdict (the build step's output) and root-phase tampering, as above.

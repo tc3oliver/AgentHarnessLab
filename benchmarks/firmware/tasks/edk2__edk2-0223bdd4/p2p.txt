@@ -1,0 +1,15 @@
+FmpDependencyLibUnitTestsHost::Error: Declared length too long
+FmpDependencyLibUnitTestsHost::Error: Declared length too short
+FmpDependencyLibUnitTestsHost::Error: DECLARE_LENGTH is not first opcode
+FmpDependencyLibUnitTestsHost::Error: GUID is NOT FOUND
+FmpDependencyLibUnitTestsHost::Error: GUID size is not 16
+FmpDependencyLibUnitTestsHost::Error: Non-END-terminated expression
+FmpDependencyLibUnitTestsHost::Error: Non-Null-terminated string
+FmpDependencyLibUnitTestsHost::Error: Operand and operator mismatch
+FmpDependencyLibUnitTestsHost::Error: Stack Underflow
+FmpDependencyLibUnitTestsHost::Error: UNKNOWN Op-Code
+FmpDependencyLibUnitTestsHost::Error: Version size is not 4
+FmpDependencyLibUnitTestsHost::Evaluate to False - 1
+FmpDependencyLibUnitTestsHost::Evaluate to False - 2
+FmpDependencyLibUnitTestsHost::Evaluate to True - 1
+FmpDependencyLibUnitTestsHost::Evaluate to True - 2

@@ -1,0 +1,38 @@
+DxeTpm2MeasuredBootLibTest::Tests Primary header allocation size checks for overflow
+DxeTpm2MeasuredBootLibTest::Tests Primary header gpt event checks for overflow
+DxeTpm2MeasuredBootLibTest::Tests Validating EFI Partition Table
+DxeTpmMeasuredBootLibTest::Tests Primary header allocation size checks for overflow
+DxeTpmMeasuredBootLibTest::Tests Primary header gpt event checks for overflow
+DxeTpmMeasuredBootLibTest::Tests Validating EFI Partition Table
+SecureBootVariableLibGoogleTest::GetSetupModeTest.FetchModeFromGetVar
+SecureBootVariableLibGoogleTest::GetSetupModeTest.GetVarError
+SecureBootVariableLibGoogleTest::IsSecureBootEnabledAllocTest.IsDisabled
+SecureBootVariableLibGoogleTest::IsSecureBootEnabledAllocTest.IsEnabled
+SecureBootVariableLibGoogleTest::IsSecureBootEnabledTest.GetVarError
+SecureBootVariableLibGoogleTest::SetSecureBootModeTest.PropogateModeToSetVar
+SecureBootVariableLibGoogleTest::SetSecureBootModeTest.SetVarError
+SecureBootVariableLibUnitTest::CreateTimeBasedPayload should fail on NULL inputs
+SecureBootVariableLibUnitTest::CreateTimeBasedPayload should populate descriptor data
+SecureBootVariableLibUnitTest::DeleteDb should delete DB with auth info
+SecureBootVariableLibUnitTest::DeleteDbt should delete DBT with auth info
+SecureBootVariableLibUnitTest::DeleteDbx should delete DBX with auth info
+SecureBootVariableLibUnitTest::DeleteKEK should delete KEK with auth info
+SecureBootVariableLibUnitTest::DeletePlatformKey should delete PK with auth info
+SecureBootVariableLibUnitTest::DeleteSecureBootVariables should continue if any variable is not found
+SecureBootVariableLibUnitTest::DeleteSecureBootVariables should delete properly
+SecureBootVariableLibUnitTest::DeleteSecureBootVariables should fail if protection disable fails
+SecureBootVariableLibUnitTest::EnrollFromInput should supply with authenticated payload
+SecureBootVariableLibUnitTest::GetSetupMode should propagate to get variable
+SecureBootVariableLibUnitTest::IsSecureBootEnabled should propagate to get variable
+SecureBootVariableLibUnitTest::SecureBootCreateDataFromInput with multiple input cert
+SecureBootVariableLibUnitTest::SecureBootCreateDataFromInput with no input cert
+SecureBootVariableLibUnitTest::SecureBootCreateDataFromInput with one input cert
+SecureBootVariableLibUnitTest::SetSecureBootMode should propagate to set variable
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should complete
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should only be optional
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should stop when already enabled
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should stop when DB failed
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should stop when DBT failed
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should stop when DBX failed
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should stop when KEK failed
+SecureBootVariableLibUnitTest::SetSecureBootVariablesToDefault should stop when PK failed

@@ -1,4 +1,4 @@
 name: bios
-version: 1
-description: BIOS / UEFI tasks.
-members: [firmware-bios]
+version: 3
+description: BIOS, bootloader and platform firmware repository tasks (EDK II, coreboot, U-Boot sandbox, Zephyr native_sim); all proxy-level host tests.
+members: [firmware-bios, firmware-coreboot, firmware-uboot, firmware-zephyr]
