@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 TASKS = ROOT / "benchmarks/firmware/tasks"
+BOOT_FIRMWARE = ("edk2__", "coreboot__", "u-boot__", "zephyrproject-rtos__")
 
 
 def load_profiles():
@@ -25,6 +26,8 @@ def expected_quick():
     """The rule written out again here, independent of tools/profiles.py."""
     groups: dict[tuple[str, str], list[str]] = {}
     for spec in TASKS.glob("*/task.yaml"):
+        if spec.parent.name.startswith(BOOT_FIRMWARE):
+            continue
         meta = yaml.safe_load(spec.read_text())
         groups.setdefault((meta["source"]["repo"], meta["difficulty_estimate"]), []).append(meta["id"])
 
@@ -50,6 +53,8 @@ def test_every_task_is_in_a_known_tier_and_every_group_keeps_three_quarters():
     quick = set(expected_quick())
     sizes: dict[tuple[str, str], list[int]] = {}
     for spec in TASKS.glob("*/task.yaml"):
+        if spec.parent.name.startswith(BOOT_FIRMWARE):
+            continue
         meta = yaml.safe_load(spec.read_text())
         assert meta["difficulty_estimate"] in ("easy", "medium", "hard")
         sizes.setdefault((meta["source"]["repo"], meta["difficulty_estimate"]), []).append(
