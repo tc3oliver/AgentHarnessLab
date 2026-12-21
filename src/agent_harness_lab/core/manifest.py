@@ -67,6 +67,8 @@ class BenchmarkInfo(BaseModel):
     profile: str
     benchmarks: list[str]
     skipped: dict[str, str] = {}
+    synthetic: list[str] = []
+    """Benchmarks among `benchmarks` whose tasks are made from real code by a rule (not upstream tasks)."""
 
 
 class Manifest(BaseModel):

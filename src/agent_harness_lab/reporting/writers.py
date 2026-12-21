@@ -118,6 +118,16 @@ def _table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]
     return [line(header), line(["---"] * len(header)), *(line(r) for r in rows)]
 
 
+def _synthetic(manifest: Manifest) -> list[str]:
+    names = manifest.benchmark.synthetic if manifest.benchmark else []
+    if not names:
+        return []
+    return [
+        f"- **Synthetic benchmark**: {', '.join(f'`{n}`' for n in names)}. Tasks are made from real code by a"
+        " fixed rule, not taken from upstream history; the scores are not comparable with real-task scores."
+    ]
+
+
 def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
     model = manifest.config.model
     adapter = f"{model.adapter.id}@{model.adapter.revision[:12]}" if model.adapter else "none"
@@ -132,6 +142,7 @@ def render_run(manifest: Manifest, results: Sequence[TrialResult]) -> str:
         f"- Seed: {manifest.seed}",
         f"- Code: `{commit}`" + (" (uncommitted changes)" if manifest.code.dirty else ""),
         f"- Config hash: `{manifest.config_hash}`",
+        *_synthetic(manifest),
         "",
         *_table(
             [
