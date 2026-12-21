@@ -58,7 +58,11 @@ Fixed rules, set before any model was run on this task:
   reward of 1.0 before the verifier used the shared helpers.
   Accepted residual risk: the agent's `fru.c` is the library under test and runs inside the test binaries, so a
   hostile library could rewrite the gtest report from inside the test process; a root agent can also replace the
-  toolchain in the image.
+  toolchain in the image. The test objects are compiled with three gcc flags that libpldm's meson project adds
+  everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; exact tokens through `extra_allowed`,
+  listed in `details.json` when used) and with `-include <build>/config.h`, generated at configure time from the
+  restored `config.h.in` and frozen with the build plan; an agent-influenced header redefining macros stays in the
+  accepted residual class.
 
 ## Derivability of the hidden tests
 
