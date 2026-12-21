@@ -342,6 +342,36 @@ def test_strays_exclude_the_kept_and_find_a_real_background_process(monkeypatch:
         child.kill()
 
 
+def proc_entry(root: Path, pid: int, state: str, threads: list[int], flags: int = 0) -> None:
+    d = root / str(pid)
+    d.mkdir(parents=True)
+    (d / "status").write_text(f"Name:\tx\nState:\t{state} (x)\nThreads:\t{len(threads)}\n")
+    (d / "stat").write_text(f"{pid} (a b) {state} 1 1 1 0 -1 {flags} 0 0\n")
+    (d / "cmdline").write_bytes(b"")
+    for t in threads:
+        (d / "task" / str(t)).mkdir(parents=True)
+
+
+def test_zombie_leader_with_live_threads_is_a_stray(tmp_path: Path):
+    proc_entry(tmp_path, 10, "Z", [10, 11])  # SYS_exit on the main thread: State Z, thread still running
+    proc_entry(tmp_path, 11, "Z", [11])  # lone zombie: nothing to kill
+    proc_entry(tmp_path, 12, "S", [12])  # live process with an empty cmdline
+    proc_entry(tmp_path, 13, "S", [13], flags=0x200000)  # kernel thread
+    assert strays.find_strays(tmp_path, set()) == [10, 12]
+
+
+def test_links_leaving_app_src_fail_the_setup(container: Path):
+    fake_playwright(container / "pw", {"task-1.spec.js": ["passed"]})
+    (container / "secret.txt").write_text("x")
+    (container / "app-src" / "leak.txt").symlink_to(container / "secret.txt")
+    (container / "app-src" / "ok.txt").write_text("y")
+    (container / "app-src" / "inside.txt").symlink_to("ok.txt")
+    assert verify.escaping_links(container / "app-src") == ["leak.txt"]
+    verify.main()
+    assert json.loads((container / "out" / "details.json").read_text())["stage"] == "setup_error"
+    assert reward(container) == 0.0
+
+
 def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
     (container / "app-src" / "marker.txt").write_text("agent file")
     (container / "package.json").write_text('{"type": "module"}')

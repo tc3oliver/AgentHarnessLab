@@ -51,25 +51,46 @@ ALLOW_HOST_ENV = "FE_ALLOW_HOST"  # only unit tests set it
 
 
 def find_strays(proc_root: Path, keep: set[int]) -> list[int]:
-    """Process ids under `proc_root` (/proc) that are not in `keep` and not kernel threads."""
+    """Process ids under `proc_root` (/proc) that are not in `keep`, not kernel threads, not lone zombies."""
     pids = []
     for entry in proc_root.iterdir():
         if entry.name.isdigit() and int(entry.name) not in keep:
             try:
-                if (entry / "cmdline").read_bytes() and not _zombie(entry):  # kernel threads: no cmdline
+                if not _kernel_thread(entry) and not _lone_zombie(entry):
                     pids.append(int(entry.name))
             except OSError:
                 continue
     return sorted(pids)
 
 
-def _zombie(entry: Path) -> bool:
-    """A zombie cannot be killed (only its parent can reap it) and runs no code."""
+def _kernel_thread(entry: Path) -> bool:
+    """PF_KTHREAD in /proc/<pid>/stat (never an empty cmdline: a process can blank its own)."""
+    stat = (entry / "stat").read_text()
+    return int(stat[stat.rindex(")") + 2 :].split()[6]) & 0x200000 != 0
+
+
+def _lone_zombie(entry: Path) -> bool:
+    """A zombie leader with no other thread runs no code and cannot be killed (only its parent reaps it).
+    A zombie leader whose other threads still run (SYS_exit on the main thread) is a live process."""
     try:
         status = (entry / "status").read_text().splitlines()
-        return any(ln.startswith("State:") and "Z" in ln.split()[1] for ln in status)
+        if not any(ln.startswith("State:") and "Z" in ln.split()[1] for ln in status):
+            return False
+        return [t.name for t in (entry / "task").iterdir()] == [entry.name]
     except OSError:
         return True
+
+
+def escaping_links(root: Path) -> list[str]:
+    """Symlinks under `root` that dangle or resolve outside it (the copy would hand them to the test user)."""
+    base = root.resolve()
+    bad = []
+    for here, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            path = Path(here, name)
+            if path.is_symlink() and (not path.exists() or not path.resolve().is_relative_to(base)):
+                bad.append(str(path.relative_to(root)))
+    return sorted(bad)
 
 
 def ancestors(proc_root: Path, pid: int) -> set[int]:
@@ -398,6 +419,8 @@ def main() -> int:
     workdir = Path(tempfile.mkdtemp(prefix="wb-"))
     src = workdir / "src"
     try:
+        if escaped := escaping_links(APP_SRC):
+            raise OSError(f"symlinks leaving {APP_SRC}: {', '.join(escaped[:5])}")
         shutil.copytree(APP_SRC, src, symlinks=True)
         if (APP_SRC.parent / "package.json").is_file():  # its module type decides how Node loads src/*.js
             shutil.copy(APP_SRC.parent / "package.json", workdir / "package.json")

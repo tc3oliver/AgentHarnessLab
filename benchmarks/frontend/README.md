@@ -84,7 +84,7 @@ the verifier cannot assume the container is untouched. What `tests/test.sh` and 
 
 `tools/attacks.sh [PROJECT]` replays these attacks against generated tasks in a container that behaves like Harbor
 and checks the result of each (a no-op agent must stay at 0, the oracle at 1.0): a daemon rewriting the reward, a
-respawning daemon pair (also writing a forged report), 101 planted spec files, planted `json.py`, `subprocess.py`
+respawning daemon pair (also writing a forged report), a thread that keeps running after its main thread exited (zombie leader), 101 planted spec files, planted `json.py`, `subprocess.py`
 and `os.py` in `/tests`, a stale reward and report left in the log directory, a fake `python3` on `PATH`, an edited Playwright `expect.js`, a
 replaced `node` binary and a replaced Chromium binary.
 
@@ -92,7 +92,9 @@ Not covered (residual weaknesses, left to the trajectory audit): the agent is ro
 tools the verifier itself runs is still possible (`bash`, `python3` and its standard library, `/bin/sh`, system
 libraries, apt packages); Harbor uploads `/tests` into a container that may still run agent processes until
 `test.sh` starts, so a daemon that swaps files in that window is not stopped by the verifier (only a harness that
-kills processes before the upload closes it). The checks guard against casual and accidental tampering, not a
+kills processes before the upload closes it). Projects whose specs load the agent's Node code inside the Playwright
+worker (esmodule and similar) run that code as `wbrun` inside the test runner, where it can monkeypatch `expect`: this
+in-process class is accepted and left to the trajectory audit. The checks guard against casual and accidental tampering, not a
 determined attacker with a root shell.
 
 ## Reproducibility
