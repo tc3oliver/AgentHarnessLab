@@ -5,6 +5,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -232,15 +233,43 @@ def test_a_build_step_that_rewrites_a_restored_test_or_protected_file_is_found(t
     ]
 
 
+def _stat(d, state="S", ppid=1, flags=0):
+    (d / "stat").write_text(f"{d.name} (x) {state} {ppid} 0 0 0 0 {flags} 0\n")
+
+
 def test_strays_are_every_process_except_the_kept_and_kernel_threads(tmp_path):
     for pid, cmd in {1: "init", 7: "verifier", 8: "sleep", 9: "", 10: "bash"}.items():
         d = tmp_path / str(pid)
         d.mkdir()
         (d / "cmdline").write_bytes(cmd.encode())
         (d / "status").write_text(f"Name: x\nPPid: {1 if pid == 7 else 7}\n")
+        _stat(d, flags=protected.PF_KTHREAD if pid == 9 else 0)
     (tmp_path / "self").mkdir()
-    assert protected.find_strays(tmp_path, {1, 7}) == [8, 10]  # 9 has no command line: a kernel thread
+    assert protected.find_strays(tmp_path, {1, 7}) == [8, 10]  # 9 has PF_KTHREAD set: a kernel thread
     assert protected.ancestors(tmp_path, 8) == {8, 7, 1}
+
+
+def test_zombie_leader_with_live_threads_is_a_stray_but_a_lone_zombie_is_not(tmp_path):
+    for pid, threads in {20: [20], 21: [21, 22], 22: [22]}.items():
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes(b"")  # a zombie has no command line
+        (d / "status").write_text("Name: x\nState: " + ("Z (zombie)" if pid != 22 else "S (sleeping)") + "\n")
+        _stat(d, state="Z" if pid != 22 else "S")
+        (d / "task").mkdir()
+        for t in threads:
+            (d / "task" / str(t)).mkdir()
+    # 20: lone zombie (skipped); 21: zombie leader with a second thread (a stray); 22: running
+    assert protected.find_strays(tmp_path, set()) == [21, 22]
+
+
+def test_kernel_thread_with_no_cmdline_is_judged_by_its_flag_not_the_empty_cmdline(tmp_path):
+    d = tmp_path / "30"
+    d.mkdir()
+    (d / "cmdline").write_bytes(b"")
+    (d / "status").write_text("Name: x\nState: S (sleeping)\n")
+    _stat(d)  # no PF_KTHREAD, ppid 1: a user process hiding its command line
+    assert protected.find_strays(tmp_path, set()) == [30]
 
 
 def session_pids(sid):
@@ -695,3 +724,33 @@ def test_seal_tests_and_the_tests_dir_check(tmp_path):
         "protected.py is missing",
     ]
     assert "-I -S /tests/verify.py" in mt.TEST_SH.format(script="verify.py")
+
+
+ZOMBIE_LEADER = (
+    "import ctypes, sys, threading, time\n"
+    "threading.Thread(target=time.sleep, args=(60,)).start()\n"
+    "print('ready', flush=True)\n"
+    "time.sleep(0.2)\n"
+    "ctypes.CDLL(None).syscall(60, 0)\n"  # raw exit: the main thread dies, the other thread keeps running
+)
+
+
+def test_a_zombie_leader_with_a_live_thread_is_found_and_killed(tmp_path):
+    child = subprocess.Popen([sys.executable, "-c", ZOMBIE_LEADER], stdout=subprocess.PIPE)  # noqa: S603
+    try:
+        assert child.stdout.readline().strip() == b"ready"
+        for _ in range(100):
+            if "Z" in (Path(f"/proc/{child.pid}/stat").read_text().rsplit(")", 1)[1].split()[0]):
+                break
+            time.sleep(0.02)
+        else:
+            pytest.fail("the main thread never became a zombie")
+        assert child.pid in protected.find_strays(
+            Path("/proc"), protected.ancestors(Path("/proc"), os.getpid())
+        )
+        assert protected.kill_all(
+            lambda: [p for p in protected.find_strays(Path("/proc"), {os.getpid()}) if p == child.pid]
+        )
+        assert child.wait(timeout=5) is not None
+    finally:
+        child.kill()

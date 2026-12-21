@@ -211,24 +211,38 @@ def changed(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[s
     return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
 
+PF_KTHREAD = 0x00200000
+
+
+def _kernel_thread(entry: Path) -> bool:
+    """A kernel thread has PF_KTHREAD set (or is pid 2 / a child of it). An empty cmdline proves nothing: a
+    zombie leader that still has live threads has none either."""
+    fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+    return entry.name == "2" or fields[1] == "2" or bool(int(fields[6]) & PF_KTHREAD)
+
+
 def find_strays(proc_root: Path, keep: set[int]) -> list[int]:
-    """Process ids under `proc_root` (/proc) that are not in `keep` and not kernel threads."""
+    """Process ids under `proc_root` (/proc) that are not in `keep`, not kernel threads or lone zombies."""
     pids = []
     for entry in proc_root.iterdir():
         if entry.name.isdigit() and int(entry.name) not in keep:
             try:
-                if (entry / "cmdline").read_bytes() and not _zombie(entry):  # kernel threads: no cmdline
+                if not _kernel_thread(entry) and not _zombie(entry):
                     pids.append(int(entry.name))
-            except OSError:
+            except (OSError, IndexError, ValueError):
                 continue
     return sorted(pids)
 
 
 def _zombie(entry: Path) -> bool:
-    """A zombie cannot be killed (only its parent can reap it) and runs no code."""
+    """A lone zombie cannot be killed (only its parent can reap it) and runs no code. A zombie leader whose
+    other threads are alive (main thread exited with the raw exit syscall) still runs code: not a zombie here;
+    SIGKILL hits the whole thread group."""
     try:
         status = (entry / "status").read_text().splitlines()
-        return any(ln.startswith("State:") and "Z" in ln.split()[1] for ln in status)
+        if not any(ln.startswith("State:") and "Z" in ln.split()[1] for ln in status):
+            return False
+        return [t.name for t in (entry / "task").iterdir()] in ([], [entry.name])
     except OSError:
         return True
 
