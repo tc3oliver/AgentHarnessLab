@@ -1,4 +1,6 @@
 name: general-coding
-version: 1
-description: Repository-level and terminal tasks that are not tied to a firmware or frontend domain.
-members: [devbench, terminal-bench-2.1]
+version: 3
+description: >-
+  Repository-level tasks that run with the default sandbox network (inference only). Terminal-Bench needs an open
+  network and is its own suite, terminal-bench-only.
+members: [devbench, swebench-multilingual]

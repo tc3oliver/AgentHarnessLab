@@ -1,0 +1,24 @@
+# Digests of the base image each pinned task builds on (FROM line of its environment/Dockerfile), resolved from
+# Docker Hub on 2026-12-14. The Dockerfiles say `:latest`; `benchmark run` refuses to start when the registry tag
+# points at another digest. Tasks not listed (the rest of the full profile) are not pinned.
+images:
+  axios__axios-5892: swebench/sweb.eval.x86_64.axios_1776_axios-5892@sha256:3f29bdf1ccb7f878e1ad7e403880ab16797e75a36c2157e46f24b725c7ea587e
+  facebook__docusaurus-8927: swebench/sweb.eval.x86_64.facebook_1776_docusaurus-8927@sha256:5fefcb9c3afdf3fe4a97063cde502ab2fcc210f66c75deb5c48b82d218ad0119
+  fluent__fluentd-3917: swebench/sweb.eval.x86_64.fluent_1776_fluentd-3917@sha256:8639fab74eb344f0829fba0a0431495819bdd12b745a46650f3e3fda1aa309d2
+  fmtlib__fmt-3863: swebench/sweb.eval.x86_64.fmtlib_1776_fmt-3863@sha256:29812a608e5d1001ed26db6fd39e6196e2465f96e7bdd5c5616f937ea49e63db
+  gohugoio__hugo-12171: swebench/sweb.eval.x86_64.gohugoio_1776_hugo-12171@sha256:091a9fc03e4b10c2d6f8e4c5b8cd9105420708b130087769ccd4559d0d6773d2
+  jqlang__jq-2658: swebench/sweb.eval.x86_64.jqlang_1776_jq-2658@sha256:a9d188d8a8559c22b60b6402c618317d7029858123a765590161d3f36281bce9
+  laravel__framework-48573: swebench/sweb.eval.x86_64.laravel_1776_framework-48573@sha256:d4897e4e3918265d91d09c0c6293c7245d5ed5539240d42cae33aeaaf04645cc
+  micropython__micropython-13039: swebench/sweb.eval.x86_64.micropython_1776_micropython-13039@sha256:dfbbb1d233d85a54d962c8032ef27c137e7df015084117e9df3e28ae58b81e41
+  phpoffice__phpspreadsheet-3463: swebench/sweb.eval.x86_64.phpoffice_1776_phpspreadsheet-3463@sha256:a61e5569180527a3b18bd80b17414836f004fae8dc35df554bbffc8837252d8d
+  phpoffice__phpspreadsheet-4114: swebench/sweb.eval.x86_64.phpoffice_1776_phpspreadsheet-4114@sha256:26cb97bd3ff653215a7d59db6511cc524da19bd4b92b355cb0ed8cb9c7ace1c1
+  preactjs__preact-3010: swebench/sweb.eval.x86_64.preactjs_1776_preact-3010@sha256:e8aa1e355221d42235e7beb1d83c902b1ca9f40112af090d4d87e60b3f69366d
+  projectlombok__lombok-3479: swebench/sweb.eval.x86_64.projectlombok_1776_lombok-3479@sha256:28c977b4afa5dac4a5559bb403dec6c879362dc8baf27b9b8959b2ef7cd08ccb
+  projectlombok__lombok-3594: swebench/sweb.eval.x86_64.projectlombok_1776_lombok-3594@sha256:e301020a2ff52ec4f370c9460c01f598ec910db1b2102591f5e8e1ffc701313b
+  projectlombok__lombok-3697: swebench/sweb.eval.x86_64.projectlombok_1776_lombok-3697@sha256:f01496d2f39d7bbe75c3925a543c43197da9f8337fa7e335d3ec246234b93eb4
+  prometheus__prometheus-15142: swebench/sweb.eval.x86_64.prometheus_1776_prometheus-15142@sha256:992b16b325faae75954508bf4fe1c2ade41a9ba49386897ff075169821b10842
+  rubocop__rubocop-13627: swebench/sweb.eval.x86_64.rubocop_1776_rubocop-13627@sha256:eb2be1b9010e9ef0ab8f2a09aa04f6d14a17d1f5e16037c7d4c50258b908f301
+  rubocop__rubocop-13668: swebench/sweb.eval.x86_64.rubocop_1776_rubocop-13668@sha256:d34851b9c74d1e06752daa8ff62b1bbb55fb27427d357b5d5b8a6fe1fbb0d8f8
+  sharkdp__bat-2835: swebench/sweb.eval.x86_64.sharkdp_1776_bat-2835@sha256:8855dbe37826316100d69dfb87015f8b72d3e04a55369c6777bb655c1566f290
+  tokio-rs__tokio-6603: swebench/sweb.eval.x86_64.tokio-rs_1776_tokio-6603@sha256:2998f5726864d57a6a1e759ed42fed6b27c8260e1debe14fd85746367199332d
+  uutils__coreutils-6682: swebench/sweb.eval.x86_64.uutils_1776_coreutils-6682@sha256:6529211ef24d02288b97a04fa87cd8d901bfa8bd0791e03c42907ef6f4de2b4e

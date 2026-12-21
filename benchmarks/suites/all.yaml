@@ -1,4 +1,6 @@
 name: all
 version: 2
-description: Every capability suite. Scores stay separate per benchmark.
+description: >-
+  Every capability suite that runs under one sandbox network (inference only). Scores stay separate per
+  benchmark. Terminal-Bench needs an open network and is run separately as terminal-bench-only.
 members: [general-coding, firmware]
