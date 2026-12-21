@@ -1,4 +1,4 @@
 name: firmware
-version: 2
+version: 3
 description: BIOS and BMC suites together; scores stay separate per benchmark.
 members: [bios, bmc]
