@@ -5,6 +5,23 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
+## Amendment 24, 2026-12-21 (replicate the RQ2 Pi comparison on stratum B; cap 195 raised to 200; written before it runs)
+
+Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
+
+**(a) Why.** Amendment 23's Pi primary read "joint better shown" for `q4-joint1` against `q4-merge1` (+7.9 pp, CI [+1.4, +14.3], 141 tasks, one attempt each), but all 141 stratum A tasks are from one repository (dask/dask) and the lower bound is 1.4 pp above 0. The same two adapters are evaluated on stratum B (`swesmith-py-val-eval`: 63 tasks, 5 repositories, none of them dask) to see whether the reading holds on other repositories. No training, no new adapter. The lead decided this under the owner's standing instruction not to stall at a budget cap; it does not change the research questions.
+
+**(b) Design (frozen).**
+1. **Arms.** `q4-joint1` (adapter_model sha1 `4548c9a0770d960bd8d6258e3214354e8b8d27e2`) and `q4-merge1` (`1e35be1f6e87cda65917018720e65672259b8a72`), as LoRA modules on the same engines at the same time, Pi harness, Amendment 23 (d) 2's settings and stop rules (arm guard: infra errors, no-model-call trials, no requests seen, wall 5 h, /data3 below 150 GB).
+2. **Tasks.** Stratum B as frozen on 2026-12-02: selection hash `sha256:4ef9cb40b03c1fa56ef2f1cddac6884cdb284cec27aaaa10a222db3de8f119b5`, 63 tasks. **Two attempts per arm** (252 trials), chosen before any run: with 63 tasks one attempt resolves only about ±12 pp, and B's trials are about 2.5 times cheaper than A's.
+3. **Primary (time-paired).** `q4-joint1` minus `q4-merge1`, per task the mean over its attempts, paired bootstrap of 10,000 resamples, seed 0, the same readings as Amendment 23: lower bound above 0 "joint better shown", upper bound below 0 "merged better shown", otherwise "no difference shown". Tasks with an infra or verifier error in either arm are dropped from both and listed.
+4. **Replication reading.** "Replicated" if B reads "joint better shown"; "not replicated" if B reads "no difference shown"; "reversed" if B reads "merged better shown". A "no difference shown" on B does not show that the A result was wrong. If A and B disagree in direction, the answer to RQ2 is "harness- or repository-dependent" and no claim of joint better is kept.
+5. **Secondary, labelled NOT TIME-PAIRED.** Each arm against Qwen4 base and against `q4-rft1` on B (one attempt each, other days); readings "improvement / harm / no difference shown". H3 as in Amendment 23.
+
+**(c) Known limits, stated before the run.** Stratum B is much easier for the base model (about 64% solved against about 34% on A), so a ceiling effect can hide a difference. The tasks are synthetic (SWE-smith style), five small repositories, 63 tasks. Base and `q4-rft1` have one attempt on B, so the secondary lines are noisy and not time-paired. The result says nothing about OpenCode.
+
+**(d) Budget.** Estimate from Amendment 23's Pi run: about 35 GPU-seconds per trial, 252 trials about 2.5 GPU-h, plus engine start and image build about 1 GPU-h: about 3.5. Used so far about 190.6 (Amendment 23 (g) and its outcome); projection about 194, worst case 196. The cap goes from 195 to 200. If the run reaches 200 it stops and is reported. Engines are the two used before plus the third only if the co-location check passes.
+
 ## Amendment 23, 2026-12-18 (RQ2 on Qwen4: an OpenCode RFT adapter, joint RFT against a merge; cap 175, raised to 185 after pilot 1, then to 195 before training; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
