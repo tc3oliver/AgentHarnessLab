@@ -213,7 +213,6 @@ TOOLS = {
     "nasm": "/usr/bin/nasm",
 }
 PYTOOLS = {"Trim": "/app/BaseTools/Source/Python/Trim/Trim.py"}  # BaseTools Python tools (restored, trusted)
-REPORTS = APP / "Build" / "fw-reports"
 PYENV = "export PYTHONPATH=/app/BaseTools/Source/Python PYTHONDONTWRITEBYTECODE=1 && "
 
 
@@ -331,19 +330,13 @@ binaries = sorted(
     if not p.is_symlink() and p.is_file() and os.access(p, os.X_OK) and p.read_bytes()[:4] == b"\x7fELF"
 )
 sealed = {p: protected.blob_sha(p) for p in binaries}  # the executables are fixed right after the build
-report_dir = REPORTS
-if (
-    run(["mkdir", str(report_dir)], 60).returncode != 0
-    or run(["chown", protected.BUILD_USER, str(report_dir)], 60).returncode != 0
-):
-    finish(0.0, "env_error", error="cannot create the report directory")
 # From here on nothing the build user runs can add or replace a file in Build/ (an object, a test binary, a
-# library found through $ORIGIN): root-owned and read-only; only the report directory stays writable.
+# library found through $ORIGIN): root-owned and read-only.
 try:
-    meson_audit.lock_tree(APP / "Build", skip=("fw-reports",))
+    meson_audit.lock_tree(APP / "Build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
-counter = iter(range(10**9))
+TEST_ENV = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0", "WORKSPACE": "/app", "EDK_TOOLS_PATH": "/app/BaseTools"}
 library_ok: dict[Path, bool] = {}
 
 
@@ -356,12 +349,12 @@ def trusted(binary: Path) -> bool:
     return library_ok[binary]
 
 
-def cmocka_results(binary: Path, xml: Path) -> dict[str, str]:
+def cmocka_results(binary: Path, xml: str) -> dict[str, str]:
     """Per-test results from the XML file cmocka writes itself; stdout lines are not trusted."""
     try:  # one <testsuites> document is appended per suite, so wrap them
-        text = re.sub(r"<\?xml[^>]*\?>", "", xml.read_text(errors="replace"))
+        text = re.sub(r"<\?xml[^>]*\?>", "", xml)
         root = ElementTree.fromstring(f"<all>{text}</all>")  # noqa: S314
-    except (OSError, ElementTree.ParseError):
+    except ElementTree.ParseError:
         return {}
     out: dict[str, str] = {}
     for case in root.iter("testcase"):
@@ -380,14 +373,14 @@ def probe(binary: Path) -> tuple[list[str], dict[str, str]]:
     ignore the flag and run all their tests once: read the XML report they write for that run."""
     if not trusted(binary):
         return [], {}
-    xml = report_dir / f"{next(counter)}.xml"
-    proc = run_build(
-        f"{ENVS}CMOCKA_MESSAGE_OUTPUT=XML CMOCKA_XML_FILE={xml} {binary} --gtest_list_tests", 300
-    )
-    if xml.exists():  # only cmocka honours CMOCKA_XML_FILE
+    env = {**TEST_ENV, "CMOCKA_MESSAGE_OUTPUT": "XML", "CMOCKA_XML_FILE": "{out}/report.xml"}
+    _, capture = plan_rebuild.run_capture([str(binary), "--gtest_list_tests"], 300, extra_env=env)
+    xml, stdout = plan_rebuild.slurp(capture, "report.xml"), plan_rebuild.slurp(capture, "stdout")
+    plan_rebuild.drop(capture)
+    if xml:  # only cmocka honours CMOCKA_XML_FILE
         return [], cmocka_results(binary, xml)
     cases, suite = [], ""
-    for line in proc.stdout.splitlines():
+    for line in stdout.splitlines():
         if not line.strip() or line.startswith("Running main"):
             continue
         name = line.split("#")[0].rstrip()
@@ -404,17 +397,20 @@ def run_case(item: tuple[Path, str]) -> tuple[str, str]:
     key = f"{binary.name}::{case}"
     if not trusted(binary):
         return key, "FAIL"
-    report = report_dir / f"{next(counter)}.json"
-    proc = run_build(
-        f"{ENVS}{shlex.quote(str(binary))} --gtest_filter={shlex.quote(case)} --gtest_output=json:{report}", 120
+    status, capture = plan_rebuild.run_capture(
+        [str(binary), f"--gtest_filter={case}", "--gtest_output=json:{out}/report.json"],
+        120,
+        extra_env=TEST_ENV,
     )
+    report = plan_rebuild.slurp(capture, "report.json")
+    plan_rebuild.drop(capture)
     try:
-        data = json.loads(report.read_text())
+        data = json.loads(report)
         tests = [t for s in data["testsuites"] for t in s["testsuite"]]
-    except (OSError, ValueError, KeyError):
+    except (ValueError, KeyError, TypeError):
         return key, "FAIL"
     ok = (
-        proc.returncode == 0
+        status == 0
         and data.get("tests") == 1
         and data.get("failures") == 0
         and data.get("errors") == 0

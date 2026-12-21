@@ -333,10 +333,12 @@ for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
     if binary.is_symlink() or protected.blob_sha(binary) != sealed:
         results[f"{command}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue
-    proc = run_build(f"cd /app && timeout 900 {binary} -T -c 'ut {command}'", 1000)
-    if proc.returncode != 0:
-        details.setdefault("ut_tail", {})[command] = (proc.stdout + proc.stderr)[-600:]
-    lines = proc.stdout.replace("\r", "").splitlines()
+    status, capture = plan_rebuild.run_capture([str(binary), "-T", "-c", f"ut {command}"], 900)
+    output = plan_rebuild.slurp(capture, "stdout")
+    plan_rebuild.drop(capture)
+    if status != 0:
+        details.setdefault("ut_tail", {})[command] = output[-600:]
+    lines = output.replace("\r", "").splitlines()
     current: str | None = None
     for line in lines:
         if m := re.match(r"Test: (\S+): ", line):

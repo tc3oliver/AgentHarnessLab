@@ -243,11 +243,11 @@ rebuild_tests()
 integrity("rebuild")
 
 
-def cmocka_results(label: str, xml: Path) -> dict[str, str]:
+def cmocka_results(label: str, xml: str) -> dict[str, str]:
     try:  # one <testsuites> document is appended per suite, so wrap them
-        text = re.sub(r"<\?xml[^>]*\?>", "", xml.read_text(errors="replace"))
+        text = re.sub(r"<\?xml[^>]*\?>", "", xml)
         root = ElementTree.fromstring(f"<all>{text}</all>")  # noqa: S314
-    except (OSError, ElementTree.ParseError):
+    except ElementTree.ParseError:
         return {}
     out: dict[str, str] = {}
     for case in root.iter("testcase"):
@@ -274,16 +274,10 @@ def is_elf(path: Path) -> bool:
 
 binaries = sorted(p for p in base.rglob("run") if is_elf(p))
 sealed = {p: protected.blob_sha(p) for p in binaries}  # the executables are fixed right after the build
-xml_dir = APP / "build" / "fw-xml"
-if (
-    run(["mkdir", str(xml_dir)], 60).returncode != 0
-    or run(["chown", protected.BUILD_USER, str(xml_dir)], 60).returncode != 0
-):
-    finish(0.0, "env_error", error="cannot create the report directory")
 # From here on nothing the build user runs can add or replace a file in build/ (an object, a test binary, a
-# library found through $ORIGIN): root-owned and read-only; only the report directory stays writable.
+# library found through $ORIGIN): root-owned and read-only; 
 try:
-    meson_audit.lock_tree(APP / "build", skip=("fw-xml",))
+    meson_audit.lock_tree(APP / "build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 for number, binary in enumerate(binaries):
@@ -300,9 +294,11 @@ for number, binary in enumerate(binaries):
     if not is_elf(binary) or protected.blob_sha(binary) != sealed[binary]:
         results[f"{label}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue
-    xml = xml_dir / f"{number}.xml"
-    run_build(f"cd {APP} && CMOCKA_MESSAGE_OUTPUT=XML CMOCKA_XML_FILE={xml} {binary}", 300)
-    results.update(cmocka_results(label, xml))
+    _, capture = plan_rebuild.run_capture(
+        [str(binary)], 300, extra_env={"CMOCKA_MESSAGE_OUTPUT": "XML", "CMOCKA_XML_FILE": "{out}/report.xml"}
+    )
+    results.update(cmocka_results(label, plan_rebuild.slurp(capture, "report.xml")))
+    plan_rebuild.drop(capture)
 integrity("test run")
 details["binaries"] = [b.parent.relative_to(base).as_posix() for b in binaries]
 details["suites"] = dict(sorted(results.items()))

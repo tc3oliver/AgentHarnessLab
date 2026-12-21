@@ -9,8 +9,10 @@ or a header search path outside the tree and the system."""
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -109,3 +111,48 @@ def run_argvs(
     done = run_user(cmd, timeout)
     plan.unlink(missing_ok=True)
     return None if done.returncode == 0 else (done.stdout + done.stderr)[-800:]
+
+
+MAX_REPORT = 8_000_000
+
+
+def run_capture(
+    argv: list[str], timeout: int, cwd: str = "/app", extra_env: dict[str, str] | None = None
+) -> tuple[int, Path]:
+    """Run a test executable as the test user (`protected.run_tester`: a child of the verifier, everything left
+    running killed afterwards). Its working directory is `cwd`. A directory only the test user can write (`{out}` in an argument or
+    an environment value stands for it) takes its stdout as `stdout` and any report it writes. The directory is read by
+    the verifier (`slurp`) only after the kill, so nothing a daemon of the test does can reach the verdict.
+    Returns (exit status, the directory); the caller removes it with `drop`."""
+    import protected  # noqa: PLC0415  (the verifier loaded it by path)
+
+    out = Path(tempfile.mkdtemp(prefix="fw-out-", dir="/opt"))
+    out.chmod(0o700)
+    shutil.chown(out, protected.TEST_USER, protected.TEST_USER)
+    script = 'cd "$1" && out="$2" && shift 2 && exec "$@" > "$out/stdout" 2>&1'
+    status, _ = protected.run_tester(
+        ["sh", "-c", script, "sh", cwd, str(out), *(a.replace("{out}", str(out)) for a in argv)],
+        {k: v.replace("{out}", str(out)) for k, v in (extra_env or {}).items()},
+        timeout,
+    )
+    return status, out
+
+
+def slurp(out: Path, name: str) -> str:
+    """A regular file of the capture directory, read without following symlinks and with a size cap; empty if
+    it is missing or not a plain file."""
+    try:
+        fd = os.open(out / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return ""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return ""
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read(MAX_REPORT).decode(errors="replace")
+    finally:
+        os.close(fd)
+
+
+def drop(out: Path) -> None:
+    shutil.rmtree(out, ignore_errors=True)

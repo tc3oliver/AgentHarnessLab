@@ -281,9 +281,11 @@ for exe, d in zip(exes, bdirs):
         finish(0.0, "tampered", step="test run", error=f"a test executable changed before {scenario}")
     if bad := meson_audit.library_problems(str(exe), APP, set(), run_build)[0]:
         finish(0.0, "tampered", step="test run", error=f"{scenario}: {bad[:3]}")
-    proc = run_build(f"cd /home/fwbuild && timeout 600 {shlex.quote(str(exe))}", 700)
+    status, capture = plan_rebuild.run_capture([str(exe)], 600, cwd="/home/fwtest")
+    text = plan_rebuild.slurp(capture, "stdout")
+    plan_rebuild.drop(capture)
     suite = None
-    for line in proc.stdout.replace("\r", "").splitlines():
+    for line in text.replace("\r", "").splitlines():
         if m := SUITE.match(line):
             suite = m.group(1)
         elif (m := CASE.match(line)) and suite:

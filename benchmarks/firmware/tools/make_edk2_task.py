@@ -54,7 +54,7 @@ DOCKERFILE = (
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-      {apt} \\
+      {apt} dbus dbus-bin dbus-daemon \\
     && rm -rf /var/lib/apt/lists/*
 {pre}COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
