@@ -1,0 +1,4 @@
+name: swebench-multilingual-only
+version: 1
+description: SWE-bench Multilingual only, for runs that report one benchmark.
+members: [swebench-multilingual]

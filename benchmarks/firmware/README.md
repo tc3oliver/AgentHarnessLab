@@ -73,27 +73,56 @@ targets, agent code linked into a test), and could leave a daemon that restores 
 or rewrites the reward later. The verifier therefore first kills every process left in the container
 except its own ancestors and the container's `sleep infinity` keep-alive (freeze with SIGSTOP, then SIGKILL,
 until none is left; Harbor 0.27.0 does not clean up before it runs the verifier; outside a container it
-refuses with stage `env_error`). It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
+refuses with stage `env_error`). The keep-alive is pinned once, at the start: the oldest `sleep infinity`
+child of pid 1 that started within 2 s of pid 1, with no `LD_*` variable, no non-system file mapped and no
+`/etc/ld.so.preload`; it is stopped with SIGSTOP and never continued (a stopped child keeps the container up
+and none of its threads can run), and every lookalike is killed. If pid 1 or the keep-alive do not check
+out, or `kernel.yama.ptrace_scope` is 0, the verifier stops with `env_error`: what keeps a root process in
+the container from writing into pid 1 is Yama (scope 1 allows ptrace of descendants only), not
+CAP_SYS_PTRACE. It then makes `/app`, `/tests` and `/logs/verifier` root-owned and not
 writable by others, empties `/tmp`, `/var/tmp`, `/dev/shm` and `/home/fwbuild`, and runs configure, build
 and every test run as the unprivileged user `fwbuild` (created in the Dockerfile) with a cleared
 environment, no supplementary groups, `no_new_privs` and an empty capability bounding set, so a setuid or
 file-capability binary planted earlier cannot give it root. Its only writable path is a fresh `build/`.
 After each such step it kills every process except the verifier's ancestors and the keep-alive (not only
 those owned by `fwbuild`; stage `env_error` if anything survives) and, in `finish()`, once more before
-it writes `reward.txt` and `details.json` as root. Right after configure the verifier records the sha of
+it writes `reward.txt` and `details.json` as root. `test.sh` starts the verifier as `env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -S /tests/verify.py`, so a
+planted `/usr/local/bin/python3` or a `/tests/json.py` is never used. Harbor merges its upload into `/tests`,
+so before it imports anything the verifier (standard library only) checks that `/tests` holds exactly the
+shipped files: the sha256 of each is in a `MANIFEST` filled in by `make_task.seal_tests`, and an extra file
+(also a `__pycache__`), a changed file or a symlink is stage `tampered`. A stack can add exact tokens or token
+pairs to the compile and link allow-lists with `extra_allowed` in `config.json` (for example
+`["-U_FORTIFY_SOURCE"]` or `["-x", "assembler-with-cpp"]`, no patterns); the ones used are listed in
+`details.json` as `extra_allowed_used`. Right after configure the verifier records the sha of
 every `*.ninja` file, `meson-info/` and `meson-private/` and makes them root-owned and read-only, so a
 reconfigure during the build fails and any replacement (stage `tampered`, `build/<file>`) is detected before
 the verifier trusts anything. Every test executable and the objects of its own test sources are then deleted
 and rebuilt by the verifier as `fwbuild`: only the compile commands of those objects and the link command
 from `ninja -t commands` run (ninja never builds, so no generator or reconfigure runs), and each command must
 be a plain compiler or linker under `/usr/bin` with no shell wrapper, script or `meson --internal`. The
-executables are audited and their sha recorded right after that, before any test runs. A binary or a test
+compile flags of the test objects are an allow-list (known `-W`/`-O`/`-std`/`-f` flags, `-I`/`-isystem` under
+`/app` or `/usr`, `-include` only of a restored test file; `-B`, `-wrapper`, `-specs`, `-fplugin`, `@file`,
+`-x`, `--sysroot`, `-U` and the rest are refused), also for a plan edited while `meson setup` ran, and the
+gtest header check reads the compiler's own depfile, not `.ninja_deps`. `ld.so --list` then resolves every
+library of each test executable as the build user: gtest and gmock must come from `/usr`, every other
+library under `build/` must be an audited library target (its sha is rechecked before the run); a test executable or build library with `DT_AUDIT` or `DT_DEPAUDIT`
+is refused. The verifier treats everything under `build/` (introspection JSON, `*.ninja`) as untrusted data:
+the root-owned verifier runs no shell string at all, `meson introspect` and `ninja -t commands` run as
+`fwbuild`, and a target is used only if its output is a plain path (`[\w./+-]`) and an output of the frozen
+`build.ninja`. The
+executables are audited and their sha recorded right after that, before any test runs; then `build/` is made
+root-owned and read-only (only `meson-logs/` stays writable), so a test cannot drop a library or object into
+it later, and the libraries are resolved again right before each F2P run. Tests run with `/home/fwbuild` as
+their working directory (`meson test --wrapper 'env -C /home/fwbuild'`), because some tests create scratch
+directories in the current directory. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
 the build, the test run and the F2P run; stage `tampered`) stay as a second line. What is left: repository
 code that runs inside a step and rewrites a generated header or an object of agent (non-test) library code while that step runs, which
 the audit of link lines and `main` only partly covers; agent code
-linked into the test binary that prints a pass in-process; and the root-phase risks below.
+linked into the test binary that prints a pass in-process, including agent headers that redefine gtest macros
+for the whole test binary; and the root-phase risks below (a `/etc/ld.so.preload` written during the root phase
+counts as a toolchain change; the verifier refuses a non-empty one only as a check on the keep-alive).
 Other residual risk: as root, during its own phase, the agent could change the toolchain or the kernel
 settings of the container, or build a new root commit that reproduces every pinned blob and also
 holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is

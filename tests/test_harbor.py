@@ -20,6 +20,7 @@ from agent_harness_lab.core.experiment import run_evaluation
 from agent_harness_lab.core.manifest import Manifest
 from agent_harness_lab.core.registry import HARNESSES
 from agent_harness_lab.core.results import Outcome
+from agent_harness_lab.core.signals import signals_ignored
 from agent_harness_lab.dataset.loaders import LocalDataset
 from agent_harness_lab.errors import AgentLabError, ConfigError, RunError
 from agent_harness_lab.evaluation import harbor, networks
@@ -997,7 +998,7 @@ def test_a_signal_during_cleanup_is_delivered_afterwards() -> None:
     got: list[int] = []
     before = signal.signal(signal.SIGTERM, lambda n, _f: got.append(n))
     try:
-        with harbor._signals_ignored():
+        with signals_ignored():
             os.kill(os.getpid(), signal.SIGTERM)
             assert got == []
         assert got == [signal.SIGTERM]

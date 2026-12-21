@@ -3,9 +3,10 @@
 **Reproducible cross-harness agent post-training.** A research framework for evaluating, and later training, one model
 under several unmodified agent harnesses. Model-, harness- and hardware-agnostic by design.
 
-> **Pre-alpha.** Evaluations run through a *mock* runner or through Harbor. The Harbor path is verified with control
-> agents and with real harnesses against a *scripted* endpoint. A real model has run only on the
-> smoke tasks ([report](docs/reports/overnight-development.md)), and nothing trains.
+> **Pre-alpha, research in progress.** Evaluation runs through Harbor with real models and real harnesses (Pi, OpenCode).
+> Training runs: GRPO and rejection-sampling fine-tuning (RFT) with LoRA on AMD MI325X. Results so far, including the null
+> ones, are in [RESEARCH_PROGRESS.md](docs/reports/RESEARCH_PROGRESS.md); the plan and every amendment are in
+> [swe-grpo-run1.md](docs/plans/swe-grpo-run1.md).
 
 ## Status
 
@@ -17,11 +18,13 @@ under several unmodified agent harnesses. Model-, harness- and hardware-agnostic
 | 12 smoke tasks in Harbor format | Verified: oracle 12/12, nop 0/12 on Harbor 0.25.0 and 0.27.0, local Docker ([details](examples/smoke_tasks/README.md)) |
 | Harbor runner | Verified: `agentlab eval` gives oracle 12/12 and nop 0/12 on Harbor 0.25.0 and 0.27.0 |
 | Pi and OpenCode through Harbor | Wiring status in [COMPATIBILITY.md](docs/COMPATIBILITY.md); Pi and OpenCode v2 ran with a real model |
-| Single-harness RL (TRL AsyncGRPO + LoRA) | Planned, v0.2 |
-| Joint multi-harness RL | Planned, v0.3 |
+| Single-harness RL (TRL AsyncGRPO + LoRA, Pi) | Runs. Qwen3.8-27B: S3c (GRPO from the reference adapter) against the reference +4.3 pp on stratum A, CI [0.0, +8.5], short of the pre-registered +5 pp (against base +16.0 pp, most of it the reference adapter's own gain). Qwen4-35B-A3B: `q4-r1` (fresh LoRA, 24 steps) no improvement shown (-0.7 pp, CI [-5.0, +3.9]) |
+| Rejection-sampling fine-tuning (RFT, Pi) | Runs; code in `scripts/rl/rft/`. Qwen4 `q4-rft1`: solve rate +2.1 pp on stratum A, CI [-2.8, +7.1] (no improvement shown); tool calls per task -16.4%, CI [-21.5, -11.5]; median input tokens -45%; not "compact" by the pre-registered rule (a fall of at least 20%); the base arm is not time-paired |
+| Joint multi-harness RL (Pi + OpenCode) | One run (`joint-g1`, Qwen3.8, 10 steps, stopped on its duration rule); its dev evaluation found no difference from the reference adapter. Not yet run on Qwen4 |
+| Cross-harness evaluation (Pi-trained adapter under OpenCode) | Qwen3.8 reference adapter under OpenCode: +4.2 pp over base on 48 tasks, CI [-8.3, +16.7], not significant. Qwen4 `q4-rft1` (Pi-trained) under OpenCode: -8.3 pp, CI [-16.7, -2.1], 4 tasks lost and none gained (sign test p = 0.125); fewer calls per trial (median); cost per solved task not lower. No transfer gain shown on Qwen4 |
 | Adapter merging and the full research comparison | Planned, v0.4 |
-| Large MoE models | Planned, v0.5 |
-| AMD MI325X / ROCm training | Unverified |
+| Large MoE models | Qwen4-35B-A3B (MoE) trains with LoRA on one MI325X (dense-attention approximation at training time). Qwen3.8-Flash-Next (a different, larger model): serving works, training blocked on its FP8 kernel ([report](docs/reports/flash-next-feasibility.md)); Qwen4-35B-A3B trains because its FP8 weights are dequantised to BF16 at load (Amendment 13 (c)) |
+| AMD MI325X / ROCm training | Runs: GRPO and RFT with LoRA on ROCm (no training effect shown on Qwen4 solve rate) |
 
 ## Quick start (no GPU, no Docker, no model)
 
@@ -56,6 +59,46 @@ Pi and OpenCode against your own endpoint: [EVALUATION_GUIDE.md](docs/EVALUATION
 | `agentlab images -c FILE` | build task images with the harness preinstalled ([details](docs/HARNESS_IMAGES.md)) |
 | `agentlab audit --train D.yaml --eval D.yaml` | look for train/evaluation leakage in local datasets |
 | `agentlab train -c FILE` | validate a training config, then exit with code 3: not implemented |
+
+## Benchmark any model
+
+A model needs only an id and an OpenAI-compatible endpoint. See [docs/quickstart.md](docs/quickstart.md).
+
+```bash
+uv run agentlab benchmark list
+uv run agentlab benchmark info --suite general-coding
+uv run agentlab benchmark run --suite general-coding --profile quick --model MODEL_ID \
+  --base-url http://HOST:8000/v1 --harness pi-reference --mode controlled
+uv run agentlab benchmark history --suite general-coding
+# Terminal-Bench needs an open sandbox network and is its own suite: --suite terminal-bench-only
+uv run agentlab compare PAST_RUN_NAME NEW_RUN_NAME
+```
+
+`compare` refuses runs that differ in suite, profile, tasks, harness or configuration, and says which.
+Baselines use `--harness pi-reference` (Pi 1.5.2) so that they compare with each other.
+
+Reproducibility of the general-coding benchmarks:
+
+- Task lists are pinned by commit and by `tasks_hash` per profile. SWE-bench Multilingual tasks build `FROM`
+  a mutable `:latest` image; `benchmarks/locks/swebench-multilingual.yaml` holds its digest for the smoke and
+  quick tasks, `benchmark run` refuses to start when the tag points at another digest and records the digests in the
+  manifest, and `compare` warns when two runs used other digests. Tasks outside smoke and quick are not pinned.
+- Residual limits of the SWE-bench Multilingual verifier layer (`verifier_prep: uv-offline`): the uv cache is
+  writable by the agent (it is root in the container), so an agent could break the verifier's environment; such
+  a trial prints no result and is a `verifier_error`, which `pass@1` leaves out and `strict` counts as a failure
+  (both are shown). The dependencies of the layer's own packages are resolved when the image is built, not
+  pinned beforehand; the `task_images` hash in the manifest shows when an image changed.
+- Quick profiles are chosen by a fixed rule (strata by category or language, hash order), never by looking at
+  a model's results. A task the rule picked is replaced by the next task of its stratum when it fails a control or
+  a validity check. Terminal-Bench 2.1: `build-cython-ext`, `qemu-alpine-ssh`, `qemu-startup` and
+  `torch-pipeline-parallelism` failed the oracle control on Harbor 0.27.0 in our sandbox. SWE-bench Multilingual:
+  `apache__druid-15402`, `apache__lucene-12626`, `briannesbitt__carbon-2813` and `caddyserver__caddy-4943` need
+  the network at test time (environmental criterion: tasks that fetch dependencies when the verifier runs are
+  dropped, which favours vendored dependencies, so the quick list is not repository-balanced and Java is lombok
+  only); `jekyll__jekyll-8761` fails the validity rule. Validity rule (applied to all 300 tasks, see
+  `agent_harness_lab/benchmark/validity.py`): a task is excluded when a FAIL_TO_PASS test name appears in the gold
+  patch but not in the test patch, because an agent could only pass it by guessing the name (a heuristic on names: it cannot judge derived names and its recall on real invalid tasks is not measured, see the catalog notes); it flags
+  `jekyll__jekyll-8761` and `jekyll__jekyll-8771`, excluded from every profile via `exclude_task_names`.
 
 ## Research questions
 

@@ -1,11 +1,17 @@
+import dataclasses
+import json
 from pathlib import Path
 
 import pytest
 from conftest import ROOT
+from pydantic import ValidationError
+from typer.testing import CliRunner
 
-from agent_harness_lab.benchmark.build import build_config, dataset_data, select
-from agent_harness_lab.benchmark.spec import Catalog
-from agent_harness_lab.core.config import DatasetConfig
+from agent_harness_lab.benchmark.build import build_config, dataset_data, harness_config, select
+from agent_harness_lab.benchmark.spec import PROFILES, Catalog
+from agent_harness_lab.cli import app
+from agent_harness_lab.core.config import DatasetConfig, EvalConfig
+from agent_harness_lab.core.manifest import BenchmarkInfo, Manifest, new_manifest
 from agent_harness_lab.core.registry import DATASETS
 from agent_harness_lab.errors import ConfigError
 
@@ -23,8 +29,8 @@ def test_suites_expand_without_duplicates(catalog: Catalog) -> None:
 
 def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog) -> None:
     selection = select(catalog, "all", "quick")
-    assert "terminal-bench-2.1" not in [b.name for b in selection.included]
-    assert {s.benchmark for s in selection.skipped} >= {"terminal-bench-2.1"}
+    assert "firmware-bios" not in [b.name for b in selection.included]
+    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios"}
     assert selection.info().skipped
 
 
@@ -59,7 +65,7 @@ def test_build_config_pins_tasks_and_marks_unpinned_model(
 ) -> None:
     monkeypatch.chdir(ROOT)
     config = build_config(
-        select(catalog, "general-coding", "quick"),
+        select(catalog, "swebench-multilingual-only", "quick"),
         name="t",
         model="some-model",
         base_url="http://127.0.0.1:9/v1",
@@ -67,8 +73,77 @@ def test_build_config_pins_tasks_and_marks_unpinned_model(
         harnesses=["pi-reference"],
     )
     assert config.model.revision is None and config.model.revision_unpinned
-    assert config.datasets[0].task_names == catalog.benchmarks["devbench"].profiles["quick"]
+    assert config.datasets[0].task_names == catalog.benchmarks["swebench-multilingual"].profiles["quick"]
     assert config.runner.type == "harbor" and config.runner.sandbox_network == "inference_only"
+    assert config.runner.verifier_prep == "uv-offline" and not config.runner.declared_images
+
+
+def _config(catalog: Catalog, suite: str):  # type: ignore[no-untyped-def]
+    return build_config(
+        select(catalog, suite, "quick"),
+        name="t",
+        model="m",
+        base_url="http://127.0.0.1:9/v1",
+        agent_base_url=None,
+        harnesses=["pi-reference"],
+    )
+
+
+def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(ROOT)
+    tb = _config(catalog, "terminal-bench-only")
+    assert tb.runner.sandbox_network == "open" and tb.runner.declared_images
+    assert _config(catalog, "general-coding").runner.sandbox_network == "inference_only"
+    open_sel = select(catalog, "terminal-bench-only", "quick")
+    closed_sel = select(catalog, "general-coding", "quick")
+    mixed = dataclasses.replace(open_sel, included=[*closed_sel.included, *open_sel.included])
+    with pytest.raises(ConfigError, match=r"different sandbox networks.*terminal-bench-2.1"):
+        build_config(
+            mixed,
+            name="t",
+            model="m",
+            base_url="http://127.0.0.1:9/v1",
+            agent_base_url=None,
+            harnesses=["pi-reference"],
+        )
+
+
+# suite/profile pairs that legitimately select nothing: the only member has no such profile
+EXPECTED_EMPTY = {("pipeline-check", "quick"), ("pipeline-check", "full")}
+
+
+def test_every_suite_and_profile_builds_a_config(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here, not for a user."""
+    monkeypatch.chdir(ROOT)
+    built = planned_only = 0
+    empty: set[tuple[str, str]] = set()
+    for suite in sorted(catalog.suites):
+        if all(b.status != "available" for b in catalog.expand(suite)):
+            planned_only += len(PROFILES)  # every member is planned: nothing can run yet
+            continue
+        for profile in PROFILES:
+            try:
+                selection = select(catalog, suite, profile)
+            except ConfigError as err:
+                assert "nothing to run" in str(err) and (suite, profile) in EXPECTED_EMPTY, (
+                    f"{suite}/{profile}: {err}"
+                )
+                empty.add((suite, profile))
+                continue
+            config = build_config(
+                selection,
+                name="t",
+                model="m",
+                base_url="http://127.0.0.1:9/v1",
+                agent_base_url=None,
+                harnesses=["pi-reference"],
+            )
+            assert config.datasets, f"{suite}/{profile}"
+            built += 1
+    assert empty == EXPECTED_EMPTY
+    assert built == len(catalog.suites) * len(PROFILES) - planned_only - len(EXPECTED_EMPTY)
 
 
 def test_catalog_rejects_a_misnamed_entry(tmp_path: Path) -> None:
@@ -121,3 +196,54 @@ def test_local_dataset_not_generated_is_skipped_with_a_reason(tmp_path, monkeypa
     catalog = Catalog(Path("benchmarks"))
     with pytest.raises(ConfigError, match="tasks not generated"):
         select(catalog, "s", "quick")
+
+
+def _manifest_for(config: EvalConfig, **over: object) -> Manifest:
+    base = {"suite": "s", "suite_version": 1, "profile": "quick", "benchmarks": ["a"]}
+    return new_manifest(
+        config, [], 1, simulated=False, runtime={}, benchmark=BenchmarkInfo.model_validate({**base, **over})
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("profile", "full"), ("suite_version", 2), ("benchmarks", ["a", "b"]), ("suite", "t")],
+)
+def test_comparability_differs_with_the_selection(config: EvalConfig, field: str, value: object) -> None:
+    assert _manifest_for(config).comparability() != _manifest_for(config, **{field: value}).comparability()
+
+
+def test_skipped_members_do_not_affect_comparability(config: EvalConfig) -> None:
+    a, b = _manifest_for(config), _manifest_for(config, skipped={"x": "planned: no tasks yet"})
+    assert a.comparability() == b.comparability()
+
+
+def test_catalog_paths_resolve_against_the_catalog_not_the_cwd(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    entry = catalog.benchmarks["smoke-tasks"]
+    with pytest.raises(ConfigError, match="not found"):
+        dataset_data(entry, "smoke")
+    assert dataset_data(entry, "smoke", root=ROOT)["name"] == "smoke"
+    assert harness_config("pi", ROOT)["name"] == "pi"
+    with pytest.raises(ConfigError, match="unknown harness"):
+        harness_config("pi")
+
+
+def test_old_manifests_load_and_unknown_fields_are_refused(config: EvalConfig) -> None:
+    data = json.loads(new_manifest(config, [], 1, simulated=False, runtime={}).model_dump_json())
+    data.pop("benchmark")
+    assert Manifest.model_validate(data).benchmark is None
+    with pytest.raises(ValidationError):
+        Manifest.model_validate({**data, "from_the_future": 1})
+
+
+def test_dry_run_prints_the_plan_and_a_model_path_gives_a_valid_name() -> None:
+    result = CliRunner().invoke(
+        app,
+        ["benchmark", "run", "--suite", "pipeline-check", "--profile", "smoke", "--model", "/models/x",
+         "--base-url", "http://h:1/v1", "--harness", "pi", "--dry-run"],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert "pipeline-check v1, profile smoke: smoke-tasks" in result.output

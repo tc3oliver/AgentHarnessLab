@@ -247,7 +247,14 @@ def test_fewest_calls_first_then_fewest_tokens_then_name_and_at_most_the_cap_per
 
 
 def build_args(tmp_path: Path, verified: Path, report: Path, **kw: Any) -> Any:
-    defaults = {"cap": 4, "max_tokens": 32768, "floor_trajectories": 2, "floor_tasks": 2, "sensitivity": None}
+    defaults = {
+        "cap": 4,
+        "max_tokens": 32768,
+        "floor_trajectories": 2,
+        "floor_tasks": 2,
+        "sensitivity": None,
+        "max_model_calls": None,
+    }
     return MOD.argparse.Namespace(
         verified=str(verified), report=str(report), out_dir=str(tmp_path / "out"), **(defaults | kw)
     )
@@ -724,3 +731,42 @@ def test_build_leaves_out_a_rejection_count_of_zero(tmp_path: Path) -> None:
     (tmp_path / "report.json").write_text(json.dumps({"reasons": {}, "candidate_sources": {}}))
     summary = MOD.build(build_args(tmp_path, tmp_path / "verified.jsonl", tmp_path / "report.json"))
     assert summary["rejections"] == {}
+
+
+def test_max_model_calls_drops_long_trajectories_before_the_cap_and_is_recorded(tmp_path: Path) -> None:
+    rows = [vrow(f"a{i}", "t1", c, 20) for i, c in enumerate([5, 10, 20, 31, 40, 50])] + [
+        vrow("b", "t2", 45, 20)
+    ]
+    write_jsonl(tmp_path / "verified.jsonl", rows)
+    (tmp_path / "report.json").write_text(json.dumps({"reasons": {}, "candidate_sources": {}}))
+    args = build_args(
+        tmp_path, tmp_path / "verified.jsonl", tmp_path / "report.json", cap=3, max_model_calls=30
+    )
+    summary = MOD.build(args)
+    chosen = [json.loads(line)["dir"] for line in (tmp_path / "out/rft_data.jsonl").read_text().splitlines()]
+    assert chosen == [
+        "a0",
+        "a1",
+        "a2",
+    ]  # t1 has 3 rows within 30 calls; t2's only row is dropped, so the task is gone
+    assert summary["max_model_calls"] == 30 and summary["removed_by_max_model_calls"] == 4
+    assert summary["rejections"] == {"over the model-call limit": 4}  # nothing is left for the cap to remove
+    saved = json.loads((tmp_path / "out/rft_selection.json").read_text())
+    assert saved["max_model_calls"] == 30 and saved["removed_by_max_model_calls"] == 4
+
+
+def test_without_max_model_calls_nothing_is_dropped_for_calls(tmp_path: Path) -> None:
+    write_jsonl(tmp_path / "verified.jsonl", [vrow("a", "t1", 500, 20), vrow("b", "t2", 3, 20)])
+    (tmp_path / "report.json").write_text(json.dumps({"reasons": {}, "candidate_sources": {}}))
+    summary = MOD.build(build_args(tmp_path, tmp_path / "verified.jsonl", tmp_path / "report.json"))
+    assert summary["trajectories"] == 2 and summary["max_model_calls"] is None
+    assert (
+        summary["removed_by_max_model_calls"] == 0
+        and "over the model-call limit" not in summary["rejections"]
+    )
+    assert (
+        MOD.parser()
+        .parse_args(["build", "--verified", "v", "--report", "r", "--out-dir", "o"])
+        .max_model_calls
+        is None
+    )

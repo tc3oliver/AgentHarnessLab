@@ -321,8 +321,11 @@ def test_sandbox_is_root_owned_with_one_writable_build_dir_and_clean_scratch_dir
     calls = []
 
     def run(cmd, _timeout):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 1 if "mkdir" in cmd and "/home" not in cmd else 0, "", "")
+        assert isinstance(cmd, list)
+        calls.append(" ".join(cmd))
+        return subprocess.CompletedProcess(
+            cmd, 1 if cmd[0] == "mkdir" and "/home" not in cmd[-1] else 0, "", ""
+        )
 
     failed = protected.prepare_sandbox(tmp_path, run)
     assert failed == [f"mkdir {tmp_path}/build"]
@@ -336,21 +339,136 @@ def test_sandbox_is_root_owned_with_one_writable_build_dir_and_clean_scratch_dir
     assert f"chown fwbuild:fwbuild {tmp_path}/build" in calls
 
 
-def test_keepalive_is_only_the_real_sleep_child_of_a_sh_c_pid_1(tmp_path):
-    def proc(pid, cmd, ppid, exe):
+def _fake_proc(tmp_path, procs):
+    """procs: pid -> (cmdline, ppid, exe, start ticks, environ, mapped files)."""
+    for pid, (cmd, ppid, exe, start, environ, maps) in procs.items():
         d = tmp_path / str(pid)
         d.mkdir()
         (d / "cmdline").write_bytes(cmd.replace(" ", "\0").encode() + b"\0")
         (d / "status").write_text(f"Name: x\nPPid: {ppid}\n")
         (d / "exe").symlink_to(exe)
-
-    proc(1, "sh -c sleep infinity", 0, "/usr/bin/dash")
+        (d / "stat").write_text(f"{pid} (x) S {ppid} " + " ".join(["0"] * 17) + f" {start} 0\n")
+        (d / "environ").write_bytes(b"\0".join(environ))
+        lines = [f"7f00-7f01 r-xp 0 00:00 1 {m}" for m in maps] + ["7ffd-7ffe rw-p 0 00:00 0 [stack]"]
+        (d / "maps").write_text("\n".join(lines) + "\n")
     (tmp_path / "1/cmdline").write_bytes(b"sh\0-c\0sleep infinity\0")
-    proc(7, "sleep infinity", 1, "/usr/bin/sleep")  # the keep-alive
-    proc(8, "sleep infinity", 1, "/usr/bin/python3")  # a daemon that only renamed itself
-    proc(9, "sleep infinity", 42, "/usr/bin/sleep")  # not a child of pid 1
-    proc(10, "sleep infinity", 1, "/usr/lib/cargo/bin/coreutils/sleep")  # where Ubuntu 26.04 keeps it
-    assert protected.keepalive(tmp_path) == {7, 10}
+
+
+SYS = ["/usr/bin/dash", "/usr/lib/x86_64-linux-gnu/libc.so.6"]
+SLEEP_MAPS = [
+    "/usr/bin/sleep",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+]
+
+
+def _pin(tmp_path, procs):
+    protected.PRELOAD_FILE = str(tmp_path / "no-such-ld.so.preload")
+    _fake_proc(tmp_path, procs)
+    stopped = []
+    protected.pin_done = False
+    protected.pin_keepalive(tmp_path, stopped.append)
+    return stopped
+
+
+def test_keepalive_pin_picks_the_real_sleep_and_stops_it(tmp_path):
+    k = (b"PATH=/usr/bin",)
+    stopped = _pin(
+        tmp_path,
+        {
+            1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, k, SYS),
+            7: ("sleep infinity", 1, "/usr/bin/sleep", 100, k, SLEEP_MAPS),  # the keep-alive
+            8: ("sleep infinity", 1, "/usr/bin/python3", 100, k, SLEEP_MAPS),  # only renamed itself
+            9: ("sleep infinity", 42, "/usr/bin/sleep", 100, k, SLEEP_MAPS),  # not a child of pid 1
+            11: ("sleep infinity", 1, "/usr/bin/sleep", 5000, k, SLEEP_MAPS),  # started long after pid 1
+        },
+    )
+    assert stopped == [7] and protected.keepalive(tmp_path) == {7}
+    (tmp_path / "7/stat").write_text("7 (x) S 1 " + " ".join(["0"] * 17) + " 999 0\n")  # pid reused
+    assert protected.keepalive(tmp_path) == set()
+
+
+def test_a_lookalike_started_in_the_same_window_loses_to_the_older_real_one(tmp_path):
+    k = (b"PATH=/usr/bin",)
+    stopped = _pin(
+        tmp_path,
+        {
+            1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, k, SYS),
+            7: ("sleep infinity", 1, "/usr/bin/sleep", 100, k, SLEEP_MAPS),
+            28: ("sleep infinity", 1, "/usr/bin/sleep", 150, (b"LD_PRELOAD=/opt/x.so",), SLEEP_MAPS),
+        },
+    )
+    assert stopped == [7] and protected.keepalive(tmp_path) == {
+        7
+    }  # the lookalike is not kept: it gets killed
+
+
+def test_keepalive_on_ubuntu_26_04_lives_in_the_coreutils_dir(tmp_path):
+    k = (b"PATH=/usr/bin",)
+    maps = ["/usr/lib/cargo/bin/coreutils/sleep", *SLEEP_MAPS[1:]]
+    stopped = _pin(
+        tmp_path,
+        {
+            1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, k, SYS),
+            10: ("sleep infinity", 1, "/usr/lib/cargo/bin/coreutils/sleep", 101, k, maps),
+        },
+    )
+    assert stopped == [10]
+
+
+@pytest.mark.parametrize(
+    ("environ", "maps"),
+    [
+        ((b"LD_PRELOAD=/opt/x.so",), SLEEP_MAPS),  # preloaded through the environment
+        ((b"PATH=/usr/bin",), [*SLEEP_MAPS, "/opt/x.so"]),  # a library mapped from outside the system dirs
+        ((b"PATH=/usr/bin",), [*SLEEP_MAPS, "/usr/lib/evil.so"]),  # system dir but not sleep/libc/ld.so
+        ((b"PATH=/usr/bin",), [*SLEEP_MAPS, "/memfd:x (deleted)"]),
+    ],
+)
+def test_keepalive_lookalike_with_preload_fails_closed(tmp_path, environ, maps):
+    with pytest.raises(RuntimeError):
+        _pin(
+            tmp_path,
+            {
+                1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"PATH=/usr/bin",), SYS),
+                7: ("sleep infinity", 1, "/usr/bin/sleep", 100, environ, maps),
+            },
+        )
+
+
+def test_keepalive_pid1_with_ld_variable_or_foreign_library_fails_closed(tmp_path):
+    with pytest.raises(RuntimeError):
+        _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"LD_AUDIT=/x",), SYS)})
+
+
+def test_keepalive_failure_is_not_remembered_so_the_stray_kill_refuses(tmp_path):
+    with pytest.raises(RuntimeError):
+        _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"LD_AUDIT=/x",), SYS)})
+    assert protected.pin_done is False
+    with pytest.raises(RuntimeError):
+        protected.kill_strays(tmp_path)
+
+
+def test_keepalive_refuses_yama_ptrace_scope_zero(tmp_path):
+    scope = tmp_path / "ptrace_scope"
+    procs = {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"A=1",), SYS)}
+    (tmp_path / "p").mkdir()
+    (tmp_path / "q").mkdir()
+    protected.PTRACE_SCOPE_FILE = str(scope)
+    try:
+        scope.write_text("0\n")
+        with pytest.raises(RuntimeError, match="ptrace_scope"):
+            _pin(tmp_path / "p", procs)
+        scope.write_text("1\n")
+        with pytest.raises(RuntimeError, match="no keep-alive"):  # passes the Yama check, finds no sleep
+            _pin(tmp_path / "q", procs)
+    finally:
+        protected.PTRACE_SCOPE_FILE = "/proc/sys/kernel/yama/ptrace_scope"
+
+
+def test_keepalive_none_found_fails_closed(tmp_path):
+    with pytest.raises(RuntimeError):
+        _pin(tmp_path, {1: ("sh -c sleep infinity", 0, "/usr/bin/dash", 100, (b"A=1",), SYS)})
 
 
 def test_planted_setuid_binary_cannot_raise_privileges_under_build_command(tmp_path):
@@ -380,16 +498,14 @@ def _rebuild_fixture(tmp_path, commands):
     obj.write_bytes(b"forged")
     ran = []
 
-    def run(cmd, _timeout):
-        if "-t commands" in cmd:
+    def run_user(cmd, _timeout):  # the only runner: everything runs as the build user
+        assert isinstance(cmd, list)
+        if "commands" in cmd:
             return subprocess.CompletedProcess(cmd, 0, commands, "")
-        raise AssertionError(f"root ran {cmd}")
-
-    def run_user(cmd, _timeout):
         ran.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    return exe, obj, run, run_user, ran
+    return exe, obj, run_user, ran
 
 
 GOOD = (
@@ -401,11 +517,11 @@ GOOD = (
 
 
 def test_rebuild_recompiles_test_objects_and_links_as_the_build_user(tmp_path):
-    exe, obj, run, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
-    assert audit.rebuild_tests([str(exe)], tmp_path, TEST_RE, run, run_user) == ["test/t"]  # nothing wrote it
-    assert [c.split("&& ")[1].split()[0].rsplit("/", 1)[-1] for c in ran] == ["c++", "c++"]
-    assert "-c ../test/a.cpp" in ran[0] and "src/lib.p" not in ran[0]  # library objects stay as built
-    assert ran[1].endswith("-o test/t test/t.p/a.cpp.o src/lib.p/b.cpp.o")
+    exe, obj, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
+    assert audit.rebuild_tests([str(exe)], tmp_path, TEST_RE, run_user) == ["test/t"]  # nothing wrote it
+    assert [c[:3] for c in ran] == [["env", "-C", "build"]] * 2
+    assert ran[0][3].endswith("/c++") and "../test/a.cpp" in ran[0] and "src/lib.p" not in " ".join(ran[0])
+    assert ran[1][-2:] == ["test/t.p/a.cpp.o", "src/lib.p/b.cpp.o"]
     assert not obj.exists() and not exe.exists()  # forged copies are gone before the commands run
 
 
@@ -416,9 +532,79 @@ def test_rebuild_refuses_a_generator_or_shell_in_the_link_line(tmp_path):
         "meson --internal exe x\n",
     ):
         app = tmp_path / str(abs(hash(bad)))
-        exe, _obj, run, run_user, ran = _rebuild_fixture(app, bad)
-        assert audit.rebuild_tests([str(exe)], app, TEST_RE, run, run_user) == ["test/t"]
+        exe, _obj, run_user, ran = _rebuild_fixture(app, bad)
+        assert audit.rebuild_tests([str(exe)], app, TEST_RE, run_user) == ["test/t"]
         assert ran == []
+
+
+def test_a_target_name_with_a_quote_never_reaches_a_command(tmp_path):
+    evil = tmp_path / "build/x';touch /tmp/pwned;'/t"
+    _exe, _obj, run_user, ran = _rebuild_fixture(tmp_path, GOOD)
+    assert audit.rebuild_tests([str(evil)], tmp_path, TEST_RE, run_user) != []
+    assert ran == []
+    out = audit.audit_executable({"type": "executable"}, str(evil), tmp_path, TEST_RE, run_user)
+    assert out  # unreadable or not a plain path, and ninja is never asked
+
+
+def test_introspected_targets_must_be_plain_outputs_of_the_frozen_build_ninja(tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "build.ninja").write_text(
+        "build test/t: cpp_LINKER test/t.p/a.o | libs.so\nbuild libsdbusplus.so.1 libsdbusplus.so: link x.o\n"
+    )
+    targets = [
+        {"filename": [str(build / "test/t")]},
+        {"filename": [str(build / "libsdbusplus.so.1")]},
+        {"filename": [str(build / "not-in-ninja")]},
+        {"filename": [str(build / "x';sh p;'/t")]},
+        {"filename": ["/usr/bin/id"]},
+        {"filename": [str(build / "a b")]},
+        {"filename": []},
+    ]
+    kept = audit.trusted_targets(targets, tmp_path)
+    assert [t["filename"][0] for t in kept] == [str(build / "test/t"), str(build / "libsdbusplus.so.1")]
+
+
+def test_lock_tree_makes_the_build_dir_root_owned_read_only_and_keeps_skipped_dirs(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(audit.os, "lchown", lambda p, u, g: calls.append((Path(p).name, u, g)))
+    top = tmp_path / "build"
+    (top / "test").mkdir(parents=True)
+    (top / "meson-logs").mkdir()
+    exe = top / "test/t"
+    exe.write_bytes(b"x")
+    exe.chmod(0o4777)
+    (top / "test/link").symlink_to("t")
+    audit.lock_tree(top, skip=("meson-logs",))
+    assert oct(exe.stat().st_mode & 0o7777) == "0o755"  # no setuid, no group/other write
+    assert (top / "meson-logs").name not in [c[0] for c in calls]
+    assert ("link", 0, 0) in calls and ("t", 0, 0) in calls
+
+
+def test_freeze_plan_refuses_a_symlink_and_fails_closed(tmp_path):
+    build = tmp_path / "build"
+    (build / "meson-info").mkdir(parents=True)
+    (build / "meson-private").mkdir()
+    (build / "build.ninja").symlink_to("/etc/hostname")
+    with pytest.raises(ValueError, match="symlink"):
+        audit.freeze_plan(tmp_path)
+
+
+def test_audit_libraries_refuse_dt_audit(tmp_path):
+    lib = tmp_path / "build/libq.so.1"
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes(b"q")
+    listing = f"\tlibq.so.1 => {lib} (0x1)\n"
+
+    def run_user(cmd, _timeout):
+        if cmd[0] == "readelf":
+            return subprocess.CompletedProcess(
+                cmd, 0, " 0x000000000000001e (DEPAUDIT) Audit library: [/x]\n", ""
+            )
+        return subprocess.CompletedProcess(cmd, 0, listing, "")
+
+    problems, _ = audit.library_problems(str(lib), tmp_path, {lib.resolve().as_posix()}, run_user)
+    assert any("DT_AUDIT" in p for p in problems)
 
 
 def test_tool_argv_allows_only_plain_toolchain_commands():
@@ -461,3 +647,51 @@ def test_a_real_background_process_is_found_as_a_stray_but_the_caller_is_not(tmp
     finally:
         child.kill()
         child.wait()
+
+
+def _tests_problems_fn(tests_dir, manifest):
+    """The stdlib-only /tests check of verify.py, compiled out of its source with a fake /tests."""
+    import ast
+    import hashlib as _hashlib
+
+    src = (ROOT / "benchmarks/firmware/tools/verify.py").read_text()
+    node = next(
+        n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "tests_problems"
+    )
+    scope = {"os": os, "Path": Path, "hashlib": _hashlib, "TESTS": tests_dir, "MANIFEST": manifest}
+    scope["EXPECTED_SELF"] = "verify.py"
+    exec(compile(ast.Module([node], []), "verify.py", "exec"), scope)  # noqa: S102
+    return scope["tests_problems"]()
+
+
+def test_seal_tests_and_the_tests_dir_check(tmp_path):
+    mk = importlib.util.spec_from_file_location("make_task", ROOT / "benchmarks/firmware/tools/make_task.py")
+    mt = importlib.util.module_from_spec(mk)
+    import sys as _sys
+
+    _sys.path.insert(0, str(ROOT / "benchmarks/firmware/tools"))
+    mk.loader.exec_module(mt)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "verify.py").write_text("MANIFEST: dict[str, str] = {}\n")
+    (tests / "config.json").write_text("{}")
+    (tests / "protected.py").write_text("x = 1\n")
+    mt.seal_tests(tests, "verify.py")
+    manifest = __import__("json").loads(
+        (tests / "verify.py").read_text().split("MANIFEST: dict[str, str] = ", 1)[1]
+    )
+    assert sorted(manifest) == ["config.json", "protected.py"]
+    assert _tests_problems_fn(tests, manifest) == []
+    (tests / "json.py").write_text("planted")
+    assert _tests_problems_fn(tests, manifest) == ["json.py is not a shipped file"]
+    (tests / "json.py").unlink()
+    (tests / "protected.py").write_text("x = 2\n")
+    assert _tests_problems_fn(tests, manifest) == ["protected.py was changed"]
+    (tests / "protected.py").unlink()
+    (tests / "__pycache__").mkdir()
+    (tests / "__pycache__/protected.cpython-314.pyc").write_bytes(b"x")
+    assert sorted(_tests_problems_fn(tests, manifest)) == [
+        "__pycache__/protected.cpython-314.pyc is not a shipped file",
+        "protected.py is missing",
+    ]
+    assert "-I -S /tests/verify.py" in mt.TEST_SH.format(script="verify.py")

@@ -194,9 +194,19 @@ class DatasetConfig(Strict):
     redistributable: bool = False
     notes: str = ""
     task_names: list[str] | None = None
+    exclude_task_names: list[str] = Field(default_factory=list)
+    """Tasks (names or globs) dropped from the dataset before `task_names` is applied, for example tasks that
+    fail a validity check. Naming an excluded task in `task_names` is an error."""
     n_tasks: int | None = Field(None, gt=0)
     tasks_hash: str | None = Field(None, pattern=r"^sha256:[0-9a-f]{64}$")
     """Expected hash of the loaded task list; a different list is an error."""
+    contamination_patterns: list[str] = Field(default_factory=list)
+    """Texts (case-insensitive) that mean the agent looked at this benchmark's public sources, for example its
+    repository URL. A trial whose agent log contains one is a `verifier_error` ("invalid"), never a solve. A
+    text search only reduces the risk: an agent can fetch the same files in a way that leaves no such text."""
+    verifier_marker: str | None = None
+    """A line the verifier of this dataset always prints once it has parsed the test results. A trial whose
+    verifier output lacks it did not get a verdict: it is a `verifier_error`, whatever reward was written."""
 
 
 class HarnessConfig(Strict):
@@ -269,6 +279,14 @@ class HarborRunnerConfig(Strict):
     n_concurrent: int = Field(1, gt=0)
     prebuilt: bool = False
     """Use images from `agentlab images` instead of installing the harness in every trial."""
+    declared_images: bool = False
+    """With `prebuilt`: a task that names its own image (`environment.docker_image`) uses that published image
+    as its base, pulled once, instead of being refused. Its Dockerfile is not built. The field is part of the
+    runner config, so the manifest's `config_hash` of an unchanged config differs from one written before the
+    field existed. That is cosmetic: `compare` does not use it, and an old manifest loads with False."""
+    verifier_prep: Literal["uv-offline"] | None = None
+    """With `prebuilt`: add a layer to each task image at build time (network allowed then) so that the
+    verifier needs no network. `uv-offline`: the Python and packages `uv run` fetches for the task's tests."""
     reward_key: str = "reward"
     pass_threshold: float = Field(1.0, gt=0)
     sandbox_network: Literal["inference_only", "open"] = "inference_only"
