@@ -56,6 +56,9 @@ class BenchmarkEntry(Strict):
     """Path of a dataset config (configs/datasets/*.yaml); required when available."""
     license: str | None = None
     notes: str = ""
+    synthetic: bool = False
+    """The tasks are made from real code by a fixed rule (for example by removing function bodies), not taken
+    from upstream history. Reports label such a run, and its scores are not mixed with real-task scores."""
     declared_images: bool = False
     """The tasks name their own published image (`environment.docker_image`); the run uses it as the base."""
     sandbox_network: Literal["inference_only", "open"] = "inference_only"

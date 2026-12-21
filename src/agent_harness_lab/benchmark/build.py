@@ -40,6 +40,7 @@ class Selection:
             profile=self.profile,
             benchmarks=[b.name for b in self.included],
             skipped={s.benchmark: s.reason for s in self.skipped},
+            synthetic=[b.name for b in self.included if b.synthetic],
         )
 
 
