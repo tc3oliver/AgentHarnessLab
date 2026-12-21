@@ -47,7 +47,7 @@ def fake_playwright(path: Path, results: dict[str, list[str]]) -> None:
         for name, statuses in results.items()
     ]
     report = {"suites": [{"suites": [{"specs": specs}]}]}
-    path.write_text(f"#!/bin/sh\ncat > \"$WB_REPORT\" <<'EOF'\n{json.dumps(report)}\nEOF\n")
+    path.write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(report)}\nEOF\n")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
@@ -309,7 +309,7 @@ def test_processes_are_killed_at_start_after_playwright_and_before_the_reward_is
 
 
 def test_a_malformed_report_is_a_zero(container: Path):
-    (container / "pw").write_text('#!/bin/sh\necho \'{"suites": 5}\' > "$WB_REPORT"\n')
+    (container / "pw").write_text("#!/bin/sh\necho '{\"suites\": 5}'\n")
     (container / "pw").chmod(0o755)
     verify.main()
     assert reward(container) == 0.0 and stage(container) == "bad_report"
@@ -378,7 +378,7 @@ def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
     seen = container / "seen.txt"
     (container / "pw").write_text(
         f'#!/bin/sh\ncp "$WB_SRC/marker.txt" {seen}\necho "$WB_SRC" > {container / "where.txt"}\n'
-        f'echo \'{{"suites": []}}\' > "$WB_REPORT"\n'
+        f"echo '{{\"suites\": []}}'\n"
     )
     (container / "pw").chmod(0o755)
     verify.main()
@@ -387,6 +387,37 @@ def test_the_project_is_graded_from_a_copy_not_from_app_src(container: Path):
     assert (
         where != container / "app-src" and (where.parent / "package.json").read_text() == '{"type": "module"}'
     )
+
+
+def test_a_daemon_forging_a_report_file_after_playwright_changes_nothing(container: Path):
+    # playwright reports a failure, then a daemon it left behind writes a passing report next to the project
+    forged = json.dumps(
+        {"suites": [{"specs": [{"file": "init.spec.js", "tests": [{"results": [{"status": "passed"}]}]}]}]}
+    )
+    fake_playwright(container / "pw", {"init.spec.js": ["failed"]})
+    with (container / "pw").open("a") as f:
+        f.write(f"(sleep 0.3; echo '{forged}' > \"$WB_SRC/../pw-report.json\") >/dev/null 2>&1 &\n")
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "graded"
+
+
+def test_output_appended_to_the_report_over_the_pipe_is_rejected(container: Path):
+    fake_playwright(container / "pw", {"init.spec.js": ["passed"], "task-1.spec.js": ["passed"]})
+    with (container / "pw").open("a") as f:
+        f.write("echo '{\"suites\": []}'\n")
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "bad_report"
+
+
+def test_a_daemon_holding_the_report_pipe_open_times_out_with_zero(
+    container: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fake_playwright(container / "pw", {"init.spec.js": ["passed"], "task-1.spec.js": ["passed"]})
+    with (container / "pw").open("a") as f:
+        f.write("sleep 30 &\n")  # inherits the pipe: EOF never arrives
+    monkeypatch.setenv("WB_VERIFY_TIMEOUT", "2")
+    verify.main()
+    assert reward(container) == 0.0 and stage(container) == "timeout"
 
 
 def test_files_the_agent_left_in_the_log_directory_are_cleared(container: Path):

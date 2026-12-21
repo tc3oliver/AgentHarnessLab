@@ -367,7 +367,7 @@ def finish(reward: float, stage: str, **extra: object) -> int:
     return 0
 
 
-def run_playwright(workdir: Path, report: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+def run_playwright(workdir: Path, timeout: int) -> subprocess.CompletedProcess[str]:
     """Playwright, the web server and the browser as the unprivileged user (no new privileges, no
     capabilities), with a cleared environment; only `workdir` is writable for it."""
     env = {
@@ -378,7 +378,6 @@ def run_playwright(workdir: Path, report: Path, timeout: int) -> subprocess.Comp
         "PLAYWRIGHT_BROWSERS_PATH": BROWSERS,
         "WB_PORT": str(free_port()),
         "WB_SRC": str(workdir / "src"),
-        "WB_REPORT": str(report),
         "WB_OUT": str(workdir / "results"),
     }
     cmd = [ENV_BIN, "-i", *(f"{k}={v}" for k, v in env.items()), NODE, PLAYWRIGHT, "test", "-c"]
@@ -437,9 +436,8 @@ def main() -> int:
     elif link.exists():
         shutil.rmtree(link)
     link.symlink_to(src)
-    report = workdir / "pw-report.json"
     try:
-        proc = run_playwright(workdir, report, int(os.environ.get("WB_VERIFY_TIMEOUT", "1100")))
+        proc = run_playwright(workdir, int(os.environ.get("WB_VERIFY_TIMEOUT", "1100")))
     except subprocess.TimeoutExpired:
         proc = None
     try:
@@ -448,12 +446,13 @@ def main() -> int:
         return finish(0.0, "stray_processes", error=str(exc))
     if proc is None:
         return finish(0.0, "timeout")
-    (OUT / "playwright.log").write_text((proc.stdout + proc.stderr)[-20000:])
-    if not report.exists():
+    (OUT / "playwright.log").write_text(proc.stderr[-20000:])
+    if not proc.stdout.strip():
         return finish(0.0, "no_report")
     found: dict[str, list[bool]] = {}
     try:
-        suites = json.loads(report.read_text()).get("suites", [])
+        # the report arrives over the pipe, after the last kill; no file the test user can write is read
+        suites = json.loads(proc.stdout).get("suites", [])
         for suite in suites:
             walk(suite, found)
     except (ValueError, KeyError, TypeError, AttributeError):

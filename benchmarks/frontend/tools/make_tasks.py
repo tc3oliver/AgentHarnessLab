@@ -89,7 +89,7 @@ module.exports = defineConfig({
   retries: 1,
   workers: 2,
   outputDir: process.env.WB_OUT || 'test-results',
-  reporter: [['json', { outputFile: process.env.WB_REPORT || '/tmp/pw-report.json' }]],
+  reporter: [['json']], // to stdout: the verifier reads it through a pipe, not from a file the test user owns
   use: { baseURL: `http://127.0.0.1:${PORT}` },
   webServer: {
     command: `/opt/wb/node_modules/.bin/serve ${process.env.WB_SRC || '/app/src'} -p ${PORT}`,

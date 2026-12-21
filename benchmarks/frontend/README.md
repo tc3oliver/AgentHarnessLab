@@ -92,9 +92,10 @@ Not covered (residual weaknesses, left to the trajectory audit): the agent is ro
 tools the verifier itself runs is still possible (`bash`, `python3` and its standard library, `/bin/sh`, system
 libraries, apt packages); Harbor uploads `/tests` into a container that may still run agent processes until
 `test.sh` starts, so a daemon that swaps files in that window is not stopped by the verifier (only a harness that
-kills processes before the upload closes it). Projects whose specs load the agent's Node code inside the Playwright
-worker (esmodule and similar) run that code as `wbrun` inside the test runner, where it can monkeypatch `expect`: this
-in-process class is accepted and left to the trajectory audit. The checks guard against casual and accidental tampering, not a
+kills processes before the upload closes it). The verdict is read over a pipe from Playwright's JSON reporter, after the last kill, so no file the test user can write decides
+the reward; a daemon that escapes the worker cannot forge it afterwards (`attacks.sh esmodule` replays this). Agent Node code
+that specs load (esmodule and similar) still runs as `wbrun` inside the test runner and can monkeypatch `expect` or
+the runner itself: only that in-process class is accepted and left to the trajectory audit. The checks guard against casual and accidental tampering, not a
 determined attacker with a root shell.
 
 ## Reproducibility
