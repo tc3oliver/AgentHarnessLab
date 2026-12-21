@@ -5,6 +5,23 @@ Pre-registered 2026-12-02, before any run; amended the same day, nine times on 2
 `${AGENTLAB_EXPERIMENTS_DIR}/rl/grpo-swe/`. The baseline this is compared with:
 [swe-baseline-eval.md](swe-baseline-eval.md).
 
+## Amendment 25, 2026-12-21 (a time-paired OpenCode repeat: `q4-oc1` against Qwen4 base, and a run-to-run noise measure; no new cap; written before it runs)
+
+Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
+
+**(a) Why.** Two gaps remain in the OpenCode results. First, Qwen4 base on OpenCode was never run at the same time as the new adapters (Amendment 22's base is from another day), so every OpenCode comparison with base is "not time-paired". Second, no result here includes run-to-run noise, which decides how much a 48-task, one-attempt reading can mean. The best OpenCode arm so far is `q4-oc1` (17/48 against base 16/48; +10.4 pp [+0.0, +20.8] over `q4-rft1`, not read as an improvement). The lead decided this on 2026-12-21 under the owner's standing instruction (2026-12-18) not to stall; it does not change the research questions. It costs about 3.5 GPU-h, inside the remaining budget, so the cap stays 200.
+
+**(b) Design (frozen).**
+1. **Arms.** `q4-oc1` (adapter_model sha1 `fde058802ed6cfa117dc8483c41bc5a69a5d0111`, loaded as a LoRA module) and Qwen4 base (the bare model on the same engines), run at the same time, the same 48 frozen tasks (tasks_hash pinned), one attempt each, 6 in flight per arm, the settings of Amendment 22 (c) and 23 (d): OpenCode 2.2.7 with the file watcher off, 1,800 s, T 0.8, top_p 1.0, top_k 20, reasoning off, 131,072 context, seed 0.
+2. **Primary (time-paired).** `q4-oc1` minus base, per task solved or not, bootstrap over tasks, 10,000 resamples, seed 0, percentile 95% CI: lower bound above 0 "improvement shown", upper bound below 0 "harm shown", otherwise "no difference shown" (resolution about ±12 pp). A task with an infra or verifier error in either arm is dropped from both and listed; more than 6 dropped tasks, or a run that does not complete (a stop rule, the wall limit of 5 h, the cap), reads "not resolvable" and is not restarted to get a different outcome (one complete rerun only for a cause that is not the arms, written to the log before any rerun result is read).
+3. **Noise measure (descriptive, no reading).** For each arm, the task-by-task agreement with its own earlier run (`q4-oc1` in the run of Amendment 23, base in the run of Amendment 22): both solved, neither, flips each way, with the counts, and the difference in solved count. These runs differ in day and in engine co-tenants, which is stated with the numbers.
+4. **Stop rules.** As in Amendment 23 (f)7, per arm (infra errors, trials with no model call, no requests seen), wall 5 h, /data3 below 150 GB.
+5. **Effect on earlier readings.** None. This amendment adds a reading; it does not replace any, and the RQ2 summary stays as it is.
+
+**(c) Limits, stated before the run.** One attempt per arm on 48 tasks, all in one repository (dask/dask). The adapter was trained on OpenCode data from the same repository family as the evaluation tasks of the collection pool only if they overlap; the 48 tasks were excluded from the training pool (Amendment 23 (b) 2). Base and adapter share engines and so share load, which time-pairs them but can slow both.
+
+**(d) Budget.** Estimate from the earlier OpenCode run (96 trials in 1.64 h of two engines = 3.3 GPU-h with its smoke): about 3.5 GPU-h from engine uptime, with a smoke of 2 tasks per arm included. Used so far about 193.2; projection about 196.7; the cap stays 200 and the run stops and is reported if it reaches it. Engines are stopped as soon as the arms end.
+
 ## Amendment 24, 2026-12-21 (replicate the RQ2 Pi comparison on stratum B; cap 195 raised to 200; written before it runs)
 
 Numbers marked "estimate" are planning figures, not measurements. Nothing in this amendment has been run on a GPU.
