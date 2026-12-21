@@ -25,6 +25,20 @@ class DomainFile(Strict):
     domains: list[Domain]
 
 
+class PrepareStep(Strict):
+    """Generate tasks from an upstream repository.
+
+    Runs `python <generator> <task spec> --clone <clone> --out <dir>` for each matching task spec.
+    """
+
+    repo: str
+    """Public git URL, cloned once into the prepare cache."""
+    generator: str
+    """Generator script, relative to the repository root."""
+    tasks: str
+    """Glob of the task spec directories this step generates, relative to the repository root."""
+
+
 class BenchmarkEntry(Strict):
     """One benchmark of the catalog. `coverage` says whether it measures the domain itself."""
 
@@ -59,6 +73,9 @@ class BenchmarkEntry(Strict):
     hashes: dict[Profile, str] = Field(default_factory=dict)
     """`tasks_hash` of each pinned profile (from `agentlab benchmark pin`). A loaded task list that differs,
     by name or by content, is an error, so a Quick profile cannot drift silently."""
+
+    prepare: list[PrepareStep] = Field(default_factory=list)
+    """Steps of `agentlab benchmark prepare`, for tasks generated from upstream history, not committed."""
 
     @model_validator(mode="after")
     def _check(self) -> BenchmarkEntry:

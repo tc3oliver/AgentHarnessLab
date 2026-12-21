@@ -1,0 +1,39 @@
+id: openbmc__sdbusplus-da76b1d5
+stack: openbmc-cpp
+domain: bmc
+category: feature
+language: [c++]
+difficulty_estimate: medium
+source:
+  repo: openbmc/sdbusplus
+  base_commit: 5c0fb016e412b4be6addd2969dc5937ebcb5d999
+  gold_commit: da76b1d566311c14cea949a7fc8106bb6aebf09e
+  archive_sha256: 4c08c43814ec7faa5c116b4d5d076fc37d7efbf446abc13bc4948a327bf11b5d
+  author_date: "2026-11-04"
+  license: Apache-2.0
+test_paths: ["^test/"]
+tests:
+  runner: gtest
+  fail_to_pass:
+    - "test-json::JsonEnum.EnumOneRoundTrip"
+    - "test-json::JsonEnum.EnumTwoRoundTrip"
+    - "test-json::JsonEnum.EnumToJsonToString"
+    - "test-json::JsonEnum.InvalidEnumStringThrows"
+    - "test-json::JsonEvent.EnumAndObjectPathMetadataRoundTrip"
+    - "test-json::JsonEvent.NoExtensionsWhenNotExtended"
+    - "test-json::JsonEvent.ExtendAddsPropertiesByInterfaceName"
+    - "test-json::JsonEvent.ExtendRoundTripsThroughJson"
+    - "test-json::JsonEvent.ExtendKeepsMetadataIntact"
+    - "test-json::JsonEvent.ExtendCanBeChained"
+    - "test-json::JsonProperties.Test2PropertiesRoundTrip"
+    - "test-json::JsonProperties.Test2MissingPropertyFallsBackToDefault"
+    - "test-json::JsonProperties.Test2InterfaceType"
+    - "test-server-message-variant::Object.PlainEnumOne"
+    - "test-server-message-variant::Object.PlainEnumTwo"
+    - "test-server-message-variant::Object.EnumOneAsEnumTwoThrows"
+    - "test-server-message-variant::Object.EnumTwoAsEnumOneThrows"
+    - "test-server-message-variant::Object.VariantAsString"
+    - "test-server-message-variant::Object.VariantAsEnumOne"
+    - "test-server-message-variant::Object.VariantAsEnumTwo"
+    - "test-aserver-invalid-enum::AServerInvalidEnum.CheckMethodCallThrows"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 900}

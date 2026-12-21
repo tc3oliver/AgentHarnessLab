@@ -1,8 +1,22 @@
 name: firmware-bmc
 title: BMC / OpenBMC repository tasks
 domain: bmc
-coverage: direct
+coverage: proxy
 level: agent
-status: planned
+status: available
+dataset: configs/datasets/firmware-bmc.yaml
+license: Apache-2.0
 verification: Per-repository unit tests (meson/gtest) in a container; fail-to-pass and pass-to-pass
-notes: Built from public OpenBMC history. See docs/reports/firmware-benchmark-feasibility.md.
+notes: 'Proxy for BMC firmware work: 7 sdbusplus (D-Bus C++ library) tasks from public OpenBMC history (oracle 7/7, nop 0/7 on Harbor 0.27.0). One repository only; unit tests, not hardware. See docs/reports/firmware-benchmark-feasibility.md.'
+profiles:
+  smoke: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f]
+  quick: [openbmc__sdbusplus-54d3b98e, openbmc__sdbusplus-2af34c3f, openbmc__sdbusplus-108194c9, openbmc__sdbusplus-2419ea22]
+  full: all
+hashes:
+  smoke: sha256:5fe71176421f9cb38c0622170bf99c5a504420df677f98b82e498ecc3b735347
+  quick: sha256:756dd57d7dc69c98ea8fe061235930e24061b68469dde124dce8ac95fbbac7e6
+  full: sha256:882edef733e665472aa469b117584dc2b5567a50af9f03b69b6bb3a18fc2fd7f
+prepare:
+  - repo: https://github.com/openbmc/sdbusplus
+    generator: benchmarks/firmware/tools/make_task.py
+    tasks: benchmarks/firmware/tasks/openbmc__sdbusplus-*
