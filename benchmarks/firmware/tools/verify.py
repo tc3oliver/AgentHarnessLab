@@ -13,6 +13,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -220,37 +221,35 @@ for _exe in sorted(to_relink):
     if _exe in by_output:
         problems_of(by_output[_exe], _exe)  # audited and pinned now; rechecked right before it is run
 # From here on nothing the build user runs can add or replace a file in build/ (a library found through
-# $ORIGIN/.., an object, a test binary): root-owned and read-only; only meson-logs/ stays writable.
+# $ORIGIN/.., an object, a test binary): root-owned and read-only, meson-logs/ included.
 try:
-    meson_audit.lock_tree(APP / "build", skip=("meson-logs",))
+    meson_audit.lock_tree(APP / "build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
-env_cmd = (
-    "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
-    'meson test -C build --no-rebuild --num-processes 1 --wrapper "env -C /home/fwbuild"\''
-)
-run_build(env_cmd, 1500)
-integrity("test run")
-results: dict[str, dict[str, object]] = {}
-log = APP / "build/meson-logs/testlog-env.json"
-if log.exists():
-    for line in log.read_text().splitlines():
-        if line.strip():
-            entry = json.loads(line)
-            results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
-
-
-details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
+# The pass-to-pass tests are run by the verifier itself, one by one, as the separate unprivileged test user
+# (not by `meson test` as the build user): no meson log or other file written by test code is a verdict.
+by_name = {str(t.get("name")): t for t in tests}
 p2p_bad = []
+suites: dict[str, str] = {}
+deadline = time.monotonic() + 1500
 for name in CONFIG["pass_to_pass"]:
     key = name.split(":", 1)[-1]
-    if results.get(key, {}).get("result") != "OK":
+    entry = by_name.get(key)
+    if entry is None:
         p2p_bad.append(name)
+        suites[key] = "MISSING"
         continue
-    cmd = next((t["cmd"] for t in tests if t.get("name") == key), None)
-    exe = cmd[0] if cmd else ""
+    cmd = entry.get("cmd") or [""]
+    exe = cmd[0]
     if exe in by_output:
         why = problems_of(by_output[exe], exe)
+        if not why and (
+            meson_audit.file_sha(exe) != audited_sha[exe]
+            or any(meson_audit.file_sha(lib) != sha for lib, sha in lib_shas.get(exe, {}).items())
+        ):
+            why = [f"{exe} changed after it was audited"]
+        if not why:
+            why, _ = meson_audit.library_problems(exe, APP, build_libs, run_build)  # right before it is run
     else:  # a script or program that is not built here: only a pristine test file is trusted
         why = (
             []
@@ -259,7 +258,19 @@ for name in CONFIG["pass_to_pass"]:
         )
     if why:
         p2p_bad.append(name)
+        suites[key] = "UNTRUSTED"
         details.setdefault("p2p_untrusted", {})[name] = why[:3]
+        continue
+    try:
+        ok, note = protected.run_meson_test(entry, deadline - time.monotonic())
+    except RuntimeError as exc:
+        finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
+    suites[key] = "OK" if ok else "FAIL"
+    if not ok:
+        p2p_bad.append(name)
+        details.setdefault("p2p_output", {})[name] = note
+integrity("test run")
+details["suites"] = suites
 f2p_bad = []
 for spec in CONFIG["fail_to_pass"]:
     binary, _, case = spec.partition("::")
@@ -284,15 +295,13 @@ for spec in CONFIG["fail_to_pass"]:
         f2p_bad.append(spec)
         details.setdefault("f2p_output", {})[spec] = "; ".join(again[:3])
         continue
-    argv = f"'{output}' --gtest_filter='{case}'"
-    proc = run_build(
-        'dbus-run-session -- sh -c "cd /home/fwbuild && '
-        f'DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"',
-        300,
-    )
-    if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout:
+    try:
+        status, tail = protected.run_tester([output, f"--gtest_filter={case}"], timeout=300)
+    except RuntimeError as exc:
+        finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
+    if status != 0 or "[  PASSED  ] 1 test" not in tail:
         f2p_bad.append(spec)
-        details.setdefault("f2p_output", {})[spec] = (proc.stdout + proc.stderr)[-600:]
+        details.setdefault("f2p_output", {})[spec] = tail[-600:]
 integrity("fail-to-pass run")
 solved = not p2p_bad and not f2p_bad
 finish(1.0 if solved else 0.0, "graded", fail_to_pass_failed=f2p_bad, pass_to_pass_failed=p2p_bad)

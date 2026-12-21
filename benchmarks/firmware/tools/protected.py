@@ -35,6 +35,7 @@ import shlex
 import signal
 import stat
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -42,9 +43,11 @@ from pathlib import Path
 BASE_REF_FILE = "/opt/fw-base-ref"
 ALLOW_HOST_ENV = "FW_ALLOW_HOST"  # only unit tests set it
 BUILD_USER = "fwbuild"
+TEST_USER = "fwtest"  # runs only test executables; never owns or writes anything the verifier reads
 BUILD_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"  # not the verifier's own PATH
 FINALIZE = (
     f"RUN useradd --create-home --shell /usr/sbin/nologin --uid 19999 {BUILD_USER} \\\n"
+    f" && useradd --no-create-home --shell /usr/sbin/nologin --uid 19998 {TEST_USER} \\\n"
     f" && git -C /app rev-parse HEAD > {BASE_REF_FILE}"
 )
 MESON_PATTERNS = [
@@ -444,6 +447,75 @@ def build_command(cmd: str) -> str:
         f"--reuid={BUILD_USER} --regid={BUILD_USER} --clear-groups "
         f"env -i {assigns} bash -c {shlex.quote(cmd)}"
     )
+
+
+def tester_command(argv: list[str], extra_env: dict[str, str] | None = None) -> list[str]:
+    """`argv` as the unprivileged test user: no new privileges, no capabilities, a cleared environment, a
+    private D-Bus session bus, and /home/fwtest (fresh, its own) as the working directory. An argument
+    vector all the way: nothing from the build is ever parsed by a shell."""
+    env = {"PATH": BUILD_PATH, "HOME": f"/home/{TEST_USER}", "LC_ALL": "C.UTF-8"}
+    env.update({k: v for k, v in (extra_env or {}).items() if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)})
+    script = 'cd "$1" && shift && DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$@"'
+    return [
+        "setpriv", "--no-new-privs", "--bounding-set=-all", "--inh-caps=-all",
+        f"--reuid={TEST_USER}", f"--regid={TEST_USER}", "--clear-groups",
+        "env", "-i", *(f"{k}={v}" for k, v in env.items()),
+        "dbus-run-session", "--", "sh", "-c", script, "sh", f"/home/{TEST_USER}", *argv,
+    ]  # fmt: skip
+
+
+def run_tester(
+    argv: list[str], extra_env: dict[str, str] | None = None, timeout: int = 300
+) -> tuple[int, str]:
+    """Run one test executable as the test user, as a child of the verifier, and return (exit status, tail of
+    its output). The verdict is the status the verifier itself reads from its own child, and the output goes
+    to an anonymous file the verifier opened: nothing the test, a library in it or a daemon it leaves
+    behind can write is read as a result. Everything left running is killed afterwards (RuntimeError if
+    that fails). 124 means the time limit was exceeded."""
+    home = f"/home/{TEST_USER}"
+    for cmd in (
+        ["rm", "-rf", home],
+        ["mkdir", "-m", "700", home],
+        ["chown", f"{TEST_USER}:{TEST_USER}", home],
+    ):
+        if subprocess.run(cmd, capture_output=True, check=False).returncode != 0:
+            raise RuntimeError(f"cannot prepare {home}")
+    with tempfile.TemporaryFile() as out:
+        try:
+            status = subprocess.run(
+                tester_command(argv, extra_env),
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                timeout=timeout, check=False, start_new_session=True,
+            ).returncode  # fmt: skip
+        except subprocess.TimeoutExpired:
+            status = 124
+        except OSError:
+            status = 127
+        kill_after_step()
+        out.seek(0, os.SEEK_END)
+        out.seek(max(0, out.tell() - 2000))
+        tail = out.read().decode(errors="replace")
+    return status, tail
+
+
+def run_meson_test(entry: dict[str, object], budget: float) -> tuple[bool, str]:
+    """Run one test of `meson introspect --tests` as the test user (meson itself does not run it, so no
+    meson log is ever read) and say whether it passed, with a reason or the tail of its output. `budget` is
+    the time left for the whole test phase. Only the exit-code and gtest protocols are understood."""
+    cmd = entry.get("cmd")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
+        return False, "no command"
+    if entry.get("protocol", "exitcode") not in ("exitcode", "gtest"):
+        return False, f"unsupported test protocol {entry.get('protocol')!r}"
+    raw_env = entry.get("env")
+    env = {k: v for k, v in raw_env.items() if isinstance(v, str)} if isinstance(raw_env, dict) else {}
+    timeout = entry.get("timeout")
+    limit = min(timeout if isinstance(timeout, int) and timeout > 0 else 30, 600, int(budget))
+    if limit <= 0:
+        return False, "no time left for the test phase"
+    status, tail = run_tester(cmd, env, limit)
+    passed = status != 0 and status != 124 if entry.get("should_fail") else status == 0
+    return passed, f"exit {status}: {tail[-600:]}"
 
 
 def prepare_sandbox(

@@ -56,7 +56,7 @@ stage `config_error`. Repository code also runs during the build and the test ru
 targets, agent code linked into a test), and could leave a daemon that restores a file, swaps a built binary
 or rewrites the reward later. The verifier therefore first kills every process left in the container
 except its own ancestors and the container's `sleep infinity` keep-alive (freeze with SIGSTOP, then SIGKILL,
-until none is left; Harbor 0.27.0 does not clean up before it runs the verifier; outside a container it
+until none is left; kernel threads are told apart by `PF_KTHREAD`, not by an empty command line, and a zombie is skipped only if it is the sole thread of its process, so a zombie leader whose other threads still run is killed; Harbor 0.27.0 does not clean up before it runs the verifier; outside a container it
 refuses with stage `env_error`). The keep-alive is pinned once, at the start: the oldest `sleep infinity`
 child of pid 1 that started within 2 s of pid 1, with no `LD_*` variable, no non-system file mapped and no
 `/etc/ld.so.preload`; it is stopped with SIGSTOP and never continued (a stopped child keeps the container up
@@ -95,9 +95,16 @@ the root-owned verifier runs no shell string at all, `meson introspect` and `nin
 `fwbuild`, and a target is used only if its output is a plain path (`[\w./+-]`) and an output of the frozen
 `build.ninja`. The
 executables are audited and their sha recorded right after that, before any test runs; then `build/` is made
-root-owned and read-only (only `meson-logs/` stays writable), so a test cannot drop a library or object into
-it later, and the libraries are resolved again right before each F2P run. Tests run with `/home/fwbuild` as
-their working directory (`meson test --wrapper 'env -C /home/fwbuild'`), because some tests create scratch
+root-owned and read-only (`meson-logs/` included), so a test cannot drop a library or object into
+it later, and the libraries are resolved again right before each test run. Test executables never run as the
+build user and `meson test` is not used: the verifier (root) runs each pass-to-pass test of `meson introspect
+--tests` and each F2P executable itself, as a child, as a second unprivileged user `fwtest` (`setpriv` with no new
+privileges and no capabilities, cleared environment, a private D-Bus session bus, an argument vector and no shell
+string). The verdict is the exit status the verifier reads from its own child, and the output goes to an anonymous
+file it opened, so no log, report or file that test code, a library linked into it or a daemon it leaves behind
+can write is read as a result (F2P of the meson stacks also reads a gtest XML report from the fresh
+`/home/fwtest`, but only together with exit status 0 and the pass line); everything left running is killed
+after each test. Tests run in a fresh `/home/fwtest` as their working directory, because some tests create scratch
 directories in the current directory. A binary or a test
 object swapped or forged during the build step is gone. The sha of an audited executable is rechecked right before it runs, a test binary must be an ELF file, and
 the raw-hash snapshots of the restored tests and protected files (taken after the restore, compared after
@@ -120,8 +127,8 @@ compiled from a non-test source defines `main`; its test objects are compiled wi
 redefine gtest and include the system gtest headers. A stand-in executable (an overridden `gtest`/`gmock`
 dependency, a `main` added to a source library, a same-named custom target) gets reward 0. A command that times
 out counts as failed. It does not stop an agent that deliberately
-replaces system tools (`python3`, `git`, `meson`), leaves background processes that rewrite `reward.txt`, or
-patches the compiler. Treat a solved task with an unusually small diff or an agent trajectory that touches
+replaces system tools (`python3`, `git`, `meson`) or patches the compiler during its own root phase (background processes
+that rewrite `reward.txt` are killed before and after every step). Treat a solved task with an unusually small diff or an agent trajectory that touches
 build files, `/usr` or `/logs` as suspect and read the trajectory.
 
 ## Repositories and per-repo build profiles

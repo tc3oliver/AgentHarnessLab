@@ -13,11 +13,11 @@ import importlib.util
 import json
 import os
 import re
-import secrets
 import shlex
 import subprocess
 import sys
 import tarfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -238,43 +238,53 @@ def main() -> None:
             problems_of(by_output[exe], exe)  # audited and pinned now; rechecked right before it is run
 
     # From here on nothing the build user runs can add or replace a file in build/ (a library found through
-    # $ORIGIN/.., an object, a test binary): root-owned and read-only; only meson-logs/ stays writable.
+    # $ORIGIN/.., an object, a test binary): root-owned and read-only, meson-logs/ included.
     try:
-        meson_audit.lock_tree(app / "build", skip=("meson-logs",))
+        meson_audit.lock_tree(app / "build")
     except OSError as exc:
         finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
-    run_build(
-        "dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS "
-        'meson test -C build --no-rebuild --num-processes 1 --wrapper "env -C /home/fwbuild"\'',
-        1500,
-    )
-    integrity("test run")
-    results: dict[str, dict[str, object]] = {}
-    testlog = app / "build/meson-logs/testlog-env.json"
-    if testlog.exists():
-        for line in testlog.read_text().splitlines():
-            if line.strip():
-                entry = json.loads(line)
-                results[entry["name"].split(":", 1)[-1]] = entry  # meson prefixes the project name
-
-    details["suites"] = {n: e.get("result") for n, e in sorted(results.items())}
+    # The pass-to-pass tests are run by the verifier itself, one by one, as the separate unprivileged test
+    # user (not by `meson test` as the build user): no file written by test code is a verdict.
+    by_name = {str(t.get("name")): t for t in tests}
     p2p_bad = []
+    suites: dict[str, str] = {}
+    deadline = time.monotonic() + 1500
     for name in config["pass_to_pass"]:
         key = name.split(":", 1)[-1]
-        if results.get(key, {}).get("result") != "OK":
+        entry = by_name.get(key)
+        if entry is None:
             p2p_bad.append(name)
+            suites[key] = "MISSING"
             continue
-        cmd = next((t["cmd"] for t in tests if t.get("name") == key), None)
-        exe = cmd[0] if cmd else ""
+        exe = (entry.get("cmd") or [""])[0]
         if exe in by_output:
             why = problems_of(by_output[exe], exe)
+            if not why and (
+                meson_audit.file_sha(exe) != audited_sha[exe]
+                or any(meson_audit.file_sha(lib) != sha for lib, sha in lib_shas.get(exe, {}).items())
+            ):
+                why = [f"{exe} changed after it was audited"]
+            if not why:
+                why, _ = meson_audit.library_problems(exe, app, build_libs, run_build)
         elif meson_audit.is_test_path(meson_audit.relpath(exe, app), test_re):
             why = []  # a script from the pristine test files
         else:
             why = [f"{exe} is not a built test"]
         if why:
             p2p_bad.append(name)
+            suites[key] = "UNTRUSTED"
             details.setdefault("p2p_untrusted", {})[name] = why[:3]
+            continue
+        try:
+            ok, note = protected.run_meson_test(entry, deadline - time.monotonic())
+        except RuntimeError as exc:
+            finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
+        suites[key] = "OK" if ok else "FAIL"
+        if not ok:
+            p2p_bad.append(name)
+            details.setdefault("p2p_output", {})[name] = note
+    integrity("test run")
+    details["suites"] = suites
     f2p_bad = []
     for spec in config["fail_to_pass"]:
         binary, _, case = spec.partition("::")
@@ -293,25 +303,23 @@ def main() -> None:
             f2p_bad.append(spec)
             details.setdefault("f2p_output", {})[spec] = "; ".join(again[:3])
             continue
-        report = Path("/tmp") / f"fw-{secrets.token_hex(16)}.xml"  # noqa: S108 (random name)
-        argv = f"'{output}' --gtest_filter='{case}' --gtest_output=xml:{report}"
+        report = Path(f"/home/{protected.TEST_USER}/report.xml")  # the test user's fresh home
         if meson_audit.file_sha(output) != audited_sha[output] or any(
             meson_audit.file_sha(lib) != sha for lib, sha in lib_shas.get(output, {}).items()
         ):  # swapped between the audit and the run
             f2p_bad.append(spec)
             details.setdefault("f2p_output", {})[spec] = f"{binary} changed after it was audited"
             continue
-        proc = run_build(
-            'dbus-run-session -- sh -c "cd /home/fwbuild && '
-            f'DBUS_SYSTEM_BUS_ADDRESS=\\$DBUS_SESSION_BUS_ADDRESS {argv}"',
-            300,
-        )
-        xml_ok = report.is_file() and gtest_xml_passed(report.read_text(), case)
-        if proc.returncode != 0 or "[  PASSED  ] 1 test" not in proc.stdout or not xml_ok:
-            f2p_bad.append(spec)
-            details.setdefault("f2p_output", {})[spec] = (
-                f"xml_ok={xml_ok} exit={proc.returncode} " + (proc.stdout + proc.stderr)[-600:]
+        try:
+            status, tail = protected.run_tester(
+                [output, f"--gtest_filter={case}", f"--gtest_output=xml:{report}"], timeout=300
             )
+        except RuntimeError as exc:
+            finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
+        xml_ok = report.is_file() and gtest_xml_passed(report.read_text(), case)
+        if status != 0 or "[  PASSED  ] 1 test" not in tail or not xml_ok:
+            f2p_bad.append(spec)
+            details.setdefault("f2p_output", {})[spec] = f"xml_ok={xml_ok} exit={status} " + tail[-600:]
     integrity("fail-to-pass run")
     solved = not p2p_bad and not f2p_bad
     finish(1.0 if solved else 0.0, "graded", fail_to_pass_failed=f2p_bad, pass_to_pass_failed=p2p_bad)

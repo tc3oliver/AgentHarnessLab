@@ -754,3 +754,52 @@ def test_a_zombie_leader_with_a_live_thread_is_found_and_killed(tmp_path):
         assert child.wait(timeout=5) is not None
     finally:
         child.kill()
+
+
+def test_tests_run_as_a_separate_unprivileged_user_created_in_the_image():
+    assert "useradd" in protected.FINALIZE and protected.TEST_USER in protected.FINALIZE
+    assert protected.TEST_USER != protected.BUILD_USER
+    cmd = protected.tester_command(["/app/build/t", "--x"], {"A": "1", "bad key": "2", "B;C": "3"})
+    assert cmd[0] == "setpriv" and "--no-new-privs" in cmd and "--bounding-set=-all" in cmd
+    assert f"--reuid={protected.TEST_USER}" in cmd and "--clear-groups" in cmd
+    assert "A=1" in cmd and not any("bad key" in c or "B;C" in c for c in cmd)
+    assert cmd[-2:] == ["/app/build/t", "--x"]  # the test is an argument vector, never a shell string
+
+
+@pytest.mark.parametrize(
+    ("entry", "status", "passed"),
+    [
+        ({"cmd": ["t"]}, 0, True),
+        ({"cmd": ["t"]}, 1, False),
+        ({"cmd": ["t"]}, 124, False),
+        ({"cmd": ["t"], "protocol": "gtest"}, 0, True),
+        ({"cmd": ["t"], "protocol": "tap"}, 0, False),
+        ({"cmd": ["t"], "should_fail": True}, 1, True),
+        ({"cmd": ["t"], "should_fail": True}, 124, False),
+        ({"cmd": ["t"], "should_fail": True}, 0, False),
+        ({"cmd": []}, 0, False),
+        ({}, 0, False),
+    ],
+)
+def test_meson_test_verdict_is_the_exit_status_the_verifier_reads(monkeypatch, entry, status, passed):
+    monkeypatch.setattr(protected, "run_tester", lambda argv, env, timeout: (status, "out"))
+    assert protected.run_meson_test(entry, 100)[0] is passed
+
+
+def test_meson_test_timeout_comes_from_the_test_and_the_remaining_budget(monkeypatch):
+    seen = []
+    monkeypatch.setattr(protected, "run_tester", lambda argv, env, timeout: seen.append(timeout) or (0, ""))
+    protected.run_meson_test({"cmd": ["t"], "timeout": 90}, 1000)
+    protected.run_meson_test({"cmd": ["t"], "timeout": 0}, 1000)
+    protected.run_meson_test({"cmd": ["t"], "timeout": 5000}, 1000)
+    protected.run_meson_test({"cmd": ["t"], "timeout": 90}, 20)
+    assert seen == [90, 30, 600, 20]
+    assert protected.run_meson_test({"cmd": ["t"]}, 0.5)[0] is False  # budget used up: not run, not passed
+    assert len(seen) == 4
+
+
+def test_a_verdict_is_not_taken_from_files_the_tests_or_their_daemons_can_write():
+    for name in ("verify.py", "verify_meson.py"):
+        src = (Path(__file__).parent.parent / "benchmarks/firmware/tools" / name).read_text()
+        assert "testlog" not in src and "meson test" not in src.replace("`meson test`", "")
+        assert 'skip=("meson-logs",)' not in src  # the whole build dir is locked, logs included
