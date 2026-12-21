@@ -13,6 +13,7 @@ only after /tests has been checked against the MANIFEST sealed into this file: H
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -234,8 +235,6 @@ def finish(reward: float, stage: str, **extra: object) -> None:
     raise SystemExit(0)
 
 
-RESTORE = TESTS / "restore.tar"
-EXPECTED = TESTS / "expected_suites.json"
 MODULE = "src/dsp/fru.c"
 
 
@@ -273,7 +272,7 @@ def restore() -> None:
             entry.unlink()
         else:
             shutil.rmtree(entry)
-    with tarfile.open(RESTORE) as pristine:
+    with tarfile.open(fileobj=io.BytesIO(boot_read("restore.tar"))) as pristine:
         pristine.extractall(APP, filter="data")
     module_path.write_bytes(module)
 
@@ -400,7 +399,7 @@ for name, entry in sorted(by_name.items()):
     if not ok:
         failures[name] = note
 integrity("test run")
-expected = set(json.loads(EXPECTED.read_text()))
+expected = set(json.loads(boot_read("expected_suites.json")))
 ran = set(suites)
 bad = sorted(n for n, r in suites.items() if r != "OK")
 bad += [f"{n} (not run)" for n in sorted(expected - ran)]

@@ -7,6 +7,7 @@ from conftest import ROOT
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from agent_harness_lab.benchmark import build as build_module
 from agent_harness_lab.benchmark.build import build_config, dataset_data, harness_config, select
 from agent_harness_lab.benchmark.spec import PROFILES, Catalog
 from agent_harness_lab.cli import app
@@ -114,7 +115,17 @@ def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
 EXPECTED_EMPTY = {("pipeline-check", "quick"), ("pipeline-check", "full")}
 
 
-def test_every_suite_and_profile_builds_a_config(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def generated_tasks_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Generated task dirs (gitignored) are absent on an unprepared checkout. Entries with `prepare` steps
+    count as generated; every other entry keeps the real check, so a missing committed dataset still fails."""
+    real = build_module._missing_local_source
+    monkeypatch.setattr(build_module, "_missing_local_source", lambda e: None if e.prepare else real(e))
+
+
+def test_every_suite_and_profile_builds_a_config(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch, generated_tasks_present: None
+) -> None:
     """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here, not for a user."""
     monkeypatch.chdir(ROOT)
     built = planned_only = 0
@@ -171,9 +182,14 @@ def test_local_profiles_are_pinned_by_hash(catalog: Catalog, monkeypatch: pytest
         DATASETS.get(broken.source.type)().load(broken)
 
 
-def test_suite_goes_into_the_manifest_and_comparability(catalog: Catalog) -> None:
+def test_suite_goes_into_the_manifest_and_comparability(
+    catalog: Catalog, generated_tasks_present: None
+) -> None:
     info = select(catalog, "all", "quick").info()
-    assert info.suite == "all" and "terminal-bench-2.1" in info.skipped and "devbench" in info.benchmarks
+    assert info.suite == "all" and "devbench" in info.benchmarks
+    available = {b.name for b in catalog.expand("all") if b.status == "available" and "quick" in b.profiles}
+    assert available <= set(info.benchmarks) | set(info.skipped)  # nothing dropped silently
+    assert all(info.skipped.values())  # every skip has a reason
 
 
 def test_local_dataset_not_generated_is_skipped_with_a_reason(tmp_path, monkeypatch):

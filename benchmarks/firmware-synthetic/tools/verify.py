@@ -15,6 +15,7 @@ only after /tests has been checked against the MANIFEST sealed into this file: H
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -276,7 +277,7 @@ def restore() -> None:
             path = Path(root) / name
             if path.is_symlink() or not graded_source(path.relative_to(APP).as_posix()):
                 path.unlink()
-    with tarfile.open(TESTS / "base_tree.tar.gz") as pristine:
+    with tarfile.open(fileobj=io.BytesIO(boot_read("base_tree.tar.gz"))) as pristine:
         pristine.extractall(APP, filter="data")
 
 

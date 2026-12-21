@@ -154,7 +154,9 @@ def _cli(tmp_path, monkeypatch, pins: str, found: dict[str, str]):
     entry_file = tmp_path / "benchmarks/catalog/gen.yaml"
     entry_file.write_text(entry_file.read_text() + pins)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "prepare", lambda entry, cache: Prepared(entry.name, Path("generated/tasks"), 2))
+    monkeypatch.setattr(
+        cli, "prepare", lambda entry, cache, root=None: Prepared(entry.name, Path("generated/tasks"), 2)
+    )
     monkeypatch.setattr(cli, "profile_hashes", lambda entry, root=None: found)
     del catalog
     return CliRunner().invoke(cli.app, ["benchmark", "prepare", "--suite", "s"])
@@ -178,3 +180,18 @@ def test_cli_refuses_a_profile_without_a_pin(tmp_path, monkeypatch):
     done = _cli(tmp_path, monkeypatch, "", {"quick": "sha256:aa"})
     assert done.exit_code != 0
     assert isinstance(done.exception, ConfigError) and "no pinned hash" in str(done.exception)
+
+
+def test_task_globs_and_generator_are_relative_to_the_repository_root_not_the_cwd(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    catalog = _catalog(repo)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    run = Recorder()
+    done = prepare(catalog.benchmarks["gen"], Path("cache"), run=run, root=catalog.root.parent)
+    assert done.tasks == 2 and done.out == repo / "generated/tasks"
+    gens = run.calls[1:]
+    assert [c[2] for c in gens] == [str(repo / "specs/t-a"), str(repo / "specs/t-b")]
+    assert all(c[1] == str(repo / "tools/gen.py") for c in gens)
