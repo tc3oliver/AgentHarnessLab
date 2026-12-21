@@ -18,7 +18,7 @@ Numbers marked "estimate" are planning figures, not measurements. Nothing in thi
 4. **Stop rules.** As in Amendment 23 (f)7, per arm (infra errors, trials with no model call, no requests seen), wall 5 h, /data3 below 150 GB.
 5. **Effect on earlier readings.** None. This amendment adds a reading; it does not replace any, and the RQ2 summary stays as it is.
 
-**(c) Limits, stated before the run.** One attempt per arm on 48 tasks, all in one repository (dask/dask). The adapter was trained on OpenCode data from the same repository family as the evaluation tasks of the collection pool only if they overlap; the 48 tasks were excluded from the training pool (Amendment 23 (b) 2). Base and adapter share engines and so share load, which time-pairs them but can slow both.
+**(c) Limits, stated before the run.** One attempt per arm on 48 tasks, all in one repository (dask/dask). The 48 tasks were excluded from the training pool (Amendment 23 (b) 2), so there is no task overlap with the adapter's training data. Base and adapter share engines and so share load, which time-pairs them but can slow both.
 
 **(d) Budget.** Estimate from the earlier OpenCode run (96 trials in 1.64 h of two engines = 3.3 GPU-h with its smoke): about 3.5 GPU-h from engine uptime, with a smoke of 2 tasks per arm included. Used so far about 193.2; projection about 196.7; the cap stays 200 and the run stops and is reported if it reaches it. Engines are stopped as soon as the arms end.
 
