@@ -184,11 +184,12 @@ def archive_sha256(repo: str, commit: str) -> str:
 
 
 # Absolute interpreter, cleared environment, isolated mode (-I: no script dir or user site on sys.path, no
-# PYTHON* variables) and no site module (-S): a planted /usr/local/bin/python3 or /tests/json.py is not used.
+# PYTHON* variables), no site module (-S) and no bytecode (-B): a planted /usr/local/bin/python3,
+# /tests/json.py or /tests/__pycache__ is not used.
 TEST_SH = (
     "#!/bin/bash\n/usr/bin/mkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
     'exec /usr/bin/env -i PATH=/usr/bin:/bin ${{CC:+CC="$CC"}} ${{CXX:+CXX="$CXX"}} ${{LANG:+LANG="$LANG"}} '
-    "/usr/bin/python3 -I -S /tests/{script}\n"
+    "/usr/bin/python3 -I -S -B /tests/{script}\n"
 )
 
 

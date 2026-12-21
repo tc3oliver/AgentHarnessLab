@@ -723,7 +723,7 @@ def test_seal_tests_and_the_tests_dir_check(tmp_path):
         "__pycache__/protected.cpython-314.pyc is not a shipped file",
         "protected.py is missing",
     ]
-    assert "-I -S /tests/verify.py" in mt.TEST_SH.format(script="verify.py")
+    assert "-I -S -B /tests/verify.py" in mt.TEST_SH.format(script="verify.py")
 
 
 ZOMBIE_LEADER = (

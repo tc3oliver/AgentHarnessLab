@@ -9,7 +9,7 @@ so an executable that prints the pass line and exits early does not count. Detai
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import io
 import json
 import os
 import re
@@ -26,6 +26,160 @@ sys.dont_write_bytecode = True
 TESTS = Path("/tests")
 MANIFEST: dict[str, str] = {}  # sha256 of every other file shipped in /tests; filled in by make_task
 EXPECTED_SELF = "verify.py"
+
+
+# --- boot:begin (stdlib only; the same text is in every verifier: run tools/sync_boot.py after editing it)
+class BootTampered(Exception):
+    """/tests holds something other than what was shipped."""
+
+
+BOOT_KTHREAD = 0x00200000  # PF_KTHREAD in /proc/<pid>/stat
+BOOT_LOG = Path("/logs/verifier")
+
+
+def _boot_fields(proc: Path, pid: int) -> list[str]:
+    return (proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+
+
+def _boot_keep(proc: Path) -> set[int]:
+    """This process, its ancestors and pid 1."""
+    pid = os.getpid()
+    keep = {1, pid}
+    while pid > 1:
+        try:
+            pid = int(_boot_fields(proc, pid)[1])
+        except (OSError, IndexError, ValueError):
+            break
+        keep.add(pid)
+    return keep
+
+
+def _boot_keepalive(proc: Path) -> int | None:
+    """When pid 1 is `sh -c "sleep infinity"` the container lives on its child `sleep infinity`: the oldest
+    such child of pid 1 that started within 2 s of pid 1 (a lookalike the agent starts later is younger)."""
+    try:
+        args = (proc / "1/cmdline").read_bytes().split(b"\0")
+        start1 = int(_boot_fields(proc, 1)[19])
+    except (OSError, IndexError, ValueError):
+        return None
+    if args[:2] != [b"sh", b"-c"] or len(args) < 3:
+        return None
+    found = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            same = (entry / "cmdline").read_bytes().rstrip(b"\0").replace(b"\0", b" ") == args[2]
+            exe = (entry / "exe").readlink().as_posix()
+            fields = _boot_fields(proc, int(entry.name))
+            ppid, start = int(fields[1]), int(fields[19])
+        except (OSError, IndexError, ValueError):
+            continue
+        slack = 2 * os.sysconf("SC_CLK_TCK")
+        if same and exe.rsplit("/", 1)[-1] == "sleep" and exe.startswith(("/usr/", "/bin/")):
+            if ppid == 1 and abs(start - start1) <= slack:
+                found.append((start, int(entry.name)))
+    return min(found)[1] if found else None
+
+
+def _boot_victims(proc: Path, keep: set[int]) -> list[int]:
+    """Every process not in `keep` except kernel threads (PF_KTHREAD, never an empty command line: a zombie
+    leader with live threads has none either) and lone zombies (a zombie whose threads all exited)."""
+    victims = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) in keep:
+            continue
+        try:
+            fields = _boot_fields(proc, int(entry.name))
+            if entry.name == "2" or fields[1] == "2" or int(fields[6]) & BOOT_KTHREAD:
+                continue
+            if fields[0] == "Z" and [t.name for t in (entry / "task").iterdir()] in ([], [entry.name]):
+                continue
+        except (OSError, IndexError, ValueError):
+            continue
+        victims.append(int(entry.name))
+    return sorted(victims)
+
+
+def _boot_kill_loop(select, rounds: int = 100, pause: float = 0.02) -> bool:
+    import signal
+    import time
+
+    for _ in range(rounds):
+        victims = select()
+        if not victims:
+            return True
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in victims:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    continue
+        time.sleep(pause)
+    return not select()
+
+
+def boot_kill(proc: Path = Path("/proc")) -> bool:
+    """Kill everything in the container except this process, its ancestors, pid 1 and the keep-alive (which is
+    frozen with SIGSTOP). False outside a container or if something survives. Runs before anything else: a
+    root daemon the agent left must not outlive the first line of the verifier, whatever path it then takes."""
+    import signal
+
+    if not (
+        Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or "FW_ALLOW_HOST" in os.environ
+    ):
+        return False
+    keep = _boot_keep(proc)
+    if (alive := _boot_keepalive(proc)) is not None:
+        keep.add(alive)
+        try:
+            os.kill(alive, signal.SIGSTOP)
+        except OSError:
+            pass
+    return _boot_kill_loop(lambda: _boot_victims(proc, keep))
+
+
+def boot_write(reward: float, stage: str, **extra: object) -> None:
+    """Kill everything again, then write the result as root: the last thing the verifier does on any path."""
+    if not boot_kill():
+        reward, stage, extra = 0.0, "env_error", {"error": "cannot clear the container"}
+    BOOT_LOG.mkdir(parents=True, exist_ok=True)
+    (BOOT_LOG / "reward.txt").write_text(f"{reward}\n")
+    (BOOT_LOG / "details.json").write_text(json.dumps({"stage": stage, "reward": reward, **extra}))
+
+
+def _boot_crash(kind: type[BaseException], value: BaseException, tb: object) -> None:
+    """An uncaught exception ends in 0.0 (after a kill), not in whatever reward.txt held."""
+    stage = "tampered" if issubclass(kind, BootTampered) else "crash"
+    boot_write(0.0, stage, error=f"{kind.__name__}: {value}"[-800:])
+
+
+def boot_read(rel: str) -> bytes:
+    """The bytes of a shipped file, read once and checked against the sealed MANIFEST in the same step."""
+    data = (TESTS / rel).read_bytes()
+    if hashlib.sha256(data).hexdigest() != MANIFEST.get(rel):
+        raise BootTampered(f"/tests/{rel} does not match the shipped hash")
+    return data
+
+
+def boot_load(name: str) -> Any:
+    """Run a shipped helper from the very bytes that were hashed: no import system, no __pycache__, so a file
+    swapped after the check, or a forged .pyc, is never used."""
+    import types
+
+    module = types.ModuleType(name)
+    module.__file__ = str(TESTS / f"{name}.py")
+    sys.modules[name] = module
+    exec(compile(boot_read(f"{name}.py"), module.__file__, "exec"), module.__dict__)  # noqa: S102
+    return module
+
+
+if __name__ == "__main__":
+    sys.excepthook = _boot_crash
+    if not boot_kill():
+        boot_write(0.0, "env_error", error="cannot clear the container before grading")
+        raise SystemExit(0)
+# --- boot:end
 meson_audit: Any = None  # shipped helpers, loaded by main() after /tests is checked
 protected: Any = None
 
@@ -49,16 +203,6 @@ def tests_problems() -> list[str]:
                     problems.append(f"{rel} was changed")
     problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
     return problems
-
-
-def load(name: str) -> Any:
-    """Import a shipped helper by explicit path (the script directory is not on sys.path)."""
-    spec = importlib.util.spec_from_file_location(name, TESTS / f"{name}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def gtest_xml_passed(report: str, case: str) -> bool:
@@ -91,16 +235,12 @@ def main() -> None:
     global meson_audit, protected
     log_dir = Path("/logs/verifier")
     if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes
-        log_dir.mkdir(parents=True, exist_ok=True)
-        (log_dir / "reward.txt").write_text("0.0\n")
-        (log_dir / "details.json").write_text(
-            json.dumps({"stage": "tampered", "reward": 0.0, "tests_dir": bad_tests[:20]})
-        )
-        return
-    meson_audit = load("meson_audit")
-    protected = load("protected")
+        boot_write(0.0, "tampered", tests_dir=bad_tests[:20])
+        raise SystemExit(0)
+    meson_audit = boot_load("meson_audit")
+    protected = boot_load("protected")
     app = Path("/app")
-    config = json.loads((TESTS / "config.json").read_text())
+    config = json.loads(boot_read("config.json"))
     extra_ok = [tuple(x) for x in config.get("extra_allowed", [])]  # exact tokens/pairs a stack may add
     extra_used: list[tuple[str, ...]] = []
     details: dict[str, Any] = {"stage": "start"}
@@ -154,7 +294,7 @@ def main() -> None:
             rel = (Path(root) / name).relative_to(app).as_posix()
             if any(rx.search(rel) for rx in test_re):
                 (app / rel).unlink()
-    with tarfile.open("/tests/base_tests.tar.gz") as pristine:
+    with tarfile.open(fileobj=io.BytesIO(boot_read("base_tests.tar.gz"))) as pristine:
         pristine.extractall(app, filter="data")
     if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
         finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
