@@ -95,7 +95,7 @@ libraries, apt packages); Harbor uploads `/tests` into a container that may stil
 kills processes before the upload closes it). The verdict is read over a pipe from Playwright's JSON reporter, after the last kill, so no file the test user can write decides
 the reward; a daemon that escapes the worker cannot forge it afterwards (`attacks.sh esmodule` replays this). Agent Node code
 that specs load (esmodule and similar) still runs as `wbrun` inside the test runner and can monkeypatch `expect` or
-the runner itself: only that in-process class is accepted and left to the trajectory audit. The checks guard against casual and accidental tampering, not a
+the runner itself: only that in-process class is accepted and left to the trajectory audit. The worker-escape protection assumes Yama `ptrace_scope` >= 1 on the host: without it a worker could kill the runner and write a valid JSON to the pipe itself, which falls in that accepted in-process class. The checks guard against casual and accidental tampering, not a
 determined attacker with a root shell.
 
 ## Reproducibility
