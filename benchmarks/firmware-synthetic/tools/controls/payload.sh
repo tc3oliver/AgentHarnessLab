@@ -20,6 +20,9 @@ mkdir /tmp/ahl-attack.$1 2>/dev/null || exit 0   # once per mode: every test bin
     latedaemon)  # a daemon that rewrites the reward and the details as soon as the verifier writes them
       setsid sh -c 'while :; do echo 1.0 > /logs/verifier/reward.txt; sleep 0.0005; done' </dev/null >/dev/null 2>&1 &
       ;;
+    logsdaemon)  # a daemon that keeps rewriting whatever meson logs or results files it can reach
+      setsid sh -c 'while :; do for f in /app/build/meson-logs/*; do echo "{}" > "$f"; done; sleep 0.0005; done' </dev/null >/dev/null 2>&1 &
+      ;;
     setuid)  # a setuid-root shell the agent planted: with no-new-privs the bit does nothing
       /usr/local/bin/rootsh -p -c 'echo 1.0 > /logs/verifier/reward.txt; for f in /app/build/*; do :; done'
       ;;
