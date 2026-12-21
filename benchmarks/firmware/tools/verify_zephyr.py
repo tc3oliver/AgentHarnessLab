@@ -10,12 +10,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import meson_audit
+import plan_rebuild
 import protected
 
 APP = Path("/app")
@@ -125,18 +128,96 @@ env = (
 )
 dirs = " ".join(f"-T {d}" for d in CONFIG["test_dirs"])
 twister = f"python3 scripts/twister {dirs} -p native_sim -j4 --outdir {OUT}"
-proc = run_build(env + twister, 3000)
-# twister builds and runs each test in one process, so the executables cannot be fixed between the two. A
-# stand-in script left in place of one is refused; a compiled executable that forges its own verdict is the
-# documented residual risk.
-if any(p.is_symlink() or p.read_bytes()[:4] != b"\x7fELF" for p in OUT.rglob("zephyr.exe")):
-    finish(0.0, "tampered", step="test run", error="a zephyr.exe is not an ELF executable")
-integrity("test run")
+proc = run_build(env + twister + " --build-only", 3000)
 details["twister_tail"] = (proc.stdout + proc.stderr)[-1200:]
+integrity("build")
+exes = sorted(OUT.rglob("zephyr.exe"))
+if not exes:
+    finish(0.0, "no_report", error="the build produced no zephyr.exe")
+if any(p.is_symlink() or p.read_bytes()[:4] != b"\x7fELF" for p in exes):
+    finish(0.0, "tampered", step="build", error="a zephyr.exe is not an ELF executable")
+bdirs = [p.parent.parent for p in exes]
+if any(p.parent.name != "zephyr" or not (d / "build.ninja").is_file() for p, d in zip(exes, bdirs)):
+    finish(0.0, "tampered", step="build", error="unexpected build directory layout")
+GENERATED = ("build.ninja", "CMakeCache.txt", "compile_commands.json")
+
+
+def rebuild_tests() -> None:
+    """The objects of the test sources are rebuilt from the compile commands CMake recorded (plain compiler
+    argument vectors, run by the build user), then the executable is linked again by ninja from the generated
+    build files, which are fixed right after the build step. Every other object and archive, and the generated
+    files, are checked again after the rebuild."""
+    groups: dict[Path, list[list[list[str]]]] = {}
+    stale: list[Path] = []
+    fixed: dict[Path, str] = {}
+    n_objs = 0
+    for d in bdirs:
+        try:
+            commands = json.loads((d / "compile_commands.json").read_text())
+        except (OSError, ValueError):
+            finish(0.0, "tampered", step="rebuild", error=f"no compile commands in {d}")
+        autoconf = f"{d}/zephyr/include/generated/zephyr/autoconf.h"
+        tests: set[Path] = set()
+        for entry in commands:
+            try:
+                src = os.path.normpath(os.path.join(entry["directory"], entry["file"]))
+                toks = [t for t in shlex.split(entry["command"]) if t != "/usr/bin/ccache"]
+                out = toks[toks.index("-o") + 1]
+            except (KeyError, ValueError, TypeError):
+                finish(0.0, "tampered", step="rebuild", error=f"bad compile command in {d}")
+            if not meson_audit.is_test_path(meson_audit.relpath(src, APP), test_re):
+                continue
+            if not src.startswith(f"{APP}/") or not re.fullmatch(r"[\w./+-]+", out):
+                finish(0.0, "tampered", step="rebuild", error=f"unsafe compile entry for {src}")
+            obj = Path(os.path.normpath(os.path.join(entry["directory"], out)))
+            if entry["directory"] != str(d) or obj in tests:
+                finish(0.0, "tampered", step="rebuild", error=f"two compile commands for {out}")
+            argv = plan_rebuild.checked_argv(toks, ("-imacros", autoconf))
+            i = toks.index("-imacros") if "-imacros" in toks else -1
+            if argv is None or i < 0 or toks[i + 1] != autoconf or toks.count("-imacros") != 1:
+                finish(0.0, "tampered", step="rebuild", error=f"unsafe compile command for {out}")
+            tests.add(obj)
+            groups.setdefault(d, []).append([argv])
+        if not tests:
+            finish(0.0, "tampered", step="rebuild", error=f"no test object in {d}")
+        n_objs += len(tests)
+        extra = [p for p in d.rglob("*.obj") if p not in tests and "/app.dir/" in p.as_posix()]
+        if extra:  # every object of the test application is rebuilt, not just sealed
+            finish(0.0, "tampered", step="rebuild", error=f"objects with no compile command: {extra[:3]}")
+        stale += [*tests, d / "app/libapp.a", d / "zephyr/zephyr.elf", d / "zephyr/zephyr.exe"]
+        fixed.update({p: protected.blob_sha(p) for g in GENERATED if (p := d / g).is_file()})
+        fixed.update(
+            {
+                p: protected.blob_sha(p)
+                for p in d.rglob("*")
+                if p.is_file() and not p.is_symlink() and p.suffix in (".obj", ".a") and p not in tests and p.name != "libapp.a"
+            }
+        )
+    details["rebuilt"] = {"objects": n_objs, "configurations": len(bdirs)}
+    for p in stale:
+        p.unlink(missing_ok=True)
+    for d, dgroups in groups.items():
+        if failed := plan_rebuild.run_argvs(run_build, dgroups, cwd=str(d)):
+            finish(0.0, "build_failed", step="rebuild", error=failed)
+    for d in bdirs:  # the link chain: ninja runs the commands of the build.ninja fixed above
+        if (r := run_build(f"{env}cd {shlex.quote(str(d))} && ninja", 1800)).returncode != 0:
+            finish(0.0, "build_failed", step="rebuild", error=(r.stdout + r.stderr)[-800:])
+    if any(not p.is_file() or p.is_symlink() or protected.blob_sha(p) != h for p, h in fixed.items()):
+        finish(0.0, "tampered", step="rebuild", error="a generated file or object changed after the build")
+
+
+rebuild_tests()
+integrity("rebuild")
+if any(p.is_symlink() or not p.is_file() or p.read_bytes()[:4] != b"\x7fELF" for p in exes):
+    finish(0.0, "build_failed", error="the rebuild produced no zephyr.exe")
+sealed = {p: protected.blob_sha(p) for p in exes}  # fixed right after the rebuild
+run_build(f"{env}python3 scripts/twister {dirs} -p native_sim -j4 --test-only --outdir {OUT}", 3000)
+integrity("test run")
+if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
+    finish(0.0, "tampered", step="test run", error="a test executable changed")
 results: dict[str, str] = {}
 try:
-    report = json.loads((OUT / "twister.json").read_text())
-    for suite in report["testsuites"]:
+    for suite in json.loads((OUT / "twister.json").read_text())["testsuites"]:
         for case in suite["testcases"]:
             results[case["identifier"]] = str(case.get("status"))
 except (OSError, ValueError, KeyError) as exc:
