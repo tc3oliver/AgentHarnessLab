@@ -101,7 +101,11 @@ the upload) 0.0. The last three were each a reward of 1.0 before the verifier us
 Limits (accepted residual risk): the code the agent wrote is the library under test, so it runs inside the test
 binaries. A deliberately hostile library (a constructor or destructor that rewrites the gtest report or prints the
 pass line) could fake a result from inside the test process; the audit does not see that, and neither can the
-helpers. A root agent can also replace the toolchain in the image. Treat a solved task with a tiny diff or a
+helpers. A root agent can also replace the toolchain in the image. The test objects are compiled with three gcc flags
+that libpldm's meson project adds everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; allowed as
+exact tokens through `extra_allowed`, listed in `details.json` when used) and with `-include <build>/config.h`, a header
+meson generates at configure time from the restored `config.h.in`; it is frozen with the build plan, but an
+agent-influenced header redefining macros stays in the accepted residual class. Treat a solved task with a tiny diff or a
 trajectory that touches the system tools as suspect. Sibling
 functions of one family have the same shape (49 of the 286 pool functions have a same-shaped sibling among the 588 covered functions): an agent
 may copy the pattern of a neighbour; that is part of the task and is not removed. The F2P of a medium task is large

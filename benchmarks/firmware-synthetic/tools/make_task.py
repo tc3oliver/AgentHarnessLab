@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
+import importlib.util
 import io
 import json
 import re
@@ -33,6 +33,14 @@ import stub
 
 sys.path.insert(0, str(HERE.parents[1] / "firmware" / "tools"))  # the shared verifier helpers
 import protected
+
+_spec = importlib.util.spec_from_file_location(
+    "fw_make_task", HERE.parents[1] / "firmware" / "tools" / "make_task.py"
+)
+assert _spec is not None and _spec.loader is not None
+shared = importlib.util.module_from_spec(_spec)  # TEST_SH and seal_tests of the firmware generator
+_spec.loader.exec_module(shared)
+seal_tests = shared.seal_tests
 
 UBUNTU = "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
@@ -56,10 +64,8 @@ RUN git init -q && git add -A -f \\
 )
 
 TEST_PATHS = [r"^tests/"]
-TEST_SH = (
-    "#!/bin/bash\nmkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
-    "exec env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -S /tests/verify.py\n"
-)
+# libpldm's meson project adds these gcc flags to every compile (add_project_arguments): exact tokens, nothing else
+EXTRA_ALLOWED = [["-fdelete-null-pointer-checks"], ["-ftree-vrp"], ["-fdump-lang-class"]]
 
 TASK_TOML = """\
 schema_version = "1.4"
@@ -261,6 +267,7 @@ def main() -> None:
                 "fail_to_pass": tests["fail_to_pass"],
                 "pass_to_pass": p2p,
                 "test_paths": TEST_PATHS,
+                "extra_allowed": EXTRA_ALLOWED,
                 "protected": protected.compute(
                     protected.MESON_PATTERNS, "", protected.ls_tree(a.clone / ".git", src["base_commit"])
                 ),
@@ -273,18 +280,8 @@ def main() -> None:
         shutil.copy(HERE / name, out / "tests" / name)
     for name in ("protected.py", "meson_audit.py"):
         shutil.copy(HERE.parents[1] / "firmware" / "tools" / name, out / "tests" / name)
-    (out / "tests" / "test.sh").write_text(TEST_SH)
-    (out / "tests" / "manifest.json").write_text(
-        json.dumps(
-            {
-                p.relative_to(out / "tests").as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted((out / "tests").rglob("*"))
-                if p.is_file() and p.name != "manifest.json"
-            },
-            indent=1,
-        )
-        + "\n"
-    )
+    (out / "tests" / "test.sh").write_text(shared.TEST_SH.format(script="verify.py"))
+    seal_tests(out / "tests", "verify.py")
     for f in ("solution/solve.sh", "tests/test.sh"):
         (out / f).chmod(0o755)
     print(f"wrote {out}")
