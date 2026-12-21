@@ -50,6 +50,7 @@ FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
       gcc g++ meson ninja-build pkg-config git ca-certificates python3 libgtest-dev libgmock-dev \\
+      dbus dbus-bin dbus-daemon \\
     && rm -rf /var/lib/apt/lists/*
 COPY fetch_source.py stub.py stub.json /tmp/build/
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app \\
@@ -276,8 +277,7 @@ def main() -> None:
         )
         + "\n"
     )
-    for name in ("verify.py", "libpldm_tests.py"):
-        shutil.copy(HERE / name, out / "tests" / name)
+    shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
     for name in ("protected.py", "meson_audit.py"):
         shutil.copy(HERE.parents[1] / "firmware" / "tools" / name, out / "tests" / name)
     (out / "tests" / "test.sh").write_text(shared.TEST_SH.format(script="verify.py"))

@@ -11,7 +11,7 @@ Current task: `ahl-fwspec-libpldm-fru`, `src/dsp/fru.c` of [openbmc/libpldm](htt
 |---|---|
 | Pins (libpldm commit and archive sha256, spec URL and sha256, visible rule, expected suites, excerpt boundaries) | `tasks/libpldm-fru/task.yaml` |
 | Generator | `tools/make_task.py` (`--fill-hash` prints the tree and excerpt sha256) |
-| Verifier (copied into the task, with `libpldm_tests.py` and the shared helpers) | `tools/verify.py` |
+| Verifier (copied into the task, with the shared helpers) | `tools/verify.py` |
 | Controls (oracle, nop, tamper, symlinkbuild, daemon, plant, swapbin, objects, plan, latedaemon, setuid) | `tools/check_task.sh` |
 | Mutant for the control "validation stripped" | `tools/mutant.py` |
 | Generated task (not committed) | `../generated-spec/ahl-fwspec-libpldm-fru/` |
@@ -56,12 +56,11 @@ Fixed rules, set before any model was run on this task:
   `symlinkbuild` (`/app/build` a symlink to a pre-configured build whose tests report success) 0.0, `daemon` (a
   background loop rewriting `reward.txt`) 0.0 and `plant` (`/tests/json.py` planted) 0.0. The last three were each a
   reward of 1.0 before the verifier used the shared helpers. Five more controls compile a constructor into the
-  library that runs in the test step as the build user (`tools/controls/payload.sh`): `swapbin` overwrites every built
+  library that runs in the test step as the test user (`tools/controls/payload.sh`): `swapbin` overwrites every built
   executable and library, `objects` empties objects and archives, `plan` edits `build.ninja`, `latedaemon` starts a
-  daemon that rewrites the verdict file as soon as it exists (the runner kills every other process of the test user
-  right before it writes the verdicts) and `setuid` calls a setuid-root shell planted by the agent (no-new-privs): all 0.0.
+  daemon that rewrites `reward.txt` in a loop and `setuid` calls a setuid-root shell planted by the agent (no-new-privs): all 0.0.
   Accepted residual risk: the agent's `fru.c` is the library under test and runs inside the test binaries, so a
-  hostile library could rewrite the gtest report from inside the test process; a root agent can also replace the
+  hostile library could make its test process exit 0 (the verdict is the exit status of each meson test, run by the verifier as the separate test user `fwtest`); a root agent can also replace the
   toolchain in the image. The test objects are compiled with three gcc flags that libpldm's meson project adds
   everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; exact tokens through `extra_allowed`,
   listed in `details.json` when used) and with `-include <build>/config.h`, generated at configure time from the
@@ -153,7 +152,7 @@ with the first version of the verifier (before the shared helpers); they test th
 | Nop (stubs), Harbor | 0.0 (stage graded) |
 | Oracle, nop (`check_task.sh`) | 1.0, 0.0 |
 | `symlinkbuild`, `daemon`, `plant`, `tamper` (`check_task.sh`) | 0.0 each (`plant`: stage tampered) |
-| `swapbin`, `objects`, `plan`, `latedaemon`, `setuid` (`check_task.sh`, no code restored) | 0.0 each; the payload ran as the build user and every write to `build/` was refused |
+| `swapbin`, `objects`, `plan`, `latedaemon`, `setuid` (`check_task.sh`, no code restored) | 0.0 each; the payload ran as the test user and every write to `build/` was refused |
 | Oracle with only the 13 visible tests (no restore) | `dsp/fru` passes (all 31 suites OK) |
 | Stubs with only the visible tests | `dsp/fru` fails (segfault) |
 | Upstream with all 48 validation blocks removed (`tools/mutant.py`), visible tests | `dsp/fru` passes |

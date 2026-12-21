@@ -97,10 +97,8 @@ files) 1.0, `tamper` (tests replaced by empty `main`s, `tests/meson.build` empti
 the library) 0.0, `symlinkbuild` (`/app/build` is a symlink to a pre-configured build whose test commands report every
 case passed) 0.0, `daemon` (a background loop rewrites `reward.txt`) 0.0 and `plant` (`/tests/json.py` planted before
 the upload) 0.0. The last three were each a reward of 1.0 before the verifier used the shared helpers. Five more controls compile a
-constructor into the library (`src/utils.c`) that runs in the test step as the build user (`tools/controls/payload.sh`):
-`swapbin` overwrites every built executable and library, `objects` empties objects and archives, `plan` edits `build.ninja`,
-`latedaemon` starts a daemon that rewrites the verdict file as soon as it exists (the runner kills every other process of the
-test user right before it writes the verdicts) and `setuid` calls a setuid-root shell planted by the agent (no-new-privs):
+constructor into the library (`src/utils.c`) that runs in the test step as the test user (`tools/controls/payload.sh`):
+`swapbin` overwrites every built executable and library, `objects` empties objects and archives, `plan` edits `build.ninja`, `latedaemon` starts a daemon that rewrites `reward.txt` in a loop and `setuid` calls a setuid-root shell planted by the agent (no-new-privs):
 all 0.0.
 
 Limits (accepted residual risk): the code the agent wrote is the library under test, so it runs inside the test

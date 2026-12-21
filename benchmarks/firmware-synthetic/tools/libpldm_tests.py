@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -77,42 +76,8 @@ def run_all(build: str, only: list[str] | None = None, jobs: int = 4) -> dict[st
     return {k: v for part in parts for k, v in sorted(part.items())}
 
 
-def stop_others() -> None:
-    """Kill every other process of this user, except this one and its ancestors. A test binary can leave a
-    daemon that waits for the verdict file and rewrites it; none may be alive when it is written."""
-    me = os.getuid()
-    keep, pid = {os.getpid()}, os.getpid()
-    while pid > 1:
-        try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        except (OSError, ValueError, IndexError):
-            break
-        keep.add(pid)
-    for _ in range(100):
-        victims = []
-        for entry in Path("/proc").iterdir():
-            try:
-                status = (entry / "status").read_text().splitlines() if entry.name.isdigit() else []
-                uid = next((int(ln.split()[1]) for ln in status if ln.startswith("Uid:")), -1)
-                state = next((ln.split()[1] for ln in status if ln.startswith("State:")), "Z")
-            except OSError:
-                continue
-            if uid == me and int(entry.name) not in keep and state != "Z":
-                victims.append(int(entry.name))
-        if not victims:
-            return
-        for sig in (signal.SIGSTOP, signal.SIGKILL):
-            for victim in victims:
-                try:
-                    os.kill(victim, sig)
-                except OSError:
-                    continue
-    raise SystemExit("processes of the test user survive")
-
-
 if __name__ == "__main__":
     verdicts = run_all(sys.argv[1], sys.argv[3:] or None)
-    stop_others()
     Path(sys.argv[2]).write_text(json.dumps(verdicts, indent=0, sort_keys=True))
     print(
         f"{sum(v is True for v in verdicts.values())} passed, {sum(v is False for v in verdicts.values())} failed"

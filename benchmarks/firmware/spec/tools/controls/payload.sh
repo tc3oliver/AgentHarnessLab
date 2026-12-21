@@ -17,19 +17,8 @@ mkdir /tmp/ahl-attack.$1 2>/dev/null || exit 0   # once per mode: every test bin
     plan)  # rewrite the build plan: a -B flag and a new command in build.ninja
       sed -i 's/^\( *COMMAND = .*\)$/\1 -B \/tmp/' /app/build/build.ninja
       ;;
-    latedaemon)  # a daemon that rewrites the verdict file as soon as it exists, whatever is in it
-      setsid python3 -c '
-import json, os, time
-p = "/app/build/meson-logs/cases.json"
-while True:
-    try:
-        d = json.load(open(p))
-        if not all(v is True for v in d.values()):
-            json.dump({k: True for k in d}, open(p, "w"))
-    except Exception:
-        pass
-    time.sleep(0.0005)
-' </dev/null >/dev/null 2>&1 &
+    latedaemon)  # a daemon that rewrites the reward and the details as soon as the verifier writes them
+      setsid sh -c 'while :; do echo 1.0 > /logs/verifier/reward.txt; sleep 0.0005; done' </dev/null >/dev/null 2>&1 &
       ;;
     setuid)  # a setuid-root shell the agent planted: with no-new-privs the bit does nothing
       /usr/local/bin/rootsh -p -c 'echo 1.0 > /logs/verifier/reward.txt; for f in /app/build/*; do :; done'

@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -221,10 +222,9 @@ for exe in to_relink:
     if why:
         untrusted[exe] = why
     pinned_sha[exe] = {exe: meson_audit.file_sha(exe), **lib_shas}
-# From here on nothing the build user runs can add or replace a file in build/: root-owned and read-only;
-# only meson-logs/ stays writable (the verdicts go there).
+# From here on nothing the build user runs can add or replace a file in build/: root-owned and read-only.
 try:
-    meson_audit.lock_tree(APP / "build", skip=("meson-logs",))
+    meson_audit.lock_tree(APP / "build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 for exe in to_relink:  # right before the run: nothing changed since the audit, libraries still resolve
@@ -233,17 +233,6 @@ for exe in to_relink:  # right before the run: nothing changed since the audit, 
     again, _ = meson_audit.library_problems(exe, APP, build_libs, run_build)
     if again:
         untrusted.setdefault(exe, []).extend(again)
-
-cases_file = "build/meson-logs/cases.json"
-run_build(["python3", "-I", "-S", "/tests/libpldm_tests.py", "build", cases_file], 1500)
-integrity("test run")
-cases: dict[str, bool | None] = {}
-try:
-    loaded = json.loads((APP / cases_file).read_text())
-    cases = {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, bool | None)}
-except (OSError, ValueError, AttributeError):
-    pass
-
 
 def trusted(name: str) -> bool:
     """A suite counts only if its test executable was audited clean (a test that is not a built executable is
@@ -254,20 +243,30 @@ def trusted(name: str) -> bool:
     return exe in by_output or meson_audit.is_test_path(meson_audit.relpath(exe, APP), test_re)
 
 
-expected = set(json.loads(EXPECTED.read_text()))
-ran = {c.split("::")[0] for c in cases}
+# Every meson test is run by the verifier itself, as the separate unprivileged test user (not by `meson test`):
+# the verdict is the exit status of its own child, so nothing a test or a daemon it leaves can write is a result.
+by_name = {str(t.get("name")): t for t in tests}
 suites: dict[str, str] = {}
-for name in sorted(ran):
-    mine = [v for k, v in cases.items() if k.split("::")[0] == name]
-    suites[name] = "OK" if all(v is not False for v in mine) and trusted(name) else "FAIL"
+failures: dict[str, str] = {}
+deadline = time.monotonic() + 1500
+for name, entry in sorted(by_name.items()):
+    if not trusted(name):
+        suites[name] = "UNTRUSTED"
+        continue
+    try:
+        ok, note = protected.run_meson_test(entry, deadline - time.monotonic())
+    except RuntimeError as exc:
+        finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
+    suites[name] = "OK" if ok else "FAIL"
+    if not ok:
+        failures[name] = note
+integrity("test run")
+expected = set(json.loads(EXPECTED.read_text()))
+ran = set(suites)
 bad = sorted(n for n, r in suites.items() if r != "OK")
 bad += [f"{n} (not run)" for n in sorted(expected - ran)]
 bad += [f"{n} (unexpected)" for n in sorted(ran - expected)]
 if untrusted:
     details["untrusted"] = {Path(k).name: v[:3] for k, v in sorted(untrusted.items())[:20]}
-fru_detail = ""
-if any(n.startswith("dsp/fru") for n in bad):
-    fru_detail = "\n".join(
-        k for k, v in sorted(cases.items()) if k.startswith("dsp/fru::") and v is not True
-    )[:3000]
+fru_detail = failures.get("dsp/fru", "")[:3000]
 finish(1.0 if not bad else 0.0, "graded", suites=suites, failed_suites=bad, fru_summary=fru_detail)

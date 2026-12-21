@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -223,10 +224,9 @@ for exe in to_relink:
     if why:
         untrusted[exe] = why
     pinned_sha[exe] = {exe: meson_audit.file_sha(exe), **lib_shas}
-# From here on nothing the build user runs can add or replace a file in build/: root-owned and read-only;
-# only meson-logs/ stays writable (the verdicts go there).
+# From here on nothing the build user runs can add or replace a file in build/: root-owned and read-only.
 try:
-    meson_audit.lock_tree(APP / "build", skip=("meson-logs",))
+    meson_audit.lock_tree(APP / "build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
 for exe in to_relink:  # right before the run: nothing changed since the audit, libraries still resolve
@@ -236,28 +236,52 @@ for exe in to_relink:  # right before the run: nothing changed since the audit, 
     if again:
         untrusted.setdefault(exe, []).extend(again)
 
-cases_file = "build/meson-logs/cases.json"
-run_build(["python3", "-I", "-S", "/tests/libpldm_tests.py", "build", cases_file], 1500)
-integrity("test run")
-cases: dict[str, bool | None] = {}
-try:
-    loaded = json.loads((APP / cases_file).read_text())
-    cases = {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, bool | None)}
-except (OSError, ValueError, AttributeError):
-    pass
-
-
-def trusted(case: str) -> bool:
-    """A case counts only if its test executable was audited clean (a test that is not a built executable is
-    one of the restored test files)."""
-    exe = exe_of.get(case.split("::")[0], "")
+def trusted(name: str) -> bool:
+    """A test counts only if its executable was audited clean (a test that is not a built executable is one of
+    the restored test files)."""
+    exe = exe_of.get(name, "")
     if exe in untrusted:
         return False
     return exe in by_output or meson_audit.is_test_path(meson_audit.relpath(exe, APP), test_re)
 
 
-f2p_bad = [c for c in CONFIG["fail_to_pass"] if cases.get(c) is not True or not trusted(c)]
-p2p_bad = [c for c in CONFIG["pass_to_pass"] if cases.get(c) is not True or not trusted(c)]
+# The verifier runs the graded cases itself, as the separate unprivileged test user (not `meson test`, no runner
+# script): the verdict is the exit status of its own child, so nothing a test or a daemon it leaves can write
+# is a result. A gtest binary runs once with the graded cases of that binary as its filter and must report
+# exactly that many passed; any other test is one case named after the meson test.
+by_name = {str(t.get("name")): t for t in tests}
+wanted = {c for c in [*CONFIG["fail_to_pass"], *CONFIG["pass_to_pass"]]}
+grouped: dict[str, list[str]] = {}
+for case in sorted(wanted):
+    test, sep, gcase = case.partition("::")
+    grouped.setdefault(test, []).append(gcase if sep else "")
+cases: dict[str, bool] = {}
+deadline = time.monotonic() + 1500
+for test, gcases in sorted(grouped.items()):
+    entry = by_name.get(test)
+    if entry is None or not trusted(test):
+        continue
+    names = [c for c in gcases if c]
+    try:
+        if names:
+            cmd = [str(c) for c in entry.get("cmd") or []]
+            raw_env = entry.get("env")
+            env = {k: v for k, v in raw_env.items() if isinstance(v, str)} if isinstance(raw_env, dict) else {}
+            status, tail = protected.run_tester(
+                [*cmd, "--gtest_filter=" + ":".join(names)], env, int(max(1, min(600, deadline - time.monotonic())))
+            )
+            ok = status == 0 and re.search(rf"\[  PASSED  \] {len(names)} tests?\.", tail) is not None
+        else:
+            ok, tail = protected.run_meson_test(entry, deadline - time.monotonic())
+    except RuntimeError as exc:
+        finish(0.0, "env_error", error=f"cannot stop the test user: {exc}")
+    if not ok:
+        details.setdefault("failed_tests", {})[test] = tail[-400:]
+    for c in gcases:
+        cases[f"{test}::{c}" if c else test] = ok
+integrity("test run")
+f2p_bad = [c for c in CONFIG["fail_to_pass"] if cases.get(c) is not True]
+p2p_bad = [c for c in CONFIG["pass_to_pass"] if cases.get(c) is not True]
 details["n_cases"] = len(cases)
 if untrusted:
     details["untrusted"] = {Path(k).name: v[:3] for k, v in sorted(untrusted.items())[:20]}
