@@ -13,7 +13,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -205,7 +204,6 @@ if bad_tests := tests_problems():  # nothing from /tests is imported or trusted 
     raise SystemExit(0)
 
 
-
 meson_audit = boot_load("meson_audit")
 plan_rebuild = boot_load("plan_rebuild")
 protected = boot_load("protected")
@@ -252,15 +250,8 @@ def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 def restore(regexes: list[str], tarball: str) -> None:
-    rx = [re.compile(p) for p in regexes]
-    for root, dirs, files in os.walk(APP):
-        dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == APP and d == "build")]
-        for name in files:
-            rel = (Path(root) / name).relative_to(APP).as_posix()
-            if any(r.search(rel) for r in rx):
-                (APP / rel).unlink()
-    with tarfile.open(tarball) as pristine:
-        pristine.extractall(APP, filter="data")
+    if problems := plan_rebuild.restore(APP, regexes, tarball, skip_top=("build",)):
+        finish(0.0, "tampered", step="restore", error="; ".join(problems[:10]))
 
 
 try:
@@ -415,12 +406,12 @@ def is_elf(path: Path) -> bool:
 binaries = sorted(p for p in base.rglob("run") if is_elf(p))
 sealed = {p: protected.blob_sha(p) for p in binaries}  # the executables are fixed right after the build
 # From here on nothing the build user runs can add or replace a file in build/ (an object, a test binary, a
-# library found through $ORIGIN): root-owned and read-only; 
+# library found through $ORIGIN): root-owned and read-only;
 try:
     meson_audit.lock_tree(APP / "build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
-for number, binary in enumerate(binaries):
+for binary in binaries:
     label = binary.parent.relative_to(base).as_posix()
     bad = [  # the test framework library is the one built by root from the restored source above
         p
@@ -434,10 +425,12 @@ for number, binary in enumerate(binaries):
     if not is_elf(binary) or protected.blob_sha(binary) != sealed[binary]:
         results[f"{label}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue
-    _, capture = plan_rebuild.run_capture(
+    status, capture = plan_rebuild.run_capture(
         [str(binary)], 300, extra_env={"CMOCKA_MESSAGE_OUTPUT": "XML", "CMOCKA_XML_FILE": "{out}/report.xml"}
     )
-    results.update(cmocka_results(label, plan_rebuild.slurp(capture, "report.xml")))
+    cases = cmocka_results(label, plan_rebuild.slurp(capture, "report.xml"))
+    # cmocka exits with the number of failed tests: a run that passes exits 0, whatever its report says
+    results.update(cases if status == 0 else dict.fromkeys(cases, "FAIL"))
     plan_rebuild.drop(capture)
 integrity("test run")
 details["binaries"] = [b.parent.relative_to(base).as_posix() for b in binaries]

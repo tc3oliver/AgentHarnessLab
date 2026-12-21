@@ -13,7 +13,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -205,7 +204,6 @@ if bad_tests := tests_problems():  # nothing from /tests is imported or trusted 
     raise SystemExit(0)
 
 
-
 meson_audit = boot_load("meson_audit")
 plan_rebuild = boot_load("plan_rebuild")
 protected = boot_load("protected")
@@ -252,15 +250,8 @@ def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 def restore(regexes: list[str], tarball: str) -> None:
-    rx = [re.compile(p) for p in regexes]
-    for root, dirs, files in os.walk(APP):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in files:
-            rel = (Path(root) / name).relative_to(APP).as_posix()
-            if any(r.search(rel) for r in rx):
-                (APP / rel).unlink()
-    with tarfile.open(tarball) as pristine:
-        pristine.extractall(APP, filter="data")
+    if problems := plan_rebuild.restore(APP, regexes, tarball, skip_top=("build",)):
+        finish(0.0, "tampered", step="restore", error="; ".join(problems[:10]))
 
 
 try:
@@ -427,8 +418,12 @@ def build_with_plan(dsc: str) -> None:
             elif line.startswith(("make:", "make[", "echo ", "rm -f ")):
                 continue
             elif line.startswith("mkdir -p "):
-                made = shlex.split(line[9:])  # the build user influenced this line: plain paths under Build only
-                if not made or not all(re.fullmatch(r"/app/Build/[\w./+-]+", p) and ".." not in p for p in made):
+                made = shlex.split(
+                    line[9:]
+                )  # the build user influenced this line: plain paths under Build only
+                if not made or not all(
+                    re.fullmatch(r"/app/Build/[\w./+-]+", p) and ".." not in p for p in made
+                ):
                     finish(0.0, "tampered", step="rebuild", error=f"unsafe mkdir in the plan: {line[:200]}")
                 if (
                     run(["mkdir", "-p", *made], 60).returncode != 0
@@ -476,7 +471,11 @@ try:
     meson_audit.lock_tree(APP / "Build")
 except OSError as exc:
     finish(0.0, "env_error", error=f"cannot lock the build dir: {exc}")
-TEST_ENV = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0", "WORKSPACE": "/app", "EDK_TOOLS_PATH": "/app/BaseTools"}
+TEST_ENV = {
+    "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0",
+    "WORKSPACE": "/app",
+    "EDK_TOOLS_PATH": "/app/BaseTools",
+}
 library_ok: dict[Path, bool] = {}
 
 
@@ -514,11 +513,12 @@ def probe(binary: Path) -> tuple[list[str], dict[str, str]]:
     if not trusted(binary):
         return [], {}
     env = {**TEST_ENV, "CMOCKA_MESSAGE_OUTPUT": "XML", "CMOCKA_XML_FILE": "{out}/report.xml"}
-    _, capture = plan_rebuild.run_capture([str(binary), "--gtest_list_tests"], 300, extra_env=env)
+    status, capture = plan_rebuild.run_capture([str(binary), "--gtest_list_tests"], 300, extra_env=env)
     xml, stdout = plan_rebuild.slurp(capture, "report.xml"), plan_rebuild.slurp(capture, "stdout")
     plan_rebuild.drop(capture)
     if xml:  # only cmocka honours CMOCKA_XML_FILE
-        return [], cmocka_results(binary, xml)
+        cases = cmocka_results(binary, xml)  # cmocka exits with the number of failed tests (0 when all pass)
+        return [], cases if status == 0 else dict.fromkeys(cases, "FAIL")
     cases, suite = [], ""
     for line in stdout.splitlines():
         if not line.strip() or line.startswith("Running main"):

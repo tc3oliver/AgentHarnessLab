@@ -110,3 +110,18 @@ def test_candidates_tsv_lists_exactly_the_built_tasks_in_rank_order() -> None:
     ids = [task_id for task_id, _, _ in _tasks()]
     assert [f"zephyrproject-rtos__zephyr-{commit[:8]}" for commit in built] == ids
     assert [int(row[0]) for row in rows] == list(range(len(rows)))
+
+
+def test_boot_firmware_profiles_use_existing_tasks_and_nest():
+    for name, prefix in (
+        ("firmware-bios", "edk2__"),
+        ("firmware-coreboot", "coreboot__"),
+        ("firmware-uboot", "u-boot__"),
+        ("firmware-zephyr", "zephyrproject-rtos__"),
+    ):
+        entry = yaml.safe_load((ROOT / f"benchmarks/catalog/{name}.yaml").read_text())
+        on_disk = {p.parent.name for p in TASKS.glob(f"{prefix}*/task.yaml")}
+        smoke, quick = entry["profiles"]["smoke"], entry["profiles"]["quick"]
+        assert entry["profiles"]["full"] == "all"
+        assert set(quick) <= on_disk, name
+        assert len(set(quick)) == len(quick) and set(smoke) <= set(quick), name

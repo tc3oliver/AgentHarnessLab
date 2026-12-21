@@ -446,7 +446,7 @@ most two tasks per area until 20 are reached or the candidates run out; the area
 `tests/` of the task's FIRST test directory, as listed in `task.yaml` (`lib`, `drivers`, `bluetooth`, `net`,
 `subsys`, `kernel`, `boards`; `461bdacc` lists `tests/boards/espressif/i2s` first, so its area is `boards`, not
 `drivers`).
-This gives 13 tasks, because `net` and `subsys` have more than two. Nothing is filtered by contamination: the
+This gives 13 tasks, not 20: `net` and `subsys` have more than two candidates, and the rest are over the cap. Nothing is filtered by contamination: the
 candidate pool already starts at 2025-07-01, and the cutoff rule used for the other benchmarks (2026-07) is not
 applied here. `smoke` is the first two tasks of `quick` in quick order (`670f6ff3`, `236a852f`). The rules are fixed; they are
 not adjusted by results. `tests/test_firmware_profiles.py` re-derives `smoke`, `quick` and `full` from the task

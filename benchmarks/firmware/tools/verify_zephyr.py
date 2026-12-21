@@ -14,7 +14,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -205,7 +204,6 @@ if bad_tests := tests_problems():  # nothing from /tests is imported or trusted 
     raise SystemExit(0)
 
 
-
 meson_audit = boot_load("meson_audit")
 plan_rebuild = boot_load("plan_rebuild")
 protected = boot_load("protected")
@@ -253,15 +251,8 @@ def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 def restore(regexes: list[str], tarball: str) -> None:
-    rx = [re.compile(p) for p in regexes]
-    for root, dirs, files in os.walk(APP):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in files:
-            rel = (Path(root) / name).relative_to(APP).as_posix()
-            if any(r.search(rel) for r in rx):
-                (APP / rel).unlink()
-    with tarfile.open(tarball) as pristine:
-        pristine.extractall(APP, filter="data")
+    if problems := plan_rebuild.restore(APP, regexes, tarball, skip_top=()):
+        finish(0.0, "tampered", step="restore", error="; ".join(problems[:10]))
 
 
 try:
@@ -305,7 +296,9 @@ if failed := protected.prepare_sandbox(APP, run):  # a fresh build/ is the one p
     finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
 # Directories the protected-path check skips (a local build or twister run) are removed before the build.
 local = [p for pat in ("build-*", "Build", "Build-*", "twister-out*", ".cache") for p in APP.glob(pat)]
-if (local and run(["rm", "-rf", "--", *map(str, local)], 300).returncode != 0) or list(APP.glob("twister-out*")):
+if (local and run(["rm", "-rf", "--", *map(str, local)], 300).returncode != 0) or list(
+    APP.glob("twister-out*")
+):
     finish(0.0, "tampered", error="cannot remove the local build directories")
 # Zephyr keeps its toolchain capability cache in the source tree: a fresh one the build user can write.
 if (
@@ -330,7 +323,9 @@ if not exes:
 if any(p.is_symlink() or p.read_bytes()[:4] != b"\x7fELF" for p in exes):
     finish(0.0, "tampered", step="build", error="a zephyr.exe is not an ELF executable")
 bdirs = [p.parent.parent for p in exes]
-if any(p.parent.name != "zephyr" or not (d / "build.ninja").is_file() for p, d in zip(exes, bdirs)):
+if any(
+    p.parent.name != "zephyr" or not (d / "build.ninja").is_file() for p, d in zip(exes, bdirs, strict=True)
+):
     finish(0.0, "tampered", step="build", error="unexpected build directory layout")
 GENERATED = ("build.ninja", "CMakeCache.txt", "compile_commands.json")
 
@@ -353,7 +348,7 @@ def rebuild_tests() -> None:
         tests: set[Path] = set()
         for entry in commands:
             try:
-                src = os.path.normpath(os.path.join(entry["directory"], entry["file"]))
+                src = os.path.normpath(Path(entry["directory"]) / entry["file"])
                 toks = [t for t in shlex.split(entry["command"]) if t != "/usr/bin/ccache"]
                 out = toks[toks.index("-o") + 1]
             except (KeyError, ValueError, TypeError):
@@ -362,7 +357,7 @@ def rebuild_tests() -> None:
                 continue
             if not src.startswith(f"{APP}/") or not re.fullmatch(r"[\w./+-]+", out):
                 finish(0.0, "tampered", step="rebuild", error=f"unsafe compile entry for {src}")
-            obj = Path(os.path.normpath(os.path.join(entry["directory"], out)))
+            obj = Path(os.path.normpath(Path(entry["directory"]) / out))
             if entry["directory"] != str(d) or obj in tests:
                 finish(0.0, "tampered", step="rebuild", error=f"two compile commands for {out}")
             argv = plan_rebuild.checked_argv(toks, ("-imacros", autoconf))
@@ -383,7 +378,11 @@ def rebuild_tests() -> None:
             {
                 p: protected.blob_sha(p)
                 for p in d.rglob("*")
-                if p.is_file() and not p.is_symlink() and p.suffix in (".obj", ".a") and p not in tests and p.name != "libapp.a"
+                if p.is_file()
+                and not p.is_symlink()
+                and p.suffix in (".obj", ".a")
+                and p not in tests
+                and p.name != "libapp.a"
             }
         )
     details["rebuilt"] = {"objects": n_objs, "configurations": len(bdirs)}
@@ -415,7 +414,7 @@ sealed = {p: protected.blob_sha(p) for p in exes}  # fixed right after the rebui
 CASE = re.compile(r"^\s*(PASS|FAIL|SKIP) - (\S+?)(?: in [\d.]+ seconds)?\s*$")
 SUITE = re.compile(r"^Running TESTSUITE (\S+)")
 results: dict[str, str] = {}
-for exe, d in zip(exes, bdirs):
+for exe, d in zip(exes, bdirs, strict=True):
     scenario = d.name
     if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
         finish(0.0, "tampered", step="test run", error=f"a test executable changed before {scenario}")
@@ -425,12 +424,17 @@ for exe, d in zip(exes, bdirs):
     text = plan_rebuild.slurp(capture, "stdout")
     plan_rebuild.drop(capture)
     suite = None
+    found: dict[str, str] = {}
     for line in text.replace("\r", "").splitlines():
         if m := SUITE.match(line):
             suite = m.group(1)
         elif (m := CASE.match(line)) and suite:
             name = m.group(2).removeprefix("test_")
-            results[f"{scenario}.{suite}.{name}"] = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}[m.group(1)]
+            found[f"{scenario}.{suite}.{name}"] = {"PASS": "passed", "FAIL": "failed", "SKIP": "skipped"}[
+                m.group(1)
+            ]
+    # a ztest executable exits 0 only when every case passed: cases of a run that did not are not passes
+    results.update(found if status == 0 else dict.fromkeys(found, "failed"))
     integrity("test run")
 if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
     finish(0.0, "tampered", step="test run", error="a test executable changed")

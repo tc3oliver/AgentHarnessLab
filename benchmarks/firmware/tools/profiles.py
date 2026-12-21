@@ -20,7 +20,8 @@ import yaml
 TASKS = Path(__file__).resolve().parents[1] / "tasks"
 SALT = "agentlab-quick-v1:"
 SMOKE = 3
-BOOT_FIRMWARE = ("edk2__", "coreboot__", "u-boot__", "zephyrproject-rtos__")  # the bios benchmarks keep their own profiles
+# the bios benchmarks (edk2, coreboot, U-Boot, Zephyr) keep their own profiles
+BOOT_FIRMWARE = ("edk2__", "coreboot__", "u-boot__", "zephyrproject-rtos__")
 
 
 def key(task_id: str) -> str:
@@ -29,7 +30,8 @@ def key(task_id: str) -> str:
 
 def derive(tasks_dir: Path = TASKS) -> tuple[list[str], list[str]]:
     groups: dict[tuple[str, str], list[str]] = {}
-    for spec in sorted(p for p in tasks_dir.glob("*/task.yaml") if not p.parent.name.startswith(BOOT_FIRMWARE)):
+    specs = [p for p in tasks_dir.glob("*/task.yaml") if not p.parent.name.startswith(BOOT_FIRMWARE)]
+    for spec in sorted(specs):
         meta = yaml.safe_load(spec.read_text())
         groups.setdefault((meta["source"]["repo"], meta["difficulty_estimate"]), []).append(meta["id"])
     chosen: list[str] = []

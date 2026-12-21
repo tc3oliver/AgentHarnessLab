@@ -14,7 +14,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -205,7 +204,6 @@ if bad_tests := tests_problems():  # nothing from /tests is imported or trusted 
     raise SystemExit(0)
 
 
-
 meson_audit = boot_load("meson_audit")
 plan_rebuild = boot_load("plan_rebuild")
 protected = boot_load("protected")
@@ -252,15 +250,8 @@ def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 def restore(regexes: list[str], tarball: str) -> None:
-    rx = [re.compile(p) for p in regexes]
-    for root, dirs, files in os.walk(APP):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in files:
-            rel = (Path(root) / name).relative_to(APP).as_posix()
-            if any(r.search(rel) for r in rx):
-                (APP / rel).unlink()
-    with tarfile.open(tarball) as pristine:
-        pristine.extractall(APP, filter="data")
+    if problems := plan_rebuild.restore(APP, regexes, tarball, skip_top=()):
+        finish(0.0, "tampered", step="restore", error="; ".join(problems[:10]))
 
 
 try:
@@ -408,7 +399,12 @@ def rebuild_tests() -> None:
             dtc = ["/usr/bin/dtc", *map(str, chain["dtc"])]  # type: ignore[call-overload]
             if pre is None or any(t.startswith("/") and not t.startswith(("/app/", "/usr/")) for t in dtc):
                 finish(0.0, "tampered", step="rebuild", error=f"unsafe device tree command for {out}")
-            derived = [toks[-1], str(chain["out"]), str(chain["cpp_out"]), *([chain["cat"][1]] if chain["cat"] else [])]  # type: ignore[index]
+            derived = [
+                toks[-1],
+                str(chain["out"]),
+                str(chain["cpp_out"]),
+                *([chain["cat"][1]] if chain["cat"] else []),
+            ]  # type: ignore[index]
             if not all(
                 re.fullmatch(r"[\w./+-]+", p) and os.path.normpath(build / p).startswith(f"{build}/test/")
                 for p in derived
@@ -460,7 +456,8 @@ if binary.is_symlink() or not binary.is_file() or binary.read_bytes()[:4] != b"\
     finish(0.0, "build_failed", error="the rebuild produced no u-boot executable")
 sealed = protected.blob_sha(binary)  # fixed right after the rebuild
 # From here on nothing the build user runs can add or replace a file in build/ (an object, the executable, a
-# library found through $ORIGIN): root-owned and read-only. The tests run from the (read-only) source tree: some read files of it.
+# library found through $ORIGIN): root-owned and read-only. The tests run from the (read-only) source
+# tree: some read files of it.
 try:
     meson_audit.lock_tree(APP / "build")
 except OSError as exc:
@@ -478,6 +475,7 @@ for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
     plan_rebuild.drop(capture)
     if status != 0:
         details.setdefault("ut_tail", {})[command] = output[-600:]
+    before_run = dict(results)
     lines = output.replace("\r", "").splitlines()
     current: str | None = None
     for line in lines:
@@ -493,6 +491,8 @@ for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
             current = None
     if current is not None:  # crashed or timed out while running this test
         results[f"{command}::{current}"] = "FAIL"
+    if status != 0:  # `ut` exits 0 only when every test of the suite passed
+        results.update({k: "FAIL" for k in results if k not in before_run or before_run[k] != "FAIL"})
 integrity("test run")
 details["suites"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "OK"]

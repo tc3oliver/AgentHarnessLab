@@ -10,9 +10,10 @@ or a header search path outside the tree and the system."""
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
-import stat
+import tarfile
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -119,12 +120,13 @@ MAX_REPORT = 8_000_000
 def run_capture(
     argv: list[str], timeout: int, cwd: str = "/app", extra_env: dict[str, str] | None = None
 ) -> tuple[int, Path]:
-    """Run a test executable as the test user (`protected.run_tester`: a child of the verifier, everything left
-    running killed afterwards). Its working directory is `cwd`. A directory only the test user can write (`{out}` in an argument or
-    an environment value stands for it) takes its stdout as `stdout` and any report it writes. The directory is read by
-    the verifier (`slurp`) only after the kill, so nothing a daemon of the test does can reach the verdict.
-    Returns (exit status, the directory); the caller removes it with `drop`."""
-    import protected  # noqa: PLC0415  (the verifier loaded it by path)
+    """Run a test executable as the test user (`protected.run_tester`: a child of the verifier, everything
+    left running killed afterwards). Its working directory is `cwd`. A directory only the test user can
+    write (`{out}` in an argument or an environment value stands for it) takes its stdout as `stdout` and
+    any report it writes. The directory is read by the verifier (`slurp`) only after the kill, so nothing a
+    daemon of the test does can reach the verdict. Returns (exit status, the directory); the caller removes
+    it with `drop`."""
+    import protected  # the verifier loaded it by path
 
     out = Path(tempfile.mkdtemp(prefix="fw-out-", dir="/opt"))
     out.chmod(0o700)
@@ -139,20 +141,69 @@ def run_capture(
 
 
 def slurp(out: Path, name: str) -> str:
-    """A regular file of the capture directory, read without following symlinks and with a size cap; empty if
-    it is missing or not a plain file."""
-    try:
-        fd = os.open(out / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return ""
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return ""
-        with os.fdopen(fd, "rb", closefd=False) as fh:
-            return fh.read(MAX_REPORT).decode(errors="replace")
-    finally:
-        os.close(fd)
+    """A regular file of the capture directory (`protected.read_capped`: no symlink, size cap); empty if it
+    is missing or refused."""
+    import protected
+
+    return protected.read_capped(out / name) or ""
 
 
 def drop(out: Path) -> None:
     shutil.rmtree(out, ignore_errors=True)
+
+
+def _strict(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
+    """Only plain files and directories, relative names without `..`: no link of any kind."""
+    parts = Path(member.name).parts
+    if (
+        not (member.isreg() or member.isdir())
+        or member.name.startswith("/")
+        or ".." in parts
+        or member.islnk()
+        or member.issym()
+    ):
+        raise tarfile.TarError(f"refused tar member {member.name!r}")
+    return tarfile.data_filter(member, dest)
+
+
+def restore(app: Path, regexes: list[str], tarball: str, skip_top: tuple[str, ...] = ()) -> list[str]:
+    """Replace every file matching `regexes` below `app` by its pristine copy in `tarball`. Returns the
+    problems (empty: done). A symlink anywhere on the way is refused, never followed: any symlink whose path
+    matches a pattern, and any symlink (directory or file) that is, or lies above, a path of the tarball,
+    since extraction would write through it. The tarball may hold only plain files and directories."""
+    rx = [re.compile(p) for p in regexes]
+    with tarfile.open(tarball) as pristine:
+        members = pristine.getmembers()
+        ancestors = {
+            "/".join(Path(m.name).parts[:i]) for m in members for i in range(1, len(Path(m.name).parts) + 1)
+        }
+        problems: list[str] = []
+        doomed: list[Path] = []
+        for root, dirs, files in os.walk(app):
+            dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == app and d in skip_top)]
+            for name in [*dirs, *files]:
+                path = Path(root) / name
+                rel = path.relative_to(app).as_posix()
+                if path.is_symlink():
+                    if rel in ancestors or any(r.search(rel) or r.search(rel + "/") for r in rx):
+                        problems.append(f"symlink {rel}")
+                elif name in files and any(r.search(rel) for r in rx):
+                    doomed.append(path)
+        for (
+            m
+        ) in members:  # a symlink above a tarball path that the walk did not reach (a link to a directory)
+            parts = Path(m.name).parts
+            problems += [
+                f"symlink {'/'.join(parts[:i])}"
+                for i in range(1, len(parts))
+                if (app / Path(*parts[:i])).is_symlink() and f"symlink {'/'.join(parts[:i])}" not in problems
+            ]
+        if problems:
+            return problems[:20]
+        for path in doomed:
+            path.unlink()
+        try:
+            pristine.extractall(app, filter=_strict)  # noqa: S202
+        except (tarfile.TarError, OSError) as exc:
+            return [str(exc)]
+    return []
