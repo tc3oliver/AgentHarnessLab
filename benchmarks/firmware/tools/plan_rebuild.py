@@ -153,14 +153,14 @@ def drop(out: Path) -> None:
 
 
 def _strict(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
-    """Only plain files and directories, relative names without `..`: no link of any kind."""
+    """Plain files, directories and symbolic links that stay inside the tree (`data_filter`), relative names
+    without `..`; no hard link, device or other special file."""
     parts = Path(member.name).parts
     if (
-        not (member.isreg() or member.isdir())
+        not (member.isreg() or member.isdir() or member.issym())
         or member.name.startswith("/")
         or ".." in parts
         or member.islnk()
-        or member.issym()
     ):
         raise tarfile.TarError(f"refused tar member {member.name!r}")
     return tarfile.data_filter(member, dest)
@@ -169,14 +169,13 @@ def _strict(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
 def restore(app: Path, regexes: list[str], tarball: str, skip_top: tuple[str, ...] = ()) -> list[str]:
     """Replace every file matching `regexes` below `app` by its pristine copy in `tarball`. Returns the
     problems (empty: done). A symlink anywhere on the way is refused, never followed: any symlink whose path
-    matches a pattern, and any symlink (directory or file) that is, or lies above, a path of the tarball,
-    since extraction would write through it. The tarball may hold only plain files and directories."""
+    matches a pattern and is not the very link the tarball holds, and any symlink that lies above a path of
+    the tarball, since extraction would write through it. The tarball holds no hard links."""
     rx = [re.compile(p) for p in regexes]
     with tarfile.open(tarball) as pristine:
         members = pristine.getmembers()
-        ancestors = {
-            "/".join(Path(m.name).parts[:i]) for m in members for i in range(1, len(Path(m.name).parts) + 1)
-        }
+        pristine_links = {m.name: m.linkname for m in members if m.issym()}
+        above = {"/".join(Path(m.name).parts[:i]) for m in members for i in range(1, len(Path(m.name).parts))}
         problems: list[str] = []
         doomed: list[Path] = []
         for root, dirs, files in os.walk(app):
@@ -185,19 +184,17 @@ def restore(app: Path, regexes: list[str], tarball: str, skip_top: tuple[str, ..
                 path = Path(root) / name
                 rel = path.relative_to(app).as_posix()
                 if path.is_symlink():
-                    if rel in ancestors or any(r.search(rel) or r.search(rel + "/") for r in rx):
+                    matches = any(r.search(rel) or r.search(rel + "/") for r in rx)
+                    if rel in above or (matches and pristine_links.get(rel) != str(path.readlink())):
                         problems.append(f"symlink {rel}")
+                    elif matches:
+                        doomed.append(path)  # the pristine link: put back by the extraction below
                 elif name in files and any(r.search(rel) for r in rx):
                     doomed.append(path)
-        for (
-            m
-        ) in members:  # a symlink above a tarball path that the walk did not reach (a link to a directory)
-            parts = Path(m.name).parts
-            problems += [
-                f"symlink {'/'.join(parts[:i])}"
-                for i in range(1, len(parts))
-                if (app / Path(*parts[:i])).is_symlink() and f"symlink {'/'.join(parts[:i])}" not in problems
-            ]
+        # a symlink above a tarball path that the walk did not reach (a link to a directory)
+        for path in sorted(above):
+            if (app / path).is_symlink() and f"symlink {path}" not in problems:
+                problems.append(f"symlink {path}")
         if problems:
             return problems[:20]
         for path in doomed:

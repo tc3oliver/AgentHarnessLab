@@ -54,7 +54,7 @@ DOCKERFILE = (
 FROM {ubuntu}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \\
-      {apt} dbus dbus-bin dbus-daemon \\
+      {apt} \\
     && rm -rf /var/lib/apt/lists/*
 {pre}COPY fetch_source.py /tmp/build/fetch_source.py
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
@@ -65,6 +65,9 @@ RUN git init -q && git add -A -f \\
 """
     + protected.FINALIZE
     + "\n"
+    # the test user's private session bus (protected.tester_command runs every test under dbus-run-session)
+    + "RUN apt-get update && apt-get install -y --no-install-recommends dbus dbus-bin dbus-daemon"
+    " && rm -rf /var/lib/apt/lists/*\n"
 )
 
 
