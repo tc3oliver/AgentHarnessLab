@@ -9,14 +9,12 @@ so an executable that prints the pass line and exits early does not count. Detai
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
-import tarfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -76,9 +74,9 @@ def _boot_keepalive(proc: Path) -> int | None:
         except (OSError, IndexError, ValueError):
             continue
         slack = 2 * os.sysconf("SC_CLK_TCK")
-        if same and exe.rsplit("/", 1)[-1] == "sleep" and exe.startswith(("/usr/", "/bin/")):
-            if ppid == 1 and abs(start - start1) <= slack:
-                found.append((start, int(entry.name)))
+        is_sleep = exe.rsplit("/", 1)[-1] == "sleep" and exe.startswith(("/usr/", "/bin/"))
+        if same and is_sleep and ppid == 1 and abs(start - start1) <= slack:
+            found.append((start, int(entry.name)))
     return min(found)[1] if found else None
 
 
@@ -122,7 +120,8 @@ def _boot_kill_loop(select, rounds: int = 100, pause: float = 0.02) -> bool:
 def boot_kill(proc: Path = Path("/proc")) -> bool:
     """Kill everything in the container except this process, its ancestors, pid 1 and the keep-alive (which is
     frozen with SIGSTOP). False outside a container or if something survives. Runs before anything else: a
-    root daemon the agent left must not outlive the first line of the verifier, whatever path it then takes."""
+    root daemon the agent left must not outlive the first line of the verifier, whatever path it takes."""
+    import contextlib
     import signal
 
     if not (
@@ -132,10 +131,8 @@ def boot_kill(proc: Path = Path("/proc")) -> bool:
     keep = _boot_keep(proc)
     if (alive := _boot_keepalive(proc)) is not None:
         keep.add(alive)
-        try:
+        with contextlib.suppress(OSError):
             os.kill(alive, signal.SIGSTOP)
-        except OSError:
-            pass
     return _boot_kill_loop(lambda: _boot_victims(proc, keep))
 
 
@@ -287,15 +284,8 @@ def main() -> None:
         finish(0.0, "tampered", tampered_paths=tampered[:50])
     # Replace every file under test_paths with the pristine base-commit copy kept in /tests (not in the
     # agent's image), so test edits, committed or not, cannot survive. Other files are left as is.
-    for root, dirs, files in os.walk(app):
-        if Path(root) == app:
-            dirs[:] = [d for d in dirs if d not in (".git", "build")]
-        for name in files:
-            rel = (Path(root) / name).relative_to(app).as_posix()
-            if any(rx.search(rel) for rx in test_re):
-                (app / rel).unlink()
-    with tarfile.open(fileobj=io.BytesIO(boot_read("base_tests.tar.gz"))) as pristine:
-        pristine.extractall(app, filter="data")
+    if problems := protected.restore_tree(app, config["test_paths"], boot_read("base_tests.tar.gz")):
+        finish(0.0, "tampered", step="restore", error=f"cannot restore the tests safely: {problems}")
     if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
         finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 

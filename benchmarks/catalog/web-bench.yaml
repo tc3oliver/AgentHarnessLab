@@ -1,0 +1,32 @@
+name: web-bench
+title: Web-Bench (frontend feature projects, browser end-to-end tests)
+domain: frontend
+coverage: direct
+level: agent
+status: available
+verification: Hidden upstream Playwright specs in headless Chromium inside a Harbor verifier; reward is the share of passing change-request specs
+dataset: configs/datasets/frontend.yaml
+license: Apache-2.0 (repository) and CC-BY-4.0 (the published task descriptions)
+notes: >-
+  Static HTML/CSS/JS projects from ByteDance Web-Bench at a pinned commit, text-only (no images in any prompt).
+  Proxy protocol: all 20 change requests of a project are given at once and only the end state is tested, so
+  scores are not comparable with published Web-Bench numbers. 13 projects; framework, bundler and backend
+  projects are not included. Quick is every second project (sorted by name) and smoke its first two: a fixed
+  rule, not chosen by results. Upstream's reference solutions are public, so contamination risk is high.
+  Tasks are generated, not committed (benchmarks/frontend/README.md). Cite Xu et al., Web-Bench,
+  arXiv:2505.07473.
+profiles:
+  smoke: [ahl-fe-webbench-calculator, ahl-fe-webbench-color]
+  quick:
+    - ahl-fe-webbench-calculator
+    - ahl-fe-webbench-color
+    - ahl-fe-webbench-dom1
+    - ahl-fe-webbench-flex
+    - ahl-fe-webbench-form
+    - ahl-fe-webbench-selector
+    - ahl-fe-webbench-table
+  full: all
+hashes:
+  smoke: sha256:e34a8bb7fe63361be1e9d87e3f4c95d236436a0b087450ff4dd49ab0e9c041fb
+  quick: sha256:af5e307f142c2035d06c1b1d6cb356a552f9ed1e7dd7dc1fc4352b276cbc7652
+  full: sha256:ae53f2a43aa5f5c9ba43be88d16568f2a0e8fe5516de3dbd72f188af5d7ddcf4

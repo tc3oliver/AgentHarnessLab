@@ -29,13 +29,13 @@ class Prepared:
     tasks: int
 
 
-def output_dir(entry: BenchmarkEntry) -> Path:
-    """The local directory the dataset config reads, which `prepare` fills."""
+def output_dir(entry: BenchmarkEntry, root: Path = Path()) -> Path:
+    """The local directory the dataset config reads, which `prepare` fills (under `root`)."""
     assert entry.dataset is not None  # noqa: S101 (validated by the spec)
-    source = read_yaml(Path(entry.dataset)).get("source") or {}
+    source = read_yaml(root / entry.dataset).get("source") or {}
     if source.get("type") != "local" or not source.get("path"):
         raise ConfigError(f"{entry.name}: prepare needs a dataset with a local source path")
-    return Path(source["path"])
+    return root / str(source["path"])
 
 
 def clone_dir(cache: Path, repo: str) -> Path:
@@ -75,19 +75,33 @@ def _ensure_clone(run: Run, repo: str, clone: Path) -> None:
         )
 
 
-def prepare(entry: BenchmarkEntry, cache: Path, *, run: Run = subprocess.run) -> Prepared:
-    """Clone each step's repository (once) and generate every task. Raises on the first failure."""
+def prepare(
+    entry: BenchmarkEntry, cache: Path, *, run: Run = subprocess.run, root: Path = Path()
+) -> Prepared:
+    """Clone each repository once and generate every task; raises on the first failure.
+    Task globs, the generator and the dataset config are relative to `root`, not the cwd."""
     if not entry.prepare:
         raise ConfigError(f"{entry.name}: nothing to prepare (its tasks are not generated)")
-    out = output_dir(entry)
+    out = output_dir(entry, root)
     count = 0
     for step in entry.prepare:
-        specs = sorted(p for p in Path().glob(step.tasks) if p.is_dir())
+        specs = sorted(p for p in root.glob(step.tasks) if p.is_dir())
         if not specs:
             raise ConfigError(f"{entry.name}: no task specs match {step.tasks}")
         clone = clone_dir(cache, step.repo)
         _ensure_clone(run, step.repo, clone)
         for spec in specs:
-            _call(run, [sys.executable, step.generator, str(spec), "--clone", str(clone), "--out", str(out)])
+            _call(
+                run,
+                [
+                    sys.executable,
+                    str(root / step.generator),
+                    str(spec),
+                    "--clone",
+                    str(clone),
+                    "--out",
+                    str(out),
+                ],
+            )
             count += 1
     return Prepared(entry.name, out, count)

@@ -334,7 +334,7 @@ def benchmark_prepare(
         typer.echo(f"{suite}: nothing to prepare (no member generates its tasks)")
         return
     for entry in targets:
-        done = prepare(entry, cache)
+        done = prepare(entry, cache, root=cat.root.parent)
         typer.echo(f"{entry.name}: generated {done.tasks} tasks into {done.out}")
         found = profile_hashes(entry, cat.root.parent)
         if unpinned := [p for p in found if p not in entry.hashes]:

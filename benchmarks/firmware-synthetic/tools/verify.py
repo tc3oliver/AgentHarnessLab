@@ -15,6 +15,7 @@ only after /tests has been checked against the MANIFEST sealed into this file: H
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -81,9 +82,9 @@ def _boot_keepalive(proc: Path) -> int | None:
         except (OSError, IndexError, ValueError):
             continue
         slack = 2 * os.sysconf("SC_CLK_TCK")
-        if same and exe.rsplit("/", 1)[-1] == "sleep" and exe.startswith(("/usr/", "/bin/")):
-            if ppid == 1 and abs(start - start1) <= slack:
-                found.append((start, int(entry.name)))
+        is_sleep = exe.rsplit("/", 1)[-1] == "sleep" and exe.startswith(("/usr/", "/bin/"))
+        if same and is_sleep and ppid == 1 and abs(start - start1) <= slack:
+            found.append((start, int(entry.name)))
     return min(found)[1] if found else None
 
 
@@ -127,7 +128,8 @@ def _boot_kill_loop(select, rounds: int = 100, pause: float = 0.02) -> bool:
 def boot_kill(proc: Path = Path("/proc")) -> bool:
     """Kill everything in the container except this process, its ancestors, pid 1 and the keep-alive (which is
     frozen with SIGSTOP). False outside a container or if something survives. Runs before anything else: a
-    root daemon the agent left must not outlive the first line of the verifier, whatever path it then takes."""
+    root daemon the agent left must not outlive the first line of the verifier, whatever path it takes."""
+    import contextlib
     import signal
 
     if not (
@@ -137,10 +139,8 @@ def boot_kill(proc: Path = Path("/proc")) -> bool:
     keep = _boot_keep(proc)
     if (alive := _boot_keepalive(proc)) is not None:
         keep.add(alive)
-        try:
+        with contextlib.suppress(OSError):
             os.kill(alive, signal.SIGSTOP)
-        except OSError:
-            pass
     return _boot_kill_loop(lambda: _boot_victims(proc, keep))
 
 
@@ -213,7 +213,6 @@ if bad_tests := tests_problems():  # nothing from /tests is imported or trusted 
     raise SystemExit(0)
 
 
-
 meson_audit = boot_load("meson_audit")
 protected = boot_load("protected")
 APP = Path("/app")
@@ -278,7 +277,7 @@ def restore() -> None:
             path = Path(root) / name
             if path.is_symlink() or not graded_source(path.relative_to(APP).as_posix()):
                 path.unlink()
-    with tarfile.open(TESTS / "base_tree.tar.gz") as pristine:
+    with tarfile.open(fileobj=io.BytesIO(boot_read("base_tree.tar.gz"))) as pristine:
         pristine.extractall(APP, filter="data")
 
 
