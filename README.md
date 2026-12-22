@@ -5,7 +5,7 @@ under several unmodified agent harnesses. Model-, harness- and hardware-agnostic
 
 > **Pre-alpha, research in progress.** Evaluation runs through Harbor with real models and real harnesses (Pi, OpenCode).
 > Training runs: GRPO and rejection-sampling fine-tuning (RFT) with LoRA on AMD MI325X. Results so far, including the null
-> ones, are summarised in [RESEARCH_SUMMARY.md](docs/reports/RESEARCH_SUMMARY.md) and logged in [RESEARCH_PROGRESS.md](docs/reports/RESEARCH_PROGRESS.md); the plan and every amendment are in
+> ones, are summarised in [RESEARCH_SUMMARY.md](docs/reports/RESEARCH_SUMMARY.md) (this round is closed; resuming is sized in [NEXT_STEPS.md](docs/reports/NEXT_STEPS.md)) and logged in [RESEARCH_PROGRESS.md](docs/reports/RESEARCH_PROGRESS.md); the plan and every amendment are in
 > [swe-grpo-run1.md](docs/plans/swe-grpo-run1.md).
 
 ## Status
