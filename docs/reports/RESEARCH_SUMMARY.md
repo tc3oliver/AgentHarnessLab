@@ -1,4 +1,6 @@
-# Research summary (2026-12-21)
+# Research summary (2026-12-22)
+
+**Status: closed for this round on 2026-12-22 (owner decision).** No further GPU runs are planned under the current cap. The open readings below stay open; [NEXT_STEPS.md](NEXT_STEPS.md) gives the sizes and costs for resuming.
 
 A short, plain account of what the project has and has not shown so far. It summarises
 [RESEARCH_PROGRESS.md](RESEARCH_PROGRESS.md) (the dated log with run directories and commits) and
@@ -38,4 +40,4 @@ the log is right. Readings follow the rules written before the run (paired boots
 2. A second Pi repository family with a harder base rate (stratum B is easy for the base model, about 64% solved).
 3. More repeat runs of the same arm: one repeat now exists (Amendment 25), and its differences from the first run mix day, engine setup and load with sampling noise, so a clean noise estimate still needs same-setting repeats.
 
-Most of these need more GPU hours than remain (cap 200; about 198 used counting working time, about 218 counting engine uptime, because engines sat idle for about 10 h after the last run, which the owner has not yet ruled on) and a new amendment.
+Most of these need more GPU hours than remain (cap 200; about 198 used counting working time, about 218 counting engine uptime, because engines sat idle for about 10 h after the last run; the counting rule was not ruled on, and the round was closed instead) and a new amendment. Sizes and costs are in [NEXT_STEPS.md](NEXT_STEPS.md).
