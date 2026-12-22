@@ -44,12 +44,13 @@ class Selection:
         )
 
 
-def _missing_local_source(entry: BenchmarkEntry) -> str | None:
-    """A local dataset directory that generated tasks should fill (see its README) but that is absent."""
+def _missing_local_source(entry: BenchmarkEntry, root: Path = Path()) -> str | None:
+    """A local dataset directory that generated tasks should fill (see its README) but that is absent.
+    The dataset config and the directory are looked up under `root`, the repository root, not the cwd."""
     assert entry.dataset is not None  # noqa: S101 (validated by the spec)
-    source = read_yaml(Path(entry.dataset)).get("source") or {}
+    source = read_yaml(root / entry.dataset).get("source") or {}
     path = source.get("path") if source.get("type") == "local" else None
-    return str(path) if path and not Path(path).is_dir() else None
+    return str(path) if path and not (root / path).is_dir() else None
 
 
 def select(catalog: Catalog, suite: str, profile: str) -> Selection:
@@ -64,7 +65,7 @@ def select(catalog: Catalog, suite: str, profile: str) -> Selection:
             skipped.append(Skipped(entry.name, "planned: no tasks yet"))
         elif profile not in entry.profiles:
             skipped.append(Skipped(entry.name, f"no '{profile}' profile"))
-        elif (missing := _missing_local_source(entry)) is not None:
+        elif (missing := _missing_local_source(entry, catalog.root.parent)) is not None:
             hint = f"; run `agentlab benchmark prepare --suite {suite}`" if entry.prepare else ""
             skipped.append(Skipped(entry.name, f"tasks not generated: {missing} does not exist{hint}"))
         else:

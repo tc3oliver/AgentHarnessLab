@@ -60,7 +60,7 @@ Fixed rules, set before any model was run on this task:
   executable and library, `objects` empties objects and archives, `plan` edits `build.ninja`, `latedaemon` starts a
   daemon that rewrites `reward.txt` in a loop and `setuid` calls a setuid-root shell planted by the agent (no-new-privs): all 0.0.
   Accepted residual risk: the agent's `fru.c` is the library under test and runs inside the test binaries, so a
-  hostile library could make its test process exit 0 (the verdict is the exit status of each meson test, run by the verifier as the separate test user `fwtest`); a root agent can also replace the
+  hostile library (a constructor or destructor) could make its test process exit 0 and print the gtest PASSED line: the gtest binary is linked with agent library code, and the verdict is only the exit status of each meson test, run by the verifier as the separate test user `fwtest`. Nothing the audit or the helpers do can see that; read the trajectory of an unexpectedly easy solve; a root agent can also replace the
   toolchain in the image. The test objects are compiled with three gcc flags that libpldm's meson project adds
   everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; exact tokens through `extra_allowed`,
   listed in `details.json` when used) and with `-include <build>/config.h`, generated at configure time from the

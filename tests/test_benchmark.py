@@ -122,8 +122,8 @@ def generated_tasks_present(monkeypatch: pytest.MonkeyPatch) -> None:
     entry keeps the real check, so a missing committed dataset still fails."""
     real = build_module._missing_local_source
 
-    def missing(entry: object) -> str | None:
-        path = real(entry)  # type: ignore[arg-type]
+    def missing(entry: object, root: Path = Path()) -> str | None:
+        path = real(entry, root)  # type: ignore[arg-type]
         return None if getattr(entry, "prepare", None) or (path and "/generated" in path) else path
 
     monkeypatch.setattr(build_module, "_missing_local_source", missing)
@@ -269,3 +269,31 @@ def test_dry_run_prints_the_plan_and_a_model_path_gives_a_valid_name() -> None:
     )  # fmt: skip
     assert result.exit_code == 0, result.output
     assert "pipeline-check v1, profile smoke: smoke-tasks" in result.output
+
+
+def test_missing_generated_tasks_are_looked_up_from_the_repository_root_not_the_cwd(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "configs/datasets").mkdir(parents=True)
+    (repo / "benchmarks/catalog").mkdir(parents=True)
+    (repo / "benchmarks/suites").mkdir(parents=True)
+    (repo / "benchmarks/domains.yaml").write_text(Path("benchmarks/domains.yaml").read_text())
+    (repo / "configs/datasets/gen.yaml").write_text(
+        "name: gen\nversion: '1'\nsource: {type: local, path: generated/tasks}\n"
+        "split: validation\nlicense: MIT\n"
+    )
+    (repo / "benchmarks/catalog/gen.yaml").write_text(
+        "name: gen\ntitle: g\ndomain: bmc\ncoverage: direct\nlevel: agent\n"
+        "status: available\nverification: v\ndataset: configs/datasets/gen.yaml\n"
+        "license: MIT\nprofiles: {quick: all}\n"
+    )
+    (repo / "benchmarks/suites/s.yaml").write_text("name: s\nversion: 1\ndescription: d\nmembers: [gen]\n")
+    catalog = Catalog(repo / "benchmarks")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "generated/tasks").mkdir(
+        parents=True
+    )  # a directory of the same name under the cwd must not count
+    monkeypatch.chdir(elsewhere)
+    with pytest.raises(ConfigError, match="tasks not generated"):
+        select(catalog, "s", "quick")
+    (repo / "generated/tasks").mkdir(parents=True)
+    assert [b.name for b in select(catalog, "s", "quick").included] == ["gen"]

@@ -353,8 +353,8 @@ def main() -> None:
         + "\n"
     )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
-    for name in ("protected.py", "meson_audit.py"):
-        shutil.copy(HERE.parents[1] / "tools" / name, out / "tests" / name)
+    for helper in ("protected.py", "meson_audit.py"):
+        shutil.copy(HERE.parents[1] / "tools" / helper, out / "tests" / helper)
     (out / "tests" / "test.sh").write_text(shared.TEST_SH.format(script="verify.py"))
     seal_tests(out / "tests", "verify.py")
     (out / "instruction.md").write_text(
