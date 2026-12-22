@@ -23,6 +23,6 @@ profiles:
   quick: [edk2__edk2-9bf69ed7, edk2__edk2-c76be9ac, edk2__edk2-2d7db606, edk2__edk2-ae61e336, edk2__edk2-ad45ea45, edk2__edk2-046b1471]
   full: all
 hashes:
-  smoke: sha256:ba4461766287664d079ce1b211ebed86e32be15402d902af5e67290ad9046e8c
-  quick: sha256:41d473b4dc4848749525150d364eddc28a92bdf16b5de7d604a75cfcee73bbbf
-  full: sha256:2cbb97355bdffbd04028dab6fbd209741cc9414df6aca7290a2c304c51ee90ba
+  smoke: sha256:78987420a5db81af0356c61042f0d8c519daa0cb154fb449e7c4f18f2c02b397
+  quick: sha256:2282e6ad8e4fabf30a2d662321270fdc748230dd203860cfb58efc94b4f5022c
+  full: sha256:9fe6bafd16578c91a6e9826ecca42e3bd6d8b9f43910ae735a3c76eca8099f1b
