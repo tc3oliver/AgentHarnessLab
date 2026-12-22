@@ -118,9 +118,15 @@ EXPECTED_EMPTY = {("pipeline-check", "quick"), ("pipeline-check", "full")}
 @pytest.fixture
 def generated_tasks_present(monkeypatch: pytest.MonkeyPatch) -> None:
     """Generated task dirs (gitignored) are absent on an unprepared checkout. Entries with `prepare` steps
-    count as generated; every other entry keeps the real check, so a missing committed dataset still fails."""
+    count as generated, and so does a missing directory under a `generated` folder (Web-Bench); every other
+    entry keeps the real check, so a missing committed dataset still fails."""
     real = build_module._missing_local_source
-    monkeypatch.setattr(build_module, "_missing_local_source", lambda e: None if e.prepare else real(e))
+
+    def missing(entry: object) -> str | None:
+        path = real(entry)  # type: ignore[arg-type]
+        return None if getattr(entry, "prepare", None) or (path and "/generated" in path) else path
+
+    monkeypatch.setattr(build_module, "_missing_local_source", missing)
 
 
 def test_every_suite_and_profile_builds_a_config(

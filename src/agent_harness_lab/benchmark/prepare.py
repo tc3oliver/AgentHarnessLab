@@ -35,7 +35,7 @@ def output_dir(entry: BenchmarkEntry, root: Path = Path()) -> Path:
     source = read_yaml(root / entry.dataset).get("source") or {}
     if source.get("type") != "local" or not source.get("path"):
         raise ConfigError(f"{entry.name}: prepare needs a dataset with a local source path")
-    return root / source["path"]
+    return root / str(source["path"])
 
 
 def clone_dir(cache: Path, repo: str) -> Path:
