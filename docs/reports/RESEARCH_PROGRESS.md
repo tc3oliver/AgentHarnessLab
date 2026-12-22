@@ -122,6 +122,10 @@ never committed.
 
 ## Log
 
+### 2026-12-22: round closed
+
+The owner closed this round. No GPU run is active and none is planned under the current cap (about 198 GPU-hours by working time, about 218 by engine uptime; the counting rule was not ruled on). All engines are stopped. Final readings are in [RESEARCH_SUMMARY.md](RESEARCH_SUMMARY.md); the planning numbers for resuming are in [NEXT_STEPS.md](NEXT_STEPS.md). Open: RQ2 rests on dask/dask only and was not replicated on stratum B; one-attempt OpenCode readings on 48 tasks are unstable.
+
 ### 2026-12-22: OpenCode repeat (Amendment 25): `q4-oc1` against Qwen4 base at the same time, exploratory harm shown, results unstable
 
 **Setup.** `q4-oc1` (the adapter trained on OpenCode data only) and Qwen4 base (the bare model) ran at the same time on the same two engines, on the same 48 frozen OpenCode tasks (task-list sha256 `afb556411019e55fd4914efd5402708f179aae26e2f5b2aebd3db741e42eea77`), one attempt each, 6 in flight per arm, the settings of Amendment 22 (c); the run completed (48 rows per arm, no stop file, no infra errors, no task dropped). The analysis script (`oc_analyze_rep.py`, sha1 `34705a2153618359bd1b15c0465f1eb66b8c75cf`) was fixed before the run.
