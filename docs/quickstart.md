@@ -10,6 +10,23 @@ uv run agentlab benchmark list                       # suites, benchmarks, profi
 uv run agentlab benchmark info --suite general-coding
 ```
 
+### Which suite
+
+| Suite | What it checks | First-time step |
+|---|---|---|
+| `general-coding` | SWE-bench Multilingual, devbench (Terminal-Bench is `terminal-bench-only`) | none |
+| `bmc` | BMC / embedded Linux repository tasks (25), plus a spec-driven task | `benchmark prepare --suite bmc` |
+| `bios` | EDK II, coreboot, U-Boot sandbox, Zephyr native_sim host tests | `benchmark prepare --suite bios` |
+| `frontend` | Web-Bench projects, browser end-to-end tests | `python benchmarks/frontend/tools/make_tasks.py --out benchmarks/frontend/generated/tasks` (no `prepare` step) |
+| `synthetic-firmware` | libpldm code removed from the real repository; never part of `firmware`, scored apart | `benchmark prepare --suite synthetic-firmware` |
+
+`prepare` clones the pinned sources and generates the tasks (they are gitignored; frontend has its own generator, see `benchmarks/frontend/README.md`), and a run refuses a task set
+whose hash differs from the catalog pin. Run it once per checkout: `uv run agentlab benchmark prepare --suite bmc`
+(add `--cache DIR` to reuse existing clones). The `firmware` suite is `bmc` and `bios` together; their scores stay
+separate per benchmark and there is no composite score. Firmware verifiers run as root in the container after the
+agent's phase and fail closed: a missing config, a changed protected file or a symlink gives 0.0 with a stage in
+`details.json`. Residual risk is listed in `benchmarks/firmware/README.md`.
+
 ## 2. Run
 
 ```bash
