@@ -122,6 +122,22 @@ never committed.
 
 ## Log
 
+### 2026-12-22: OpenCode repeat (Amendment 25): `q4-oc1` against Qwen4 base at the same time, harm shown
+
+**Setup.** `q4-oc1` (the adapter trained on OpenCode data only) and Qwen4 base (the bare model) ran at the same time on the same two engines, on the same 48 frozen OpenCode tasks (task-list sha256 `afb556411019e55fd4914efd5402708f179aae26e2f5b2aebd3db741e42eea77`), one attempt each, 6 in flight per arm, the settings of Amendment 22 (c); the run completed (48 rows per arm, no stop file, no infra errors, no task dropped). The analysis script (`oc_analyze_rep.py`, sha1 `34705a2153618359bd1b15c0465f1eb66b8c75cf`) was fixed before the run.
+
+| | Qwen4 base | `q4-oc1` | Difference [95% CI] | Better / worse / ties |
+|---|---|---|---|---|
+| Solved (48 tasks, paired, bootstrap 10,000) | 17 (35.4%) | 10 (20.8%) | **-14.6 pp [-27.1, -4.2]** | 1 / 8 / 39 |
+
+- By the pre-registered rule (upper bound below 0) this reads **harm shown**; sign test p = 0.039 (descriptive). Amendment 25 (c) applies: `q4-oc1` was picked as the best arm after the results were read, there is no multiplicity correction, and the 48 tasks have been read several times, so this is an exploratory reading of one arm.
+- Cost per solved task rose (tokens 3.38x [1.44, 9.32], tool calls 2.97x [1.41, 6.94]); the per-trial medians are similar, the rise comes from fewer solved tasks and more trials at the 1,800 s cap (10 against 4); all those trials made model calls until the cap.
+- **This conflicts with the earlier OpenCode line and both stay.** In Amendment 23's run `q4-oc1` solved 17/48 and read "no difference shown" against the earlier base run (not time-paired). Now it solves 10/48. Against its own earlier run 7 tasks flipped from solved to not solved and none the other way; base against its earlier run flipped 5 (3 up, 2 down). The earlier runs differ from this one in engine settings and load (rank-32 engines, two arms and 8 in flight for the base; three arms plus a Pi evaluation sharing the engines for `q4-oc1`), so these flips are not pure run-to-run noise, and with one repeat per arm they are a rough number only. What caused the drop is not determined.
+- **How to read it.** The time-paired repeat is the better-controlled comparison and reads harm; the earlier +2.1 pp line was not time-paired. The size of the swing in one adapter between two runs also shows that a one-attempt reading on 48 tasks is unstable, so every earlier OpenCode "no difference shown" should be read as "not resolvable at this size". It does not show that OpenCode-only training harms in general: one repository, one attempt per arm, a small training set, and the earlier run of the same adapter was not harmed.
+- Effect on RQ1: unchanged in kind (no adapter shown to help both harnesses), with one more reading against the OpenCode-only adapter. Amendment 25 (b)5: no earlier reading is replaced and the RQ2 summary stays.
+
+**Run record and GPU time.** Engines up 16:51:44Z; base ended 18:54Z, `q4-oc1` 19:15Z. The working window, smoke included, is 2.40 h on two GPUs = 4.8 GPU-hours (Amendment 25 estimated about 3.5), so about 198 in total against the cap of 200. The engines then stayed up, idle, until 05:00Z the next morning (about 9.7 h on two GPUs, about 19 GPU-hours of idle uptime, no compute used): the monitor that should have reported the end had a 30-minute limit and expired, and the end was not noticed because the wait condition watched for an analysis file instead of the run manifests. They were stopped by container name, the proxy and samplers by PID. The idle time is reported here and not counted as research cost; the lesson is to wait for both manifests and stop the engines in the same step. Report: `rl/qwen4/Q4RQ2-OPENCODE-REPEAT.md`.
+
 ### 2026-12-21: RQ2 on Qwen4: joint training better shown on Pi stratum A, not replicated on stratum B, no difference shown on OpenCode
 
 **Question (Amendment 23).** With OpenCode trajectories added, is one adapter trained on Pi and OpenCode data together (`q4-joint1`, rank 32) better than the weight merge of the Pi adapter and an OpenCode-only adapter (`q4-merge1`: `q4-rft1` and `q4-oc1`, 0.5 / 0.5, `cat`, rank 64)? A third adapter, `q4-oc1`, was trained on the OpenCode data alone.
