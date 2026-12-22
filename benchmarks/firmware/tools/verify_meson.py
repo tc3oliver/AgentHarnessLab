@@ -171,6 +171,38 @@ def boot_load(name: str) -> Any:
     return module
 
 
+def tests_problems() -> list[str]:
+    """Why /tests is not exactly the shipped files (empty: it is). Harbor merges its upload into /tests, so
+    the agent can leave things there: extra files (a json.py, a __pycache__, a .pth), links, FIFOs, sockets,
+    devices, extra or empty directories. Standard library only; nothing in /tests is trusted before this."""
+    import stat
+
+    problems: list[str] = []
+    seen = set()
+    wanted = {"/".join(rel.split("/")[:i]) for rel in MANIFEST for i in range(1, rel.count("/") + 1)}
+    walk = os.walk(TESTS, onerror=lambda exc: problems.append(f"cannot read {exc.filename}"))
+    for dirpath, dirnames, filenames in walk:
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                problems.append(f"{rel} is a symlink")
+            elif stat.S_ISDIR(mode):
+                if rel not in wanted:
+                    problems.append(f"{rel} is not a shipped directory")
+            elif not stat.S_ISREG(mode):
+                problems.append(f"{rel} is not a regular file")
+            elif rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
 if __name__ == "__main__":
     sys.excepthook = _boot_crash
     if not boot_kill():
@@ -179,27 +211,6 @@ if __name__ == "__main__":
 # --- boot:end
 meson_audit: Any = None  # shipped helpers, loaded by main() after /tests is checked
 protected: Any = None
-
-
-def tests_problems() -> list[str]:
-    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
-    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
-    problems = []
-    seen = set()
-    for dirpath, dirnames, filenames in os.walk(TESTS):
-        for name in [*dirnames, *filenames]:
-            path = Path(dirpath) / name
-            rel = path.relative_to(TESTS).as_posix()
-            if path.is_symlink():
-                problems.append(f"{rel} is a symlink")
-            elif path.is_file() and rel != EXPECTED_SELF:
-                seen.add(rel)
-                if rel not in MANIFEST:
-                    problems.append(f"{rel} is not a shipped file")
-                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
-                    problems.append(f"{rel} was changed")
-    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
-    return problems
 
 
 def gtest_xml_passed(report: str, case: str) -> bool:
@@ -286,8 +297,12 @@ def main() -> None:
     # agent's image), so test edits, committed or not, cannot survive. Other files are left as is.
     if problems := protected.restore_tree(app, config["test_paths"], boot_read("base_tests.tar.gz")):
         finish(0.0, "tampered", step="restore", error=f"cannot restore the tests safely: {problems}")
-    if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
-        finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
+    try:
+        patch_ok, patch_err = protected.apply_patch(app, boot_read("test.patch"))
+    except RuntimeError as exc:
+        finish(0.0, "env_error", error=f"cannot apply the test patch safely: {exc}")
+    if not patch_ok:
+        finish(0.0, "test_patch_conflict", error=patch_err)
 
     # Repo code runs during configure, build and test run (generators, custom targets, linked agent code).
     # The restored tests and the protected files must come out of every step exactly as they went in.
