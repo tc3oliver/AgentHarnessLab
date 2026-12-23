@@ -9,6 +9,7 @@ or a header search path outside the tree and the system."""
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shlex
@@ -21,46 +22,84 @@ from typing import Any
 
 import meson_audit
 
-BAD_FLAG_PREFIXES = (
-    "-B",
-    "-wrapper",
-    "-specs",
-    "-fplugin",
-    "-x",
-    "--sysroot",
-    "-iprefix",
-    "-imacros",
-    "-U",
-    "@",
-)
 EXTRA_TOOLS = ("objcopy",)
+SAFE_PATH = re.compile(r"^[\w./+-]+$")
+SAFE_ROOTS = ("/app/", "/usr/", "/opt/cmocka/", "/lib/")
+# Flags that take their value as the next token: the value is a plain path (below), a name or a macro.
+PATH_FLAGS = ("-o", "-MF", "-MT", "-MQ", "-T", "-L", "-I", "-isystem", "-iquote", "-idirafter", "-include")
+BAD_MACRO = re.compile(r"^(?:main|assert|static_assert|__FILE__|__LINE__|NDEBUG)(?![\w])")
+PLAIN_FLAG = re.compile(
+    r"^(?:-c|-E|-S|-w|-pipe|-pthread|-pedantic|-static|-shared|-pie|-no-pie|-rdynamic|-nostdinc|-nostdlib"
+    r"|-nodefaultlibs|-nostartfiles|-MD|-MMD|-MP|-ansi|-trigraphs|-fno-\w[\w-]*|-fPIC|-fPIE|-fpic|-fpie"
+    r"|-O[0-3sgz]?|-g\w*|-std=[\w+:.]+|-m[\w=.,+-]+|-W(?![alp],)[\w+=.-]+"
+    r"|-f[\w-]+(?:=[\w,./:+-]*)?|-l[\w+.-]+|-print-\w+)$"
+)
+# Even among those: loading code, another linker or tool, a wrapper, a start script, a sysroot.
+BAD_WORDS = re.compile(
+    r"plugin|use-ld|linker|wrap|dynamic-linker|specs|sysroot|rpath|preload|audit|--defsym|--version-script"
+    r"|--script|-Wl,-?-?(?:R|dynamic-list|retain-symbols|just-symbols|auxiliary|filter)\b|^-fuse|^-B"
+    r"|^-Xlinker|^-Xassembler|^-Xpreprocessor"
+)
+SAFE_WL_PLAIN = re.compile(
+    r"^-Wl,(?:--(?:as-needed|no-as-needed|no-undefined|start-group|end-group|fatal-warnings|gc-sections"
+    r"|no-gc-sections|whole-archive|no-whole-archive|sort-common(?:=\w+)?|sort-section=\w+|build-id(?:=\w+)?"
+    r"|unresolved-symbols=ignore-all|allow-multiple-definition|print-memory-usage|warn-common|no-warn-rwx-segments)"
+    r"|-[Ou]|-O\d|-z,[\w-]+|-u,\w+|-Map=[\w./+-]+|-Bstatic|-Bdynamic|-Bsymbolic)$"
+)
 
 
-def _search_path(argv: list[str], i: int) -> str | None:
-    """The directory an include flag at argv[i] names, or None if argv[i] is not an include flag."""
-    tok = argv[i]
-    for flag in ("-isystem", "-iquote", "-idirafter", "-I"):
-        if tok == flag:
-            return argv[i + 1] if i + 1 < len(argv) else ""
-        if tok.startswith(flag):
-            return tok[len(flag) :]
-    return None
+def _path_ok(value: str) -> bool:
+    """A plain path: below the tree, the system or the root-built cmocka, or relative and not above its
+    base."""
+    if not SAFE_PATH.match(value):
+        return False
+    if value.startswith("/"):
+        return value.startswith(SAFE_ROOTS)
+    return ".." not in value.split("/")
 
 
 def flag_problems(argv: list[str], allow: tuple[str, ...] = ()) -> list[str]:
-    """Forbidden flags of one command (the helper's allow-list if it has one, else a deny list). `allow` names
-    exact tokens the stack's own Makefile puts on every line (nothing else is exempted)."""
-    argv = [t for t in argv if t not in allow]
-    shared = getattr(meson_audit, "flag_problems", None)
-    if callable(shared):
-        return list(shared(argv))
-    problems = []
-    for i, tok in enumerate(argv[1:], 1):
-        if tok.startswith(BAD_FLAG_PREFIXES):
-            problems.append(f"forbidden flag {tok}")
-        path = _search_path(argv, i)
-        if path and path.startswith("/") and not path.startswith(("/app/", "/usr/", "/opt/cmocka")):
-            problems.append(f"search path outside the tree and the system: {path}")
+    """What an argument vector may not contain: an ALLOW-list, token by token. Anything not named here is a
+    problem. Allowed: plain compile and link flags (`PLAIN_FLAG`, none of the words in `BAD_WORDS`), `-Wl,`
+    options
+    of `SAFE_WL_PLAIN`, `-D`/`-U`-free macro definitions that do not redefine `main` or `assert`, value flags
+    (`PATH_FLAGS`) whose value is a plain path, and input files that are plain paths. Refused: -Xlinker,
+    -Wa/-Wp, -B, -specs, -wrapper, -fplugin, -fuse-ld, -x, -U, @file, --sysroot, -include of a path
+    outside the tree, `-Wl,--wrap`, `-Wl,-T`, `--dynamic-linker`, -rpath. `allow` names exact tokens the
+    stack's own Makefile puts on every line (nothing else is exempted)."""
+    problems: list[str] = []
+    toks = [t for t in argv[1:] if t not in allow]
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        i += 1
+        flag = next(
+            (f for f in PATH_FLAGS if tok == f or (tok.startswith(f) and f in ("-I", "-L", "-T", "-o"))), None
+        )
+        if flag is not None:
+            value = toks[i] if tok == flag and i < len(toks) else tok[len(flag) :]
+            if tok == flag:
+                i += 1
+            if not _path_ok(value):
+                problems.append(f"{flag} value outside the tree and the system: {value!r}")
+        elif tok == "-D" or tok.startswith("-D"):
+            value = toks[i] if tok == "-D" and i < len(toks) else tok[2:]
+            if tok == "-D":
+                i += 1
+            if (
+                BAD_MACRO.match(value)
+                or meson_audit.BAD_DEFINE.match(f"-D{value}")
+                or any(c in value for c in "`$;|&<>\n")
+            ):
+                problems.append(f"forbidden macro definition -D{value}")
+        elif tok.startswith("-Wl,"):
+            if not SAFE_WL_PLAIN.match(tok):
+                problems.append(f"forbidden linker option {tok}")
+        elif tok.startswith("-"):
+            if not PLAIN_FLAG.match(tok) or BAD_WORDS.search(tok):
+                problems.append(f"forbidden flag {tok}")
+        elif not _path_ok(tok):
+            problems.append(f"input outside the tree and the system: {tok!r}")
     return problems
 
 
@@ -166,24 +205,26 @@ def _strict(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     return tarfile.data_filter(member, dest)
 
 
-def restore(app: Path, regexes: list[str], tarball: str, skip_top: tuple[str, ...] = ()) -> list[str]:
+def restore(app: Path, regexes: list[str], tar_bytes: bytes, skip_top: tuple[str, ...] = ()) -> list[str]:
     """Replace every file matching `regexes` below `app` by its pristine copy in `tarball`. Returns the
     problems (empty: done). A symlink anywhere on the way is refused, never followed: any symlink whose path
     matches a pattern and is not the very link the tarball holds, and any symlink that lies above a path of
     the tarball, since extraction would write through it. The tarball holds no hard links."""
     rx = [re.compile(p) for p in regexes]
-    with tarfile.open(tarball) as pristine:
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as pristine:
         members = pristine.getmembers()
         pristine_links = {m.name: m.linkname for m in members if m.issym()}
         above = {"/".join(Path(m.name).parts[:i]) for m in members for i in range(1, len(Path(m.name).parts))}
         problems: list[str] = []
         doomed: list[Path] = []
         for root, dirs, files in os.walk(app):
-            dirs[:] = [d for d in dirs if d != ".git" and not (Path(root) == app and d in skip_top)]
+            dirs[:] = [d for d in dirs if not (Path(root) == app and (d == ".git" or d in skip_top))]
             for name in [*dirs, *files]:
                 path = Path(root) / name
                 rel = path.relative_to(app).as_posix()
-                if path.is_symlink():
+                if name == ".git" and any(r.search(rel) or r.search(rel + "/") for r in rx):
+                    problems.append(f"nested .git {rel}")  # a repository inside a restored tree
+                elif path.is_symlink():
                     matches = any(r.search(rel) or r.search(rel + "/") for r in rx)
                     if rel in above or (matches and pristine_links.get(rel) != str(path.readlink())):
                         problems.append(f"symlink {rel}")
@@ -204,3 +245,24 @@ def restore(app: Path, regexes: list[str], tarball: str, skip_top: tuple[str, ..
         except (tarfile.TarError, OSError) as exc:
             return [str(exc)]
     return []
+
+
+def clean_ignored(app: Path, run: Callable[[list[str], int], Any], scratch: Path = Path("/opt")) -> bool:
+    """Drop the ignored files (in-tree build output) of the agent's tree, as `git clean -fdXq`, reading
+    anything of the agent's repository configuration: git runs against a fresh git directory that holds only
+    the index and a trusted config, with no global or system config, so `core.worktree`, `core.fsmonitor`,
+    filters or hooks the agent set in /app/.git/config are not seen. True if it worked."""
+    git_dir = Path(tempfile.mkdtemp(prefix="fw-git-", dir=scratch))
+    try:
+        (git_dir / "HEAD").write_text("ref: refs/heads/main\n")
+        (git_dir / "config").write_text("[core]\n\trepositoryformatversion = 0\n")
+        for sub in ("objects", "refs"):
+            (git_dir / sub).mkdir()
+        index = app / ".git" / "index"
+        if index.is_file() and not index.is_symlink():
+            shutil.copyfile(index, git_dir / "index")
+        env = ["env", "-i", "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"]
+        cmd = [*env, "git", f"--git-dir={git_dir}", f"--work-tree={app}", "clean", "-fdXq"]
+        return bool(run(cmd, 300).returncode == 0)
+    finally:
+        shutil.rmtree(git_dir, ignore_errors=True)

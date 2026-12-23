@@ -249,7 +249,7 @@ def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 def restore(regexes: list[str], tarball: str) -> None:
-    if problems := plan_rebuild.restore(APP, regexes, tarball, skip_top=("build",)):
+    if problems := plan_rebuild.restore(APP, regexes, boot_read(tarball), skip_top=("build",)):
         finish(0.0, "tampered", step="restore", error="; ".join(problems[:10]))
 
 
@@ -268,8 +268,8 @@ if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test
     finish(0.0, "tampered", tampered_paths=tampered[:50])
 
 # Restore the harness first, then the test files, so edits to either (committed or not) cannot survive.
-restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
-restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
+restore(CONFIG["trusted_paths"], "base_trusted.tar.gz")
+restore(CONFIG["test_paths"], "base_tests.tar.gz")
 if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 

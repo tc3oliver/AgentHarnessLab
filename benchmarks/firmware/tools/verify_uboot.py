@@ -249,7 +249,7 @@ def run_build(cmd: str | list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 def restore(regexes: list[str], tarball: str) -> None:
-    if problems := plan_rebuild.restore(APP, regexes, tarball, skip_top=()):
+    if problems := plan_rebuild.restore(APP, regexes, boot_read(tarball), skip_top=()):
         finish(0.0, "tampered", step="restore", error="; ".join(problems[:10]))
 
 
@@ -265,17 +265,13 @@ if "protected" not in CONFIG:  # a missing section must not mean "nothing is pro
     finish(0.0, "config_error", error="config.json has no protected section")
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
 # In-tree build output of an honest agent (ignored files) is dropped: the verifier builds out of tree.
-clean = [
-    "env", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false",
-    "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", "clean", "-fdXq",
-]  # fmt: skip
-if run(clean, 300).returncode != 0:
+if not plan_rebuild.clean_ignored(APP, run):
     finish(0.0, "env_error", error="cannot clean ignored files")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
     finish(0.0, "tampered", tampered_paths=tampered[:50])
 
-restore(CONFIG["trusted_paths"], "/tests/base_trusted.tar.gz")
-restore(CONFIG["test_paths"], "/tests/base_tests.tar.gz")
+restore(CONFIG["trusted_paths"], "base_trusted.tar.gz")
+restore(CONFIG["test_paths"], "base_tests.tar.gz")
 if (r := run(["git", "apply", "/tests/test.patch"], 120)).returncode != 0:
     finish(0.0, "test_patch_conflict", error=r.stderr[-800:])
 
