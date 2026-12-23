@@ -14,6 +14,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -354,20 +355,26 @@ DTB_FLAGS = ("-x", "assembler-with-cpp")  # the preprocessor line of a device tr
 def dtb_chain(line: str) -> dict[str, object] | None:
     """The log line of a test device tree source (`dts` or `dtso` to `dtb`): preprocess and dtc arguments.
     The blob is rebuilt with the system dtc (the vendored one is built from the agent tree)."""
-    cpp = re.search(r"(?:cc|gcc) -E @[^;]*?(?= ;)", line)
+    cpp = re.search(r"(?:cc|gcc) -E [^;]*?(?= ;)", line)
     dtc = re.search(r"\./scripts/dtc/dtc [^;]*?(?= \|\| \(echo| ;)", line)
     if cpp is None or dtc is None:
         return None
     cpp_toks, dtc_toks = shlex.split(cpp.group()), shlex.split(dtc.group())
-    cat = re.search(r"\(cat (/app/test/\S+) > (test/\S+)\)", line)  # `dts`: the source plus an include line
+    cat = re.search(
+        r"\(cat ((?:/app|\.\.)/test/\S+) > (test/\S+)\)", line
+    )  # `dts`: the source plus an include line
     if any(meson_audit.SHELL_CHARS.search(t) for t in [*cpp_toks, *dtc_toks]) or "-o" not in dtc_toks:
         return None
+    if "-o" not in cpp_toks or tuple(cpp_toks[cpp_toks.index("-o") - 2 : cpp_toks.index("-o")]) != DTB_FLAGS:
+        return None
+    from_file = cpp_toks[2].startswith("@")  # older trees pass the flags in a file, newer ones inline
     return {
         "out": dtc_toks[dtc_toks.index("-o") + 1],
-        "flags": cpp_toks[2][1:],
+        "flags": cpp_toks[2][1:] if from_file else None,
+        "inline": [] if from_file else cpp_toks[2 : cpp_toks.index("-o") - 2],
         "cpp_out": cpp_toks[cpp_toks.index("-o") + 1],
         "cpp_in": cpp_toks[-1],
-        "cat": cat.groups() if cat else None,
+        "cat": (cat.group(1).replace("../", "/app/", 1), cat.group(2)) if cat else None,
         "dtc": dtc_toks[1:],
     }
 
@@ -429,7 +436,11 @@ def rebuild_tests() -> None:
         if out in dtbs:
             chain = dtbs[out]
             try:
-                flags = shlex.split((build / str(chain["flags"])).read_text())
+                flags = (
+                    shlex.split((build / str(chain["flags"])).read_text())
+                    if chain["flags"]
+                    else list(chain["inline"])  # type: ignore[call-overload]
+                )
             except OSError:
                 finish(0.0, "tampered", step="rebuild", error=f"no preprocess flags for {out}")
             pre = plan_rebuild.checked_argv(
@@ -472,6 +483,12 @@ def rebuild_tests() -> None:
     )
     if extra:  # every object below test/ is built from a test source and must be rebuilt, not just sealed
         finish(0.0, "tampered", step="rebuild", error=f"objects with no compile line in the log: {extra[:5]}")
+    archive = next((t for t in links[0] if re.fullmatch(r"test/built-in\.[ao]", t)), None)
+    if archive is None:
+        finish(0.0, "tampered", step="rebuild", error="the link line has no archive of the test objects")
+    listing = run_build(f"cd /app/build && gcc-ar t {archive}", 120)
+    if missing := sorted(set(compiles) - {os.path.normpath(n) for n in listing.stdout.split()}):
+        finish(0.0, "tampered", step="rebuild", error=f"test objects not in {archive}: {missing[:5]}")
     details["rebuilt"] = {"objects": len(compiles), "device_trees": len(dtbs)}
     try:
         for out in compiles:
@@ -514,12 +531,36 @@ except OSError as exc:
 if bad := meson_audit.library_problems(str(binary), APP, set(), run_build)[0]:
     finish(0.0, "tampered", step="test run", error=f"the executable's libraries: {bad[:3]}")
 
+
+def test_dir() -> str:
+    """A working directory the test user can write: some tests create files (spi.bin) next to the source
+    files others read. The entries of the read-only tree are links in it."""
+    work = Path(tempfile.mkdtemp(prefix="fw-cwd-", dir="/opt"))
+    for entry in APP.iterdir():
+        if entry.name != ".git":
+            (work / entry.name).symlink_to(entry)
+    work.chmod(0o755)
+    os.chown(work, protected.TEST_ID, protected.TEST_ID)
+    return str(work)
+
+
+def counted_failures(status: int, output: str) -> bool:
+    """`ut` exits non-zero when a test failed (the value differs between versions); some tests need files or
+    devices no container has. That exit is accepted only if it is a normal one (no signal, no timeout), the
+    summary was printed and it counts exactly the failures reported by name."""
+    named = sum(int(n) for n in re.findall(r"^Test '\S+' failed (\d+) times", output, re.M))
+    totals = re.findall(r"^Tests run: .*failures: (\d+)\s*$", output, re.M)
+    return 0 < status < 124 and len(totals) == 1 and named > 0 and int(totals[0]) == named
+
+
 results: dict[str, str] = {}
 for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
     if binary.is_symlink() or protected.blob_sha(binary) != sealed:
         results[f"{command}::<binary changed>"] = "FAIL"  # swapped by an earlier test run
         continue
-    status, capture = plan_rebuild.run_capture([str(binary), "-T", "-c", f"ut {command}"], 900)
+    status, capture = plan_rebuild.run_capture(
+        [str(binary), "-T", "-c", f"ut {command}"], 900, cwd=test_dir()
+    )
     output = plan_rebuild.slurp(capture, "stdout")
     plan_rebuild.drop(capture)
     if status != 0:
@@ -540,7 +581,7 @@ for command in CONFIG.get("ut_commands", []):  # e.g. "lib" runs `ut lib`
             current = None
     if current is not None:  # crashed or timed out while running this test
         results[f"{command}::{current}"] = "FAIL"
-    if status != 0:  # `ut` exits 0 only when every test of the suite passed
+    if status != 0 and not counted_failures(status, output.replace("\r", "")):  # crashed, killed or cut off
         results.update({k: "FAIL" for k in results if k not in before_run or before_run[k] != "FAIL"})
 integrity("test run")
 details["suites"] = dict(sorted(results.items()))

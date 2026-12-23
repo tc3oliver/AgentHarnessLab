@@ -377,33 +377,38 @@ def rebuild_tests() -> None:
             links[out] = toks
         elif out.startswith("build/tests/tests/") and out.endswith(".o.orig"):
             compiles[out.removesuffix(".orig")] = toks
+        elif out.startswith("build/tests/tests/") and out.endswith(".o"):
+            compiles[out] = toks  # a host-tool test (`-syssrcs`): compiled without the objcopy step
     if set(links) != {p.relative_to(APP).as_posix() for p in (APP / "build/tests/tests").rglob("run")}:
         finish(0.0, "tampered", step="rebuild", error="the test executables differ from the plan")
     compile_groups, link_groups, seal, rebuilt = [], [], {}, []
     for out, toks in links.items():
         objs = [t for t in toks if t.endswith(".o") and not t.startswith("-")]
+        n_rebuilt = len(rebuilt)
         for obj in objs:
             src = compiles.get(obj)
             if src is not None and meson_audit.is_test_path(
                 meson_audit.relpath(source_of(src), APP), test_re
             ):
-                argvs = [
-                    plan_rebuild.checked_argv(src),
-                    plan_rebuild.checked_argv(["objcopy", obj + ".orig", obj]),
-                ]
+                argvs = [plan_rebuild.checked_argv(src)]
+                if src[src.index("-o") + 1] != obj:
+                    argvs.append(plan_rebuild.checked_argv(["objcopy", obj + ".orig", obj]))
                 if None in argvs:
                     finish(0.0, "tampered", step="rebuild", error=f"unsafe command for {obj}")
                 compile_groups.append(argvs)
                 rebuilt.append(obj)
             elif obj.startswith("build/tests/tests/"):
                 seal[obj] = protected.blob_sha(APP / obj)
+        if len(rebuilt) == n_rebuilt:  # e.g. a replaced link rule that leaves the hidden test out
+            finish(0.0, "tampered", step="rebuild", error=f"no test object in the link of {out}")
         link = [re.sub(r"(/app/)?build/tests/util/cmocka/src", f"{CMOCKA}/src", t) for t in toks]
         argv = plan_rebuild.checked_argv(link)
         if argv is None:
             finish(0.0, "tampered", step="rebuild", error=f"unsafe link command for {out}")
         link_groups.append([argv])
     try:
-        for path in [*links, *rebuilt, *(f"{o}.orig" for o in rebuilt)]:
+        intermediates = [f"{o}.orig" for o in rebuilt if (APP / f"{o}.orig").exists()]
+        for path in [*links, *rebuilt, *intermediates]:
             plan_rebuild.unlink_file(APP, path)
     except (plan_rebuild.UnsafePath, OSError) as exc:  # a path from the make plan, or a planted link
         finish(0.0, "tampered", step="rebuild", error=f"unsafe object path: {exc}")

@@ -77,7 +77,9 @@ and attributes overridden, so skip-worktree, assume-unchanged, clean filters and
 run anything. A protected path that was modified, added, deleted, replaced by a symlink (or under one) or
 given another mode, unless the gold patch itself modifies it, gives reward 0.0 with stage `tampered`;
 `details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
-under the test paths are restored and not compared. A `config.json` without the `protected` section gives
+under the test paths are restored and not compared. Every tree object read from `/app/.git` is hashed again. An
+ordinary build in `/app` is not tampering: the empty `subprojects/.wraplock` and meson build directories of another
+name are skipped, and `__pycache__` directories the image does not have are deleted before anything runs. A `config.json` without the `protected` section gives
 stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
 targets, agent code linked into a test), and could leave a daemon that restores a file, swaps a built binary
 or rewrites the reward later. The very first thing every verifier does, before it reads or trusts anything in `/tests`, is that kill, from a small stdlib-only boot block (`tools/boot_block.txt`, copied into each verifier by `tools/sync_boot.py` and checked by `tests/test_firmware_boot.py`): a root daemon left behind cannot outlive the first line, so an early exit (a planted file in `/tests`, an exception) cannot be overwritten with 1.0 afterwards. Every uncaught exception ends in 0.0 written after another kill, a kernel thread is recognized by `PF_KTHREAD` and never by an empty command line, and a zombie is skipped only if it has no other thread. The helpers are run from the very bytes that were hashed (`boot_load`: no import system, no `__pycache__`; the interpreter runs with `-B`), so a file swapped between the hash check and its use, or a forged `.pyc`, is never used. `/tests` must hold exactly the shipped regular files and directories (a link, FIFO, socket, device or an extra or empty directory is `tampered`). The hidden test patch is applied by `protected.apply_patch`, never by `git apply` run in `/app`: the agent owns `/app/.git/config`, `.git/info/attributes` and `.gitattributes`, so a plain `git apply` would run the agent's `filter.*.clean` command as root. The patch bytes are read once through `boot_read` and fed on stdin to git run against its own empty bare repository, with no global, system or attributes config, no template, no hooks, no lazy fetch, and everything is killed afterwards. The verifier then kills again
@@ -546,11 +548,13 @@ Before the build the verifier deletes every directory the protected check skips 
 `twister-out*`), so none of them can hold a hook; `make_edk2_task.py` refuses a task whose upstream tree tracks a
 path under such a name.
 
+"Makefiles" means every name GNU make reads (`GNUmakefile`, `makefile`, `Makefile`), at any depth.
+
 | Stack | Protected regexes (besides the stack's trusted and test paths, which are restored) | Writable by the build user |
 |---|---|---|
 | EDK II | `edksetup.sh`, `*.dsc`, `*.dec`, `*.fdf`, `*.mk`, Makefiles, `.pytool/`, `*.ci.yaml` | `Build/`, `Conf/.cache`, `Conf/BuildEnv.sh`, `Conf/.AutoGenIdFile.txt` |
-| coreboot | Makefiles, `*.mk`, `site-local/`, source files under `util/testing/` and `util/crossgcc/`, Kconfig, `configs/` | `build/` |
-| U-Boot | Makefiles, `*.mk`, source files under `scripts/` and `arch/sandbox/`, Kconfig, `configs/` | `build/` (out-of-tree, `make O=/app/build`) |
+| coreboot | Makefiles, `*.mk`, `site-local/`, `util/`, `*.sh`/`*.py`/`*.pl`/`*.awk`, Kconfig, `configs/` | `build/` |
+| U-Boot | Makefiles, `*.mk`, `scripts/`, the Python tools under `tools/` (binman, dtoc, ...), `*.sh`/`*.py`/`*.pl`/`*.awk`, source files under `arch/sandbox/`, Kconfig, `configs/` | `build/` (out-of-tree, `make O=/app/build`) |
 | Zephyr | `CMakeLists.txt`, `*.cmake`, `cmake/`, `share/`, Kconfig, `*defconfig*`, `west.yml`, `module.yml`, source files under `boards/native/`, `soc/native/`, `arch/posix/`, `drivers/console/`, `lib/os/printk*` | `build/` (twister `--outdir`), `.cache/` |
 
 Stack details. EDK II: the verifier, as root, builds `BaseTools/Source/C` from the restored BaseTools with a
@@ -562,11 +566,10 @@ builds and runs each test in one process, so the executables cannot be fixed bet
 followed by `--test-only` does not produce `zephyr.exe`); afterwards every `zephyr.exe` must still be an ELF file.
 coreboot and U-Boot record the sha of the test executable right after the build and check it before every run.
 
-Narrow spots, deliberate: `scripts/` and `arch/sandbox/` in U-Boot and the Zephyr native-board directories are
-protected only for source-like files, because the helper refuses a tracked symlinked directory under a protected
-pattern (`arch/sandbox/dts/include/dt-bindings`); a host tool built from such a directory runs as `fwbuild` and can
-no longer write tests, `/tests` or `/logs`. Build-time scripts that are not protected (coreboot
-`util/genbuild_h/genbuild_h.sh`, U-Boot `tools/binman/binman`) run as `fwbuild` and get "Permission denied" on the
-tests (live attacks in `tools/attacks/`; the result is reward 0.0 at stage `graded`, tests unchanged). EDK II
+Narrow spots, deliberate: `arch/sandbox/` in U-Boot and the Zephyr native-board directories are protected only for
+source-like files, because the helper refuses a tracked symlinked directory under a protected pattern
+(`arch/sandbox/dts/include/dt-bindings`). A U-Boot host tool compiled from agent sources (`lib/`, `tools/*.c`) runs as
+`fwbuild` during the build and cannot write tests, `/tests` or `/logs`; the test objects are then rebuilt, and the
+link must contain them (coreboot: every test executable links a rebuilt test object). EDK II
 and Zephyr have no unprotected path that executes repository code during the build. Still open: a compiled
 executable that forges its own verdict (the build step's output) and root-phase tampering, as above.

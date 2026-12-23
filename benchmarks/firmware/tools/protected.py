@@ -19,11 +19,9 @@ symlinks, hashes the raw bytes itself and reads only object data from git, run w
 config disabled and the config keys that execute code overridden. Paths under the test paths (`exempt`)
 are restored by the verifier and are not compared.
 
-Residual risk: the agent is root in the same container. It could build a new root commit that reproduces
-every pinned blob and also holds its own extra protected file, and point BASE_REF_FILE at it (a commit that
-misses a pinned blob is refused), or
-replace tools the verifier runs. That is a deliberate attack on the grader and is left to the
-trajectory audit.
+Every tree object is hashed again, so an object the agent overwrote in /app/.git is refused. An ordinary build
+is not tampering: the empty meson lock file and build directories of another name are skipped, and
+`__pycache__` directories the image does not have are deleted.
 """
 
 from __future__ import annotations
@@ -33,6 +31,7 @@ import io
 import os
 import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -62,7 +61,7 @@ MESON_PATTERNS = [
     r"(^|/)subprojects/",
     r"\.wrap$",
     r"(^|/)(native|cross)[^/]*\.(ini|txt)$",
-    r"(^|/)Makefile[^/]*$",
+    r"(^|/)([Mm]akefile|GNUmakefile)[^/]*$",
     r"\.mk$",
     r"(^|/)(CMakeLists\.txt|conftest\.py|\.gitmodules)$",
     r"(^|/)cmake/",
@@ -81,6 +80,9 @@ GIT_FLAGS = [
     "protocol.allow=never",  # a lazy fetch of a missing object must not start a transport
 ]
 SYMLINK_MODE = "120000"
+GITLINK_MODE = "160000"
+# `meson setup` leaves this empty file, and the tasks tell the agent to build
+MESON_LOCK = "subprojects/.wraplock"
 
 
 def gold_files(gold_patch: str) -> list[str]:
@@ -91,8 +93,8 @@ def gold_files(gold_patch: str) -> list[str]:
     return sorted(names)
 
 
-def _git(git_dir: Path, *args: str) -> bytes:
-    env = {
+def _git_env(git_dir: Path) -> dict[str, str]:
+    return {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": "/nonexistent",
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -101,21 +103,67 @@ def _git(git_dir: Path, *args: str) -> bytes:
         "GIT_NO_REPLACE_OBJECTS": "1",
         "GIT_NO_LAZY_FETCH": "1",
     }
-    proc = subprocess.run(["git", *GIT_FLAGS, *args], env=env, capture_output=True, check=False)
+
+
+def _git(git_dir: Path, *args: str) -> bytes:
+    proc = subprocess.run(["git", *GIT_FLAGS, *args], env=_git_env(git_dir), capture_output=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"git {args[0]} failed: {proc.stderr.decode(errors='replace')[:200]}")
     return proc.stdout
 
 
+class _Objects:
+    """Objects of a repository read through `git cat-file --batch`. The agent owns /app/.git, and git does not
+    check the hash of every object it reads, so the id of each one is computed again here."""
+
+    def __init__(self, git_dir: Path) -> None:
+        self.proc = subprocess.Popen(
+            ["git", *GIT_FLAGS, "cat-file", "--batch"],
+            env=_git_env(git_dir),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def read(self, sha: str, kind: str) -> bytes:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(sha.encode() + b"\n")
+        self.proc.stdin.flush()
+        head = self.proc.stdout.readline().split()
+        if len(head) != 3 or head[1] != kind.encode():
+            raise RuntimeError(f"no {kind} {sha}")
+        data = self.proc.stdout.read(int(head[2]))
+        self.proc.stdout.read(1)
+        if hashlib.sha1(b"%s %d\0" % (head[1], len(data)) + data).hexdigest() != sha:  # noqa: S324
+            raise RuntimeError(f"the content of {kind} {sha} does not match its id")
+        return data
+
+    def close(self) -> None:
+        self.proc.kill()
+        self.proc.communicate()
+
+
 def ls_tree(git_dir: Path, ref: str) -> dict[str, list[str]]:
-    """{path: [mode, blob_sha]} of every file in the commit's tree."""
-    out = _git(git_dir, "ls-tree", "-r", "-z", "--full-tree", ref)
+    """{path: [mode, blob_sha]} of every file in the commit's tree (gitlinks included)."""
+    commit = _git(git_dir, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+    objects = _Objects(git_dir)
     files: dict[str, list[str]] = {}
-    for rec in out.split(b"\0"):
-        if rec:
-            meta, _, path = rec.partition(b"\t")
-            mode, _kind, sha = meta.decode().split()
-            files[path.decode(errors="surrogateescape")] = [mode, sha]
+    try:
+        first = objects.read(commit, "commit").split(b"\n", 1)[0].decode()
+        pending = [(b"", first.removeprefix("tree "))]
+        while pending:
+            prefix, tree = pending.pop()
+            data, pos = objects.read(tree, "tree"), 0
+            while pos < len(data):
+                end = data.index(b"\0", pos)
+                mode, name = data[pos:end].split(b" ", 1)
+                sha, pos = data[end + 1 : end + 21].hex(), end + 21
+                if mode == b"40000":
+                    pending.append((prefix + name + b"/", sha))
+                else:
+                    files[(prefix + name).decode(errors="surrogateescape")] = [mode.decode(), sha]
+    finally:
+        objects.close()
     return files
 
 
@@ -124,7 +172,11 @@ def compute(patterns: list[str], gold_patch: str, upstream_files: dict[str, list
     return {
         "patterns": patterns,
         "allowed": [f for f in gold_files(gold_patch) if any(r.search(f) for r in rx)],
-        "files": {p: v for p, v in sorted(upstream_files.items()) if any(r.search(p) for r in rx)},
+        "files": {  # a gitlink has no file in the image: it holds an empty directory or a fetched submodule
+            p: v
+            for p, v in sorted(upstream_files.items())
+            if v[0] != GITLINK_MODE and any(r.search(p) for r in rx)
+        },
     }
 
 
@@ -152,6 +204,18 @@ def _symlink_parent(app: Path, rel: str) -> bool:
     return any((app.joinpath(*parts[: i + 1])).is_symlink() for i in range(len(parts)))
 
 
+def drop_bytecode(app: Path, image: dict[str, list[str]]) -> None:
+    """Remove the `__pycache__` directories the image does not have. An ordinary build leaves them next to
+    protected generator scripts; they are deleted, not ignored, because python would run a forged one."""
+    kept = {p.rsplit("__pycache__/", 1)[0] for p in image if "__pycache__/" in p}
+    for root, dirs, _ in os.walk(app, followlinks=False):
+        path = Path(root) / "__pycache__"
+        if "__pycache__" in dirs and not path.is_symlink():
+            dirs.remove("__pycache__")
+            if f"{path.parent.relative_to(app).as_posix()}/".removeprefix("./") not in kept:
+                shutil.rmtree(path)
+
+
 def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pattern[str]]) -> list[str]:
     """Protected paths changed outside the allowed set; empty list if none. Fails closed on any git error."""
     rx = [re.compile(p) for p in protected["patterns"]]
@@ -161,6 +225,11 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
         return (
             any(r.search(rel) for r in rx) and rel not in allowed and not any(e.search(rel) for e in exempt)
         )
+
+    def meson_output(name: str) -> bool:
+        """A build directory of another name (`meson setup builddir`): new, top level, no build input."""
+        new = not any(p.startswith(name + "/") for p in image)
+        return new and not guarded(name + "/x") and (app / name / "meson-private").is_dir()
 
     git_dir = app / ".git"
     try:
@@ -178,12 +247,13 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
         return [f"<cannot compare with the image state: {exc}>"]
     expected.update(pinned)
 
+    drop_bytecode(app, image)
     bad: set[str] = set()
     seen: set[str] = set()
     for root, dirs, files in os.walk(app, followlinks=False):
         rel_root = Path(root).relative_to(app).as_posix()
         if rel_root == ".":
-            dirs[:] = [d for d in dirs if d not in SKIP_TOP]
+            dirs[:] = [d for d in dirs if d not in SKIP_TOP and not meson_output(d)]
             files = [f for f in files if f not in SKIP_TOP]
             rel_root = ""
         for name in [*files, *(d for d in dirs if (Path(root) / d).is_symlink())]:
@@ -196,6 +266,8 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
                 continue
             seen.add(rel)
             if not guarded(rel):
+                continue
+            if rel == MESON_LOCK and _mode(path) == "100644" and path.lstat().st_size == 0:
                 continue
             want = expected.get(rel)
             if want is None or [_mode(path), blob_sha(path)] != want:

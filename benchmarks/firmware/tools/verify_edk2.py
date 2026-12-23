@@ -383,13 +383,14 @@ TOOLS = {
     "gcc-ar": "/usr/bin/gcc-ar",
     "nasm": "/usr/bin/nasm",
 }
+UNDEFINED = ("-U_WIN32", "-UWIN32", "-U_WIN64", "-U_MSC_VER")  # OpensslLib.inf puts these on its lines
 PYTOOLS = {"Trim": "/app/BaseTools/Source/Python/Trim/Trim.py"}  # BaseTools Python tools (restored, trusted)
 PYENV = "export PYTHONPATH=/app/BaseTools/Source/Python PYTHONDONTWRITEBYTECODE=1 && "
 
 
 def expand_lists(tok: str) -> list[str]:
     """`@file` (a response file written by the generator) becomes its words; so does `,@file` inside -Wl,."""
-    if tok.startswith("@") and tok.endswith(".lst"):
+    if tok.startswith("@") and tok.endswith((".lst", "/cc_resp.txt")):
         return shlex.split(Path(tok[1:]).read_text())
     if ",@" in tok and tok.endswith((".lst", ",--end-group")):
         parts = []
@@ -429,7 +430,7 @@ def plan_argv(line: str) -> list[str] | None:
         ]
         problems = [f"unexpected argument {t!r}" for t in bad]
     else:
-        problems = plan_rebuild.flag_problems(probe)
+        problems = plan_rebuild.flag_problems(probe, UNDEFINED)
     if problems:
         print(f"refused {probe[0]}: {problems[:8]}", file=sys.stderr)  # for the verifier log
         return None

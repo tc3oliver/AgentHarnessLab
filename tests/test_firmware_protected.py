@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,48 @@ def test_untracked_ignored_deleted_and_image_added_paths_are_found(tmp_path):
         "subprojects/dep/meson.build",
         "subprojects/new.wrap",
     ]
+
+
+def test_the_build_the_task_asks_for_leaves_no_finding(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "subprojects/.wraplock").touch()  # `meson setup` creates it
+    (app / "builddir/meson-private").mkdir(parents=True)
+    (app / "builddir/meson-private/cross.ini").touch()
+    (app / "builddir/subprojects/dep").mkdir(parents=True)
+    (app / "builddir/subprojects/dep/x.o").touch()
+    assert check(app, base, cfg) == []
+
+
+def test_bytecode_of_a_build_is_deleted_not_trusted(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    cache = app / "subprojects/dep/__pycache__"
+    cache.mkdir()
+    (cache / "gen.cpython-314.pyc").write_bytes(b"forged")
+    assert check(app, base, cfg) == []
+    assert not cache.exists()
+
+
+def test_the_build_exceptions_do_not_cover_build_inputs(tmp_path):
+    app, base, cfg = make_image(tmp_path)
+    (app / "subprojects/.wraplock").write_text("x")
+    (app / "subprojects/meson-private").mkdir()
+    (app / "src/meson-private").mkdir()
+    (app / "src/Makefile").touch()  # `src` is a directory of the image, not a build directory
+    assert check(app, base, cfg) == ["src/Makefile", "subprojects/.wraplock"]
+
+
+def test_a_forged_tree_object_is_refused(tmp_path):
+    """git lists a subtree without checking its hash, so an overwritten object could hide a new file."""
+    app, base, cfg = make_image(tmp_path)
+    (app / IMAGE_ONLY).write_text("tampered\n")
+    name = Path(IMAGE_ONLY)
+    blob = git(app, "hash-object", "-w", IMAGE_ONLY).stdout.strip()
+    tree = git(app, "rev-parse", f"{base}:{name.parent}").stdout.strip()
+    body = f"100644 {name.name}\0".encode() + bytes.fromhex(blob)
+    victim = app / ".git/objects" / tree[:2] / tree[2:]
+    victim.chmod(0o644)
+    victim.write_bytes(zlib.compress(b"tree %d\0" % len(body) + body))
+    assert "does not match its id" in check(app, base, cfg)[0]
 
 
 def test_mode_change_is_found(tmp_path):

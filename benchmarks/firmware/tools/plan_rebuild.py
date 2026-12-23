@@ -44,7 +44,7 @@ BAD_WORDS = re.compile(
     r"|^-Xlinker|^-Xassembler|^-Xpreprocessor"
 )
 SAFE_WL_PLAIN = re.compile(
-    r"^-Wl,(?:-rpath,/opt/cmocka/src|-T,tests/[\w./+-]+\.ld|--(?:enable-new-dtags|disable-new-dtags|as-needed|no-as-needed|no-undefined|start-group|end-group|fatal-warnings|gc-sections"
+    r"^-Wl,(?:-rpath[,=]/opt/cmocka/src|-T,tests/[\w./+-]+\.ld|--(?:enable-new-dtags|disable-new-dtags|as-needed|no-as-needed|no-undefined|start-group|end-group|fatal-warnings|gc-sections"
     r"|no-gc-sections|whole-archive|no-whole-archive|sort-common(?:=\w+)?|sort-section=\w+|build-id(?:=\w+)?"
     r"|unresolved-symbols=ignore-all|allow-multiple-definition|print-memory-usage|warn-common|no-warn-rwx-segments)"
     r"|-[Ou]|-O\d|-z,[\w-]+|-u,\w+|-Map=[\w./+-]+|-Bstatic|-Bdynamic|-Bsymbolic)$"
@@ -179,13 +179,14 @@ def run_argvs(
     tail of the error output."""
     if not groups:
         return None
-    script = "\n".join(" && ".join(render(a) for a in g) for g in groups) + "\n"
-    plan = Path(tempfile.mkstemp(prefix="fw-plan-", dir="/opt")[1])  # root-owned, read by the build user
-    plan.write_text(script)
-    plan.chmod(0o644)
-    cmd = f"cd {cwd} && {env}xargs -d '\\n' -P {jobs} -I{{}} sh -c '{{}}' < {plan}"
+    plan = Path(tempfile.mkdtemp(prefix="fw-plan-", dir="/opt"))  # root-owned, read by the build user
+    for i, group in enumerate(groups):  # one file per group: an expanded line can exceed the limit of xargs
+        (plan / f"{i}.sh").write_text(" && ".join(render(a) for a in group) + "\n")
+        (plan / f"{i}.sh").chmod(0o644)
+    plan.chmod(0o755)
+    cmd = f"cd {cwd} && {env}seq 0 {len(groups) - 1} | xargs -P {jobs} -I{{}} sh {plan}/{{}}.sh"
     done = run_user(cmd, timeout)
-    plan.unlink(missing_ok=True)
+    shutil.rmtree(plan, ignore_errors=True)
     return None if done.returncode == 0 else (done.stdout + done.stderr)[-800:]
 
 

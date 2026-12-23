@@ -90,29 +90,31 @@ def split_patches(clone: Path, base: str, gold: str, test_re: list[str]) -> tupl
 # Build and test infrastructure the agent must not rewrite: changes here outside the gold patch score 0.0. Restored
 # trusted and test paths are covered by their own restore. Directories a local build writes to are skipped
 # (the verifier deletes them before building).
-_OUT = r"^(?!(build|Build|twister-out)[^/]*/)"
-_SRC = r"[^/]*\.(c|h|S|cpp|py|sh|mk|cmake|lds|dts|dtsi|yml|yaml|txt|inc|dsc|dec|fdf)$|(Makefile|GNUmakefile|Kconfig)[^/]*$"
+_OUT = r"^(?!(build|Build|twister-out)[^/]*/|(.*/)?\.github/)"  # the image carries no .github
+_SRC = r"[^/]*\.(c|h|S|cpp|py|sh|mk|cmake|lds|dts|dtsi|yml|yaml|txt|inc|dsc|dec|fdf)$|([Mm]akefile|GNUmakefile|Kconfig)[^/]*$"
 _RAW = {
     "edk2-host": [
         r"^edksetup\.(sh|bat|ps1)$",
         r"\.(dsc|dsc\.inc|dec|fdf|mk)$",
-        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"(^|/)([Mm]akefile|GNUmakefile)[^/]*$",
         r"^\.pytool/",
         r"\.ci\.yaml$",
     ],
     "coreboot-host": [
-        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"(^|/)([Mm]akefile|GNUmakefile)[^/]*$",
         r"\.mk$",
         r"^site-local/",
-        r"^util/testing/.*(" + _SRC + ")",
-        r"^util/crossgcc/.*(" + _SRC + ")",
+        r"^util/",
+        r"\.(sh|py|pl|awk)$",
         r"(^|/)Kconfig(\..*)?$",
         r"^configs/",
     ],
     "uboot-sandbox": [
-        r"(^|/)(Makefile|GNUmakefile)[^/]*$",
+        r"(^|/)([Mm]akefile|GNUmakefile)[^/]*$",
         r"\.mk$",
-        r"^scripts/.*(" + _SRC + ")",
+        r"^scripts/",
+        r"^tools/(binman|buildman|dtoc|patman|u_boot_pylib|scripts)/",
+        r"\.(sh|py|pl|awk)$",
         r"(^|/)Kconfig(\..*)?$",
         r"^configs/",
         r"^arch/sandbox/.*(" + _SRC + ")",

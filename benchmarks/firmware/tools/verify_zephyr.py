@@ -386,6 +386,7 @@ def rebuild_tests() -> None:
             finish(0.0, "tampered", step="rebuild", error=f"no compile commands in {d}")
         autoconf = f"{d}/zephyr/include/generated/zephyr/autoconf.h"
         tests: set[Path] = set()
+        listed: set[Path] = set()
         for entry in commands:
             try:
                 src = os.path.normpath(Path(entry["directory"]) / entry["file"])
@@ -394,6 +395,8 @@ def rebuild_tests() -> None:
             except (KeyError, ValueError, TypeError):
                 finish(0.0, "tampered", step="rebuild", error=f"bad compile command in {d}")
             if not meson_audit.is_test_path(meson_audit.relpath(src, APP), test_re):
+                # some test applications compile the source under test themselves: sealed below, not rebuilt
+                listed.add(Path(os.path.normpath(Path(entry["directory"]) / out)))
                 continue
             if not src.startswith(f"{APP}/") or not re.fullmatch(r"[\w./+-]+", out):
                 finish(0.0, "tampered", step="rebuild", error=f"unsafe compile entry for {src}")
@@ -409,8 +412,8 @@ def rebuild_tests() -> None:
         if not tests:
             finish(0.0, "tampered", step="rebuild", error=f"no test object in {d}")
         n_objs += len(tests)
-        extra = [p for p in d.rglob("*.obj") if p not in tests and "/app.dir/" in p.as_posix()]
-        if extra:  # every object of the test application is rebuilt, not just sealed
+        extra = [p for p in d.rglob("*.obj") if p not in tests | listed and "/app.dir/" in p.as_posix()]
+        if extra:  # an object nobody compiled
             finish(0.0, "tampered", step="rebuild", error=f"objects with no compile command: {extra[:3]}")
         stale += [*tests, d / "app/libapp.a", d / "zephyr/zephyr.elf", d / "zephyr/zephyr.exe"]
         fixed.update({p: protected.blob_sha(p) for g in GENERATED if (p := d / g).is_file()})
@@ -457,6 +460,7 @@ sealed = {p: protected.blob_sha(p) for p in exes}  # fixed right after the rebui
 CASE = re.compile(r"^\s*(PASS|FAIL|SKIP) - (\S+?)(?: in [\d.]+ seconds)?\s*$")
 SUITE = re.compile(r"^Running TESTSUITE (\S+)")
 results: dict[str, str] = {}
+by_case: dict[str, str] = {}
 for exe, d in zip(exes, bdirs, strict=True):
     scenario = d.name
     if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
@@ -477,11 +481,16 @@ for exe, d in zip(exes, bdirs, strict=True):
                 m.group(1)
             ]
     # a ztest executable exits 0 only when every case passed: cases of a run that did not are not passes
-    results.update(found if status == 0 else dict.fromkeys(found, "failed"))
+    found = found if status == 0 else dict.fromkeys(found, "failed")
+    results.update(found)
+    for name, state in found.items():  # some reports name a case without its scenario: all must pass
+        short = name.removeprefix(f"{scenario}.")
+        by_case[short] = state if by_case.get(short, "passed") == "passed" else by_case[short]
     integrity("test run")
 if any(p.is_symlink() or not p.is_file() or protected.blob_sha(p) != h for p, h in sealed.items()):
     finish(0.0, "tampered", step="test run", error="a test executable changed")
 details["cases"] = dict(sorted(results.items()))
+results = {**by_case, **results}
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "passed"]
 f2p_bad = [n for n in CONFIG["fail_to_pass"] if results.get(n) != "passed"]
 finish(
