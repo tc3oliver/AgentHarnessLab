@@ -96,14 +96,14 @@ def sources_ok(target: dict[str, Any], app: Path, test_re: list[re.Pattern[str]]
     return bool(rels) and bool(defined_in) and is_test_path(relpath(defined_in, app), test_re)
 
 
-def defines_main(path: Path) -> bool:
-    flag = "-D" if ".so" in path.name else ""
-    proc = subprocess.run(
-        ["nm", "-g", "--defined-only", *([flag] if flag else []), str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def defines_main(path: Path, run: Run | None = None) -> bool:
+    """Whether the object or library defines `main`. Given `run` (the build-user runner), `nm` reads the
+    untrusted file as the unprivileged build user, never as root."""
+    cmd = ["nm", "-g", "--defined-only", *(["-D"] if ".so" in path.name else []), str(path)]
+    if run is not None:
+        proc = run(cmd, 120)
+    else:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     return any(re.search(r"\sT\s+main$", ln) for ln in proc.stdout.splitlines())
 
 
@@ -276,11 +276,12 @@ def audit_executable(
     app: Path,
     test_re: list[re.Pattern[str]],
     run: Run,
-    nm_main: Callable[[Path], bool] = defines_main,
+    nm_main: Callable[[Path], bool] | None = None,
     extra_allowed: Exempt = (),
     used: list[tuple[str, ...]] | None = None,
 ) -> list[str]:
     """Problems found with one executable target; an empty list means the executable can be trusted."""
+    nm_main = nm_main or (lambda path: defines_main(path, run))
     build = app / "build"
     out_rel = relpath(output, build)
     try:

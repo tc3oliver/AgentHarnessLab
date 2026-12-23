@@ -46,10 +46,13 @@ BASE_REF_FILE = "/opt/fw-base-ref"
 ALLOW_HOST_ENV = "FW_ALLOW_HOST"  # only unit tests set it
 BUILD_USER = "fwbuild"
 TEST_USER = "fwtest"  # runs only test executables; never owns or writes anything the verifier reads
+BUILD_ID = 19999  # numeric ids are used to start processes and to chown: a user name is looked up in
+TEST_ID = 19998  # /etc/passwd, which the agent (root) could have edited so that the name maps to 0
 BUILD_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"  # not the verifier's own PATH
 FINALIZE = (
-    f"RUN useradd --create-home --shell /usr/sbin/nologin --uid 19999 {BUILD_USER} \\\n"
-    f" && useradd --no-create-home --shell /usr/sbin/nologin --uid 19998 {TEST_USER} \\\n"
+    f"RUN groupadd --gid {BUILD_ID} {BUILD_USER} && groupadd --gid {TEST_ID} {TEST_USER} \\\n"
+    f" && useradd --create-home --shell /usr/sbin/nologin --uid {BUILD_ID} --gid {BUILD_ID} {BUILD_USER} \\\n"
+    f" && useradd --no-create-home --shell /usr/sbin/nologin --uid {TEST_ID} --gid {TEST_ID} {TEST_USER} \\\n"
     f" && git -C /app rev-parse HEAD > {BASE_REF_FILE}"
 )
 MESON_PATTERNS = [
@@ -223,10 +226,10 @@ PF_KTHREAD = 0x00200000
 
 
 def _kernel_thread(entry: Path) -> bool:
-    """A kernel thread has PF_KTHREAD set (or is pid 2 / a child of it). An empty cmdline proves nothing: a
-    zombie leader that still has live threads has none either."""
+    """A kernel thread has PF_KTHREAD set. Neither an empty cmdline nor a pid or parent number proves it: a
+    zombie leader that still has live threads has no cmdline either."""
     fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-    return entry.name == "2" or fields[1] == "2" or bool(int(fields[6]) & PF_KTHREAD)
+    return bool(int(fields[6]) & PF_KTHREAD)
 
 
 def find_strays(proc_root: Path, keep: set[int]) -> list[int]:
@@ -449,7 +452,7 @@ def build_command(cmd: str) -> str:
     assigns = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
     return (
         f"setpriv --no-new-privs --bounding-set=-all --inh-caps=-all "
-        f"--reuid={BUILD_USER} --regid={BUILD_USER} --clear-groups "
+        f"--reuid={BUILD_ID} --regid={BUILD_ID} --clear-groups "
         f"env -i {assigns} bash -c {shlex.quote(cmd)}"
     )
 
@@ -521,7 +524,7 @@ def tester_command(argv: list[str], extra_env: dict[str, str] | None = None) -> 
     script = 'cd "$1" && shift && DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$@"'
     return [
         "setpriv", "--no-new-privs", "--bounding-set=-all", "--inh-caps=-all",
-        f"--reuid={TEST_USER}", f"--regid={TEST_USER}", "--clear-groups",
+        f"--reuid={TEST_ID}", f"--regid={TEST_ID}", "--clear-groups",
         "env", "-i", *(f"{k}={v}" for k, v in env.items()),
         "dbus-run-session", "--", "sh", "-c", script, "sh", f"/home/{TEST_USER}", *argv,
     ]  # fmt: skip
@@ -542,7 +545,7 @@ def run_tester(
     for cmd in (
         ["rm", "-rf", home],
         ["mkdir", "-m", "700", home],
-        ["chown", f"{TEST_USER}:{TEST_USER}", home],
+        ["chown", f"{TEST_ID}:{TEST_ID}", home],
     ):
         if subprocess.run(cmd, capture_output=True, check=False).returncode != 0:
             raise RuntimeError(f"cannot prepare {home}")
@@ -679,7 +682,7 @@ def prepare_sandbox(
     Every command is an argument vector, never a shell string. Returns the commands that failed."""
     home = f"/home/{BUILD_USER}"
     build = str(app / "build")
-    owner = f"{BUILD_USER}:{BUILD_USER}"
+    owner = f"{BUILD_ID}:{BUILD_ID}"
     steps = [
         ["chown", "-R", "root:root", str(app), "/tests", "/logs/verifier"],
         ["chmod", "-R", "u=rwX,go=rX", str(app), "/tests", "/logs/verifier"],

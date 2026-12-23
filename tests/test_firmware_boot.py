@@ -208,3 +208,66 @@ def test_tests_dir_must_be_exactly_the_shipped_files(tmp_path):
         assert needle in problems, needle
     (tests / "sub/b.txt").unlink()
     assert "sub/b.txt is missing" in " ".join(b["tests_problems"]())
+
+
+def _log_with(tmp_path, b, kind):
+    log = tmp_path / "log"
+    log.mkdir(exist_ok=True)
+    b["BOOT_LOG"] = log
+    target = tmp_path / "elsewhere"
+    target.write_text("outside")
+    if kind == "file":
+        (log / "reward.json").write_text('{"reward": 1.0}')
+    elif kind == "dir":
+        (log / "reward.json").mkdir()
+        (log / "reward.json/x").write_text("1")
+    else:
+        (log / "reward.json").symlink_to(target)
+    (log / "reward.txt").write_text("1.0\n")
+    (log / "reward.other").write_text("1.0")
+    return log, target
+
+
+@pytest.mark.parametrize("kind", ["file", "dir", "symlink"])
+def test_a_stale_reward_json_cannot_beat_the_reward_txt_that_is_written(tmp_path, kind):
+    """Harbor reads reward.json first: a leftover 1.0 there would win over the 0.0 in reward.txt."""
+    b = boot(tmp_path)
+    log, target = _log_with(tmp_path, b, kind)
+    b["boot_kill"] = lambda *a: True
+    b["boot_write"](0.0, "tampered")
+    assert sorted(p.name for p in log.iterdir()) == ["details.json", "reward.txt"]
+    assert (log / "reward.txt").read_text() == "0.0\n" and target.read_text() == "outside"  # not followed
+
+
+def test_if_a_reward_file_cannot_be_removed_the_result_is_zero(tmp_path, monkeypatch):
+    b = boot(tmp_path)
+    log, _ = _log_with(tmp_path, b, "file")
+    monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: (_ for _ in ()).throw(OSError("busy")))
+    b["boot_publish"](1.0, {"stage": "graded", "reward": 1.0})
+    assert (log / "reward.txt").read_text() == "0.0\n"
+    assert json.loads((log / "details.json").read_text())["stage"] == "env_error"
+
+
+def test_every_finish_publishes_through_the_block_and_test_sh_clears_rewards_first():
+    for path in VERIFIERS:
+        text = path.read_text()
+        assert "boot_publish(reward, details)" in text, path.name
+        assert '"reward.txt").write_text' not in text.replace('BOOT_LOG / "reward.txt"', ""), path.name
+    sh = (TOOLS / "make_task.py").read_text()
+    assert (
+        sh.index(": > /etc/ld.so.preload") < sh.index("mkdir -p /logs/verifier") < sh.index("name 'reward*'")
+    )
+
+
+def test_a_kernel_thread_is_recognised_by_its_flag_only(tmp_path):
+    b = boot(tmp_path)
+    proc = _proc(
+        tmp_path,
+        {
+            1: ("S", 0, 0, [1], 1),
+            2: ("S", 0, 0, [2], 1),  # pid 2 without the flag is not exempt
+            3: ("S", 2, 0, [3], 1),  # a child of pid 2 without the flag is not exempt
+            4: ("S", 1, 0x200000, [4], 1),  # the flag alone is enough
+        },
+    )
+    assert b["_boot_victims"](proc, {1}) == [2, 3]

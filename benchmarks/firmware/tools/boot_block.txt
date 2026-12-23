@@ -61,7 +61,7 @@ def _boot_victims(proc: Path, keep: set[int]) -> list[int]:
             continue
         try:
             fields = _boot_fields(proc, int(entry.name))
-            if entry.name == "2" or fields[1] == "2" or int(fields[6]) & BOOT_KTHREAD:
+            if int(fields[6]) & BOOT_KTHREAD:
                 continue
             if fields[0] == "Z" and [t.name for t in (entry / "task").iterdir()] in ([], [entry.name]):
                 continue
@@ -108,13 +108,44 @@ def boot_kill(proc: Path = Path("/proc")) -> bool:
     return _boot_kill_loop(lambda: _boot_victims(proc, keep))
 
 
-def boot_write(reward: float, stage: str, **extra: object) -> None:
-    """Kill everything again, then write the result as root: the last thing the verifier does on any path."""
-    if not boot_kill():
-        reward, stage, extra = 0.0, "env_error", {"error": "cannot clear the container"}
+def boot_clear_rewards() -> bool:
+    """Remove everything named reward* in the log directory, whatever it is (file, directory, link), without
+    following links. Harbor reads reward.json first and reward.txt only if there is none, and it deletes both
+    only before it uploads /tests: a root daemon of the agent can have (re)written reward.json after that."""
+    import shutil
+
+    ok = True
+    try:
+        names = [e for e in BOOT_LOG.iterdir() if e.name.startswith("reward")]
+    except OSError:
+        return not BOOT_LOG.exists()  # no directory: nothing to read
+    for entry in names:
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError:
+            ok = False
+    return ok and not any(e.name.startswith("reward") for e in BOOT_LOG.iterdir())
+
+
+def boot_publish(reward: float, details: dict[str, Any]) -> None:
+    """Write the result as root, last: first every reward* file is removed (a reward.json would win over
+    reward.txt), and if one cannot be removed the result is 0.0, whatever was asked."""
+    if not boot_clear_rewards():
+        failed = {"stage": "env_error", "reward": 0.0, "error": "cannot clear rewards"}
+        reward, details = 0.0, {**details, **failed}
     BOOT_LOG.mkdir(parents=True, exist_ok=True)
     (BOOT_LOG / "reward.txt").write_text(f"{reward}\n")
-    (BOOT_LOG / "details.json").write_text(json.dumps({"stage": stage, "reward": reward, **extra}))
+    (BOOT_LOG / "details.json").write_text(json.dumps(details, indent=2))
+
+
+def boot_write(reward: float, stage: str, **extra: object) -> None:
+    """Kill everything again, then publish the result: the last thing the verifier does on any path."""
+    if not boot_kill():
+        reward, stage, extra = 0.0, "env_error", {"error": "cannot clear the container"}
+    boot_publish(reward, {"stage": stage, "reward": reward, **extra})
 
 
 def _boot_crash(kind: type[BaseException], value: BaseException, tb: object) -> None:

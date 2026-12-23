@@ -187,7 +187,9 @@ def archive_sha256(repo: str, commit: str) -> str:
 # PYTHON* variables), no site module (-S) and no bytecode (-B): a planted /usr/local/bin/python3,
 # /tests/json.py or /tests/__pycache__ is not used.
 TEST_SH = (
-    "#!/bin/bash\n/usr/bin/mkdir -p /logs/verifier\necho 0 > /logs/verifier/reward.txt\n"
+    "#!/bin/bash\n: > /etc/ld.so.preload\n/usr/bin/mkdir -p /logs/verifier\n"
+    "/usr/bin/find /logs/verifier -mindepth 1 -maxdepth 1 -name 'reward*' -exec /usr/bin/rm -rf -- {{}} +\n"
+    "echo 0 > /logs/verifier/reward.txt\n"
     'exec /usr/bin/env -i PATH=/usr/bin:/bin ${{CC:+CC="$CC"}} ${{CXX:+CXX="$CXX"}} ${{LANG:+LANG="$LANG"}} '
     "/usr/bin/python3 -I -S -B /tests/{script}\n"
 )

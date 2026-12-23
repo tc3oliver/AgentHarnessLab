@@ -203,7 +203,7 @@ def run_capture(
 
     out = Path(tempfile.mkdtemp(prefix="fw-out-", dir="/opt"))
     out.chmod(0o700)
-    shutil.chown(out, protected.TEST_USER, protected.TEST_USER)
+    shutil.chown(out, protected.TEST_ID, protected.TEST_ID)
     script = 'cd "$1" && out="$2" && shift 2 && exec "$@" > "$out/stdout" 2>&1'
     status, _ = protected.run_tester(
         ["sh", "-c", script, "sh", cwd, str(out), *(a.replace("{out}", str(out)) for a in argv)],

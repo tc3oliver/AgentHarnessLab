@@ -338,7 +338,7 @@ def test_build_command_clears_the_environment_and_drops_privileges(monkeypatch):
     monkeypatch.setenv("SECRET_TOKEN", "x")
     cmd = protected.build_command("ninja -C build && echo 'a b'")
     assert cmd.startswith(
-        "setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --reuid=fwbuild --regid=fwbuild "
+        "setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --reuid=19999 --regid=19999 "
         "--clear-groups env -i "
     )
     assert "CC=gcc-15" in cmd and "HOME=/home/fwbuild" in cmd and "SECRET_TOKEN" not in cmd
@@ -365,7 +365,7 @@ def test_sandbox_is_root_owned_with_one_writable_build_dir_and_clean_scratch_dir
     assert calls[2] == "find /tmp /var/tmp /dev/shm -mindepth 1 -delete"
     assert "rm -rf /home/fwbuild" in calls and "mkdir -m 700 /home/fwbuild" in calls
     assert any(c.startswith("setfacl -R -b ") for c in calls)
-    assert f"chown fwbuild:fwbuild {tmp_path}/build" in calls
+    assert f"chown 19999:19999 {tmp_path}/build" in calls
 
 
 def _fake_proc(tmp_path, procs):
@@ -762,7 +762,7 @@ def test_tests_run_as_a_separate_unprivileged_user_created_in_the_image():
     assert protected.TEST_USER != protected.BUILD_USER
     cmd = protected.tester_command(["/app/build/t", "--x"], {"A": "1", "bad key": "2", "B;C": "3"})
     assert cmd[0] == "setpriv" and "--no-new-privs" in cmd and "--bounding-set=-all" in cmd
-    assert f"--reuid={protected.TEST_USER}" in cmd and "--clear-groups" in cmd
+    assert "--reuid=19998" in cmd and "--clear-groups" in cmd
     assert "A=1" in cmd and not any("bad key" in c or "B;C" in c for c in cmd)
     assert cmd[-2:] == ["/app/build/t", "--x"]  # the test is an argument vector, never a shell string
 
@@ -1002,3 +1002,22 @@ def test_every_verifier_applies_the_test_patch_through_apply_patch():
         assert '"git", "apply"' not in text and "/tests/test.patch" not in text.replace("(", ""), path.name
         if "test.patch" in text:
             assert "protected.apply_patch(" in text and 'boot_read("test.patch")' in text, path.name
+
+
+def test_nm_reads_untrusted_objects_as_the_build_user_not_as_root(tmp_path):
+    seen = []
+
+    def run_user(cmd, timeout):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "0000 T main\n", "")
+
+    assert audit.defines_main(tmp_path / "x.o", run_user) is True
+    assert seen and seen[0][0] == "nm"
+    src = (Path(__file__).parent.parent / "benchmarks/firmware/tools/meson_audit.py").read_text()
+    assert "nm_main = nm_main or (lambda path: defines_main(path, run))" in src
+
+
+def test_processes_and_ownership_use_numeric_ids_not_names_from_passwd():
+    assert protected.BUILD_ID == 19999 and protected.TEST_ID == 19998
+    assert "--reuid=19999" in protected.build_command("true")
+    assert f"--gid {protected.BUILD_ID}" in protected.FINALIZE and "groupadd" in protected.FINALIZE
