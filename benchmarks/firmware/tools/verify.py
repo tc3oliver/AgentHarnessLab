@@ -332,6 +332,11 @@ def integrity(step: str) -> None:
 
 if failed := protected.prepare_sandbox(APP, run):
     finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
+agent_files = protected.AgentFilesAside(APP, base_ref, test_re, Path("/opt/fw-aside"))
+try:
+    agent_files.aside()  # configure must not execute or import anything the agent left in the tree
+except (RuntimeError, OSError, ValueError) as exc:
+    finish(0.0, "tampered", step="configure", error=f"cannot set the agent's files aside: {exc}")
 setup = "meson setup build -Dtests=enabled -Dexamples=disabled -Dwarning_level=1 -Dwerror=false"
 if (r := run_build(setup, 600)).returncode != 0:
     finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
@@ -339,6 +344,10 @@ try:
     plan.update(meson_audit.freeze_plan(APP))  # what ninja and meson run is fixed from here on
 except (ValueError, OSError) as exc:
     finish(0.0, "tampered", step="configure", error=str(exc))
+try:
+    agent_files.back()
+except OSError as exc:
+    finish(0.0, "env_error", error=f"cannot put the agent's files back: {exc}")
 if (r := run_build("ninja -C build", 1500)).returncode != 0:
     finish(0.0, "build_failed", error=(r.stdout + r.stderr)[-1500:])
 integrity("build")

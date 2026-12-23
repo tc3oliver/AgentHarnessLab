@@ -113,6 +113,7 @@ _RAW = {
         r"(^|/)([Mm]akefile|GNUmakefile)[^/]*$",
         r"\.mk$",
         r"^scripts/",
+        r"(^|/)(localversion[^/]*|\.scmversion)$",
         r"^tools/(binman|buildman|dtoc|patman|u_boot_pylib|scripts)/",
         r"\.(sh|py|pl|awk)$",
         r"(^|/)Kconfig(\..*)?$",

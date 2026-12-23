@@ -348,12 +348,21 @@ def main() -> None:
 
     if failed := protected.prepare_sandbox(app, run):
         finish(0.0, "env_error", error=f"cannot prepare the build sandbox: {failed}")
+    agent_files = protected.AgentFilesAside(app, base_ref, test_re, Path("/opt/fw-aside"))
+    try:
+        agent_files.aside()  # configure must not execute or import anything the agent left in the tree
+    except (RuntimeError, OSError, ValueError) as exc:
+        finish(0.0, "tampered", step="configure", error=f"cannot set the agent's files aside: {exc}")
     if (r := run_build(config["build"]["setup"], 600)).returncode != 0:
         finish(0.0, "configure_failed", error=r.stdout[-800:] + r.stderr[-800:])
     try:
         plan.update(meson_audit.freeze_plan(app))  # what ninja and meson run is fixed from here on
     except (ValueError, OSError) as exc:
         finish(0.0, "tampered", step="configure", error=str(exc))
+    try:
+        agent_files.back()
+    except OSError as exc:
+        finish(0.0, "env_error", error=f"cannot put the agent's files back: {exc}")
     # -j 4: the default job count lets parallel bmcweb compiles exceed the 16 GiB container limit (OOM kill).
     if (r := run_build("ninja -j 4 -C build", 1500)).returncode != 0:
         out = r.stdout + r.stderr

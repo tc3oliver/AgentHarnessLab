@@ -77,7 +77,10 @@ and attributes overridden, so skip-worktree, assume-unchanged, clean filters and
 run anything. A protected path that was modified, added, deleted, replaced by a symlink (or under one) or
 given another mode, unless the gold patch itself modifies it, gives reward 0.0 with stage `tampered`;
 `details.json` lists the paths, so a legitimate alternative solution that is flagged can be audited. Paths
-under the test paths are restored and not compared. Every tree object read from `/app/.git` is hashed again. An
+under the test paths are restored and not compared. Every tree object read from `/app/.git` is hashed again. Before the
+first build step the repository's own config, hooks and attributes are replaced by a minimal config, since build
+scripts call git. A Kconfig or defconfig the gold patch changes may be edited, but not with a new line that holds
+`$` or a `source`. An
 ordinary build in `/app` is not tampering: the empty `subprojects/.wraplock` and meson build directories of another
 name are skipped, and `__pycache__` directories the image does not have are deleted before anything runs. A `config.json` without the `protected` section gives
 stage `config_error`. Repository code also runs during the build and the test run (meson `run_command` generators, custom
@@ -105,7 +108,10 @@ shipped files: the sha256 of each is in a `MANIFEST` filled in by `make_task.sea
 (also a `__pycache__`), a changed file or a symlink is stage `tampered`. A stack can add exact tokens or token
 pairs to the compile and link allow-lists with `extra_allowed` in `config.json` (for example
 `["-U_FORTIFY_SOURCE"]` or `["-x", "assembler-with-cpp"]`, no patterns); the ones used are listed in
-`details.json` as `extra_allowed_used`. Right after configure the verifier records the sha of
+`details.json` as `extra_allowed_used`. While configure runs, every file the agent
+added and every script it changed is out of the tree (`protected.AgentFilesAside`): meson imports python modules
+with `/app` as working directory, so an added `inflection.py` could otherwise rewrite the plan before it is frozen.
+Tasks whose gold patch changes a `meson.build` are therefore not admitted. Right after configure the verifier records the sha of
 every `*.ninja` file, `meson-info/` and `meson-private/` and makes them root-owned and read-only, so a
 reconfigure during the build fails and any replacement (stage `tampered`, `build/<file>`) is detected before
 the verifier trusts anything. Every test executable and the objects of its own test sources are then deleted

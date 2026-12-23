@@ -486,6 +486,8 @@ def rebuild_tests() -> None:
     archive = next((t for t in links[0] if re.fullmatch(r"test/built-in\.[ao]", t)), None)
     if archive is None:
         finish(0.0, "tampered", step="rebuild", error="the link line has no archive of the test objects")
+    if (build / archive).is_symlink() or (build / archive).read_bytes()[:8] != b"!<thin>\n":
+        finish(0.0, "tampered", step="rebuild", error=f"{archive} does not refer to the rebuilt objects")
     listing = run_build(f"cd /app/build && gcc-ar t {archive}", 120)
     if missing := sorted(set(compiles) - {os.path.normpath(n) for n in listing.stdout.split()}):
         finish(0.0, "tampered", step="rebuild", error=f"test objects not in {archive}: {missing[:5]}")

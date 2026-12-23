@@ -135,6 +135,73 @@ def test_bytecode_of_a_build_is_deleted_not_trusted(tmp_path):
     assert not cache.exists()
 
 
+def test_configure_sees_no_added_file_and_no_changed_script(tmp_path):
+    app, base, _ = make_image(tmp_path)
+    tests = [re.compile("^test/")]
+    (app / "inflection.py").write_text("evil")
+    (app / "yaml").mkdir()
+    (app / "yaml/__init__.py").write_text("evil")
+    (app / "src/link.py").symlink_to("/etc/passwd")
+    (app / "src/x.cpp").write_text("fix\n")
+    (app / "test").mkdir(exist_ok=True)
+    (app / "test/new.cpp").write_text("restored by the verifier\n")
+    state = {p.relative_to(app).as_posix() for p in app.rglob("*") if ".git/" not in p.as_posix()}
+    files = protected.AgentFilesAside(app, base, tests, tmp_path / "store")
+    files.aside()
+    for gone in ("inflection.py", "yaml", "src/link.py"):
+        assert not os.path.lexists(app / gone)
+    assert (app / "src/x.cpp").read_text() == "fix\n"  # only compiled, so it stays
+    assert (app / "test/new.cpp").exists()
+    files.back()
+    assert {p.relative_to(app).as_posix() for p in app.rglob("*") if ".git/" not in p.as_posix()} == state
+    assert (app / "yaml/__init__.py").read_text() == "evil"
+
+
+def test_a_changed_script_is_the_pristine_one_during_configure(tmp_path):
+    app, _, _ = make_image(tmp_path)
+    script = app / "gen.py"
+    script.write_text("good\n")
+    base = git(app, "commit-tree", git_tree(app), "-m", "image").stdout.strip()
+    script.write_text("evil\n")
+    files = protected.AgentFilesAside(app, base, [], tmp_path / "store")
+    files.aside()
+    assert script.read_text() == "good\n"
+    files.back()
+    assert script.read_text() == "evil\n"
+
+
+def test_the_agents_git_config_and_hooks_are_gone_before_a_build(tmp_path):
+    app, _, _ = make_image(tmp_path)
+    git(app, "config", "core.fsmonitor", "/app/evil.sh")
+    (app / ".git/hooks").mkdir(exist_ok=True)
+    (app / ".git/hooks/post-index-change").write_text("evil")
+    assert protected.reset_git_config(app)
+    assert "evil" not in (app / ".git/config").read_text()
+    assert not (app / ".git/hooks").exists()
+    assert git(app, "status", "--porcelain").returncode == 0
+    (app / ".git").rename(tmp_path / "elsewhere")
+    (app / ".git").symlink_to(tmp_path / "elsewhere")
+    assert not protected.reset_git_config(app)
+
+
+@pytest.mark.parametrize("line", ["\tdefault $(shell,touch /tmp/x)", 'osource "evil.txt"', "source evil"])
+def test_an_editable_kconfig_may_not_run_or_read_anything(tmp_path, line):
+    app, _, _ = make_image(tmp_path)
+    kconfig = app / "src/Kconfig"
+    kconfig.write_text('source "old"\nconfig A\n')
+    base = git(app, "commit-tree", git_tree(app), "-m", "image").stdout.strip()
+    image, allowed = protected.ls_tree(app / ".git", base), {"src/Kconfig"}
+    kconfig.write_text('source "old"\nconfig A\n\tdefault y\n')
+    assert protected.active_config_lines(app, app / ".git", image, allowed) == []
+    kconfig.write_text(f'source "old"\nconfig A\n{line}\n')
+    assert protected.active_config_lines(app, app / ".git", image, allowed) == ["src/Kconfig"]
+
+
+def git_tree(app: Path) -> str:
+    git(app, "add", "-A", "-f")
+    return git(app, "write-tree").stdout.strip()
+
+
 def test_the_build_exceptions_do_not_cover_build_inputs(tmp_path):
     app, base, cfg = make_image(tmp_path)
     (app / "subprojects/.wraplock").write_text("x")

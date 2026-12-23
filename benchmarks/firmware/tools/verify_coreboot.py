@@ -305,6 +305,9 @@ except RuntimeError as exc:
 if "protected" not in CONFIG:  # a missing section must not mean "nothing is protected"
     finish(0.0, "config_error", error="config.json has no protected section")
 test_re = [re.compile(p) for p in CONFIG["test_paths"]]
+# In-tree build output of an honest agent (ignored files) is dropped, as in the other verifiers.
+if not plan_rebuild.clean_ignored(APP, run):
+    finish(0.0, "env_error", error="cannot clean ignored files")
 if tampered := protected.find_tampering(APP, base_ref, CONFIG["protected"], test_re):
     finish(0.0, "tampered", tampered_paths=tampered[:50])
 

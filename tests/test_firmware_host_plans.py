@@ -32,6 +32,7 @@ def test_every_name_make_reads_is_protected(stack, name):
         ("coreboot-host", "util/genbuild_h/genbuild_h.sh"),
         ("uboot-sandbox", "scripts/setlocalversion"),
         ("uboot-sandbox", "tools/binman/binman"),
+        ("uboot-sandbox", "localversion-x"),
     ],
 )
 def test_scripts_the_build_runs_are_protected(stack, path):

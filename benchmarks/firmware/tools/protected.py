@@ -216,6 +216,30 @@ def drop_bytecode(app: Path, image: dict[str, list[str]]) -> None:
                 shutil.rmtree(path)
 
 
+CONFIG_NAME = re.compile(r"(^|/)(Kconfig[^/]*|[^/]*defconfig[^/]*)$")
+ACTIVE_LINE = re.compile(rb"\$|^\s*(?:r|o|or)?source\b")
+
+
+def active_config_lines(
+    app: Path, git_dir: Path, image: dict[str, list[str]], allowed: set[str]
+) -> list[str]:
+    """Config files the gold patch changes may be edited, but Kconfig runs `$(shell, ...)`, a defconfig value
+    ends up in a makefile and `source` reads any file: no such line may be new."""
+    bad = []
+    objects = _Objects(git_dir)
+    try:
+        for rel in sorted(allowed):
+            path = app / rel
+            if not CONFIG_NAME.search(rel) or not path.is_file() or path.is_symlink():
+                continue
+            old = set(objects.read(image[rel][1], "blob").splitlines()) if rel in image else set()
+            if any(ACTIVE_LINE.search(ln) for ln in path.read_bytes().splitlines() if ln not in old):
+                bad.append(rel)
+    finally:
+        objects.close()
+    return bad
+
+
 def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pattern[str]]) -> list[str]:
     """Protected paths changed outside the allowed set; empty list if none. Fails closed on any git error."""
     rx = [re.compile(p) for p in protected["patterns"]]
@@ -249,6 +273,10 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
 
     drop_bytecode(app, image)
     bad: set[str] = set()
+    try:
+        bad.update(active_config_lines(app, git_dir, image, allowed))
+    except (RuntimeError, OSError) as exc:
+        return [f"<cannot compare with the image state: {exc}>"]
     seen: set[str] = set()
     for root, dirs, files in os.walk(app, followlinks=False):
         rel_root = Path(root).relative_to(app).as_posix()
@@ -276,6 +304,90 @@ def find_tampering(app: Path, base_ref: str, protected: dict, exempt: list[re.Pa
         if rel not in seen or _symlink_parent(app, rel):
             bad.add(rel)
     return sorted(bad)
+
+
+SCRIPT_SUFFIXES = (".py", ".sh", ".pl", ".awk", ".so", ".pth", ".pyc", ".pc", ".ini", ".cmake")
+
+
+def _runs(path: Path) -> bool:
+    """Whether a configure step could execute this file (mode, name or first bytes)."""
+    if path.is_symlink() or path.suffix in SCRIPT_SUFFIXES or path.lstat().st_mode & 0o111:
+        return True
+    with path.open("rb") as handle:
+        return handle.read(2) == b"#!"
+
+
+class AgentFilesAside:
+    """While `meson setup` runs, the tree holds no file the agent added and no script it changed: configure
+    executes programs and imports python modules of the source tree (`python3 -c 'import yaml'` runs in
+    /app), and code running there could rewrite the build plan before it is frozen. Configure cannot need an
+    added file, since the build files are the pristine ones. `aside()` moves them out and puts the image's
+    copy of a changed script in place (its blob is hashed again); `back()` undoes it after the freeze."""
+
+    def __init__(self, app: Path, base_ref: str, exempt: list[re.Pattern[str]], store: Path) -> None:
+        self.app, self.exempt, self.store = app, exempt, store
+        self.git_dir = app / ".git"
+        self.image = ls_tree(self.git_dir, base_ref)
+        self.moved: list[tuple[Path, Path]] = []
+        self.placed: list[Path] = []
+
+    def _move(self, path: Path) -> None:
+        target = self.store / str(len(self.moved))
+        shutil.move(path, target)
+        self.moved.append((path, target))
+
+    def aside(self) -> None:
+        self.store.mkdir(mode=0o700)
+        known = {"/".join(p.split("/")[:n]) for p in self.image for n in range(1, p.count("/") + 1)}
+        objects = _Objects(self.git_dir)
+        try:
+            for root, dirs, files in os.walk(self.app, followlinks=False):
+                here = Path(root)
+                if here == self.app:
+                    dirs[:] = [d for d in dirs if d not in SKIP_TOP]
+                for name in [*dirs, *files]:
+                    path = here / name
+                    rel = path.relative_to(self.app).as_posix()
+                    is_dir = name in dirs and not path.is_symlink()
+                    if any(r.search(rel) or r.search(rel + "/") for r in self.exempt):
+                        continue  # restored by the verifier
+                    if is_dir:
+                        if rel not in known and not self._holds_tests(path):
+                            dirs.remove(name)
+                            self._move(path)
+                    elif rel not in self.image:
+                        self._move(path)
+                    elif [_mode(path), blob_sha(path)] != self.image[rel]:
+                        self._replace(path, self.image[rel], objects)
+        finally:
+            objects.close()
+
+    def _holds_tests(self, path: Path) -> bool:
+        return any(
+            r.search((Path(root) / f).relative_to(self.app).as_posix())
+            for root, _, files in os.walk(path)
+            for f in files
+            for r in self.exempt
+        )
+
+    def _replace(self, path: Path, want: list[str], objects: _Objects) -> None:
+        if want[0] != SYMLINK_MODE and want[0] != "100755" and not _runs(path):
+            return  # an edited source, header or template: only read
+        self._move(path)
+        data = objects.read(want[1], "blob")
+        if want[0] == SYMLINK_MODE:
+            path.symlink_to(data.decode())
+        else:
+            path.write_bytes(data)
+            path.chmod(0o755 if want[0] == "100755" else 0o644)
+        self.placed.append(path)
+
+    def back(self) -> None:
+        for path in self.placed:
+            path.unlink()
+        for path, target in reversed(self.moved):
+            shutil.move(target, path)
+        self.store.rmdir()
 
 
 def tree_state(app: Path, regexes: list[re.Pattern[str]]) -> dict[str, list[str]]:
@@ -752,12 +864,33 @@ def restore_tree(
     return []
 
 
+def reset_git_config(app: Path) -> bool:
+    """Build scripts run git in the tree (version strings), and the agent's git config can name programs
+    git starts (core.fsmonitor, filters, hooks): only a minimal config stays. False if .git is not a plain
+    directory; a tree without one is fine."""
+    git_dir = app / ".git"
+    if not os.path.lexists(git_dir):
+        return True
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        return False
+    for name in ("config", "config.worktree", "hooks", "info", "commondir", "worktrees", "modules"):
+        path = git_dir / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    (git_dir / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tbare = false\n")
+    return True
+
+
 def prepare_sandbox(
     app: Path, run: Callable[[list[str], int], subprocess.CompletedProcess[str]]
 ) -> list[str]:
     """As root, before any build step: everything under /app, /tests and /logs/verifier is root-owned and not
     writable by others (ACLs stripped); the only path the build user can write is a fresh `build/`.
     Every command is an argument vector, never a shell string. Returns the commands that failed."""
+    if not reset_git_config(app):
+        return ["/app/.git is not a plain directory"]
     home = f"/home/{BUILD_USER}"
     build = str(app / "build")
     owner = f"{BUILD_ID}:{BUILD_ID}"

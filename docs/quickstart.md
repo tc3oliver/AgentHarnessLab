@@ -15,7 +15,7 @@ uv run agentlab benchmark info --suite general-coding
 | Suite | What it checks | First-time step |
 |---|---|---|
 | `general-coding` | SWE-bench Multilingual, devbench (Terminal-Bench is `terminal-bench-only`) | none |
-| `bmc` | BMC / embedded Linux repository tasks (25), plus a spec-driven task | `benchmark prepare --suite bmc` |
+| `bmc` | BMC / embedded Linux repository tasks (24), plus a spec-driven task | `benchmark prepare --suite bmc` |
 | `bios` | EDK II, coreboot, U-Boot sandbox, Zephyr native_sim host tests | `benchmark prepare --suite bios` |
 | `frontend` | Web-Bench projects, browser end-to-end tests | `python benchmarks/frontend/tools/make_tasks.py --out benchmarks/frontend/generated/tasks` (no `prepare` step) |
 | `synthetic-firmware` | libpldm code removed from the real repository; never part of `firmware`, scored apart | `benchmark prepare --suite synthetic-firmware` |

@@ -78,11 +78,17 @@ def test_restore_refuses_a_symlinked_directory(tmp_path):
     assert list((tmp_path / "evil").iterdir()) == []
 
 
-def test_restore_refuses_a_foreign_link_and_a_nested_git(tmp_path):
+def test_restore_unlinks_a_foreign_link_and_refuses_a_nested_git(tmp_path):
     (tmp_path / "t").mkdir()
-    (tmp_path / "t/ln").symlink_to("/etc/passwd")
-    assert plan_rebuild.restore(tmp_path, [r"^t/"], make_tar({"t/a.c": b"x"}))
-    (tmp_path / "t/ln").unlink()
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    (tmp_path / "t/ln").symlink_to(victim)  # a build leaves such links
+    (tmp_path / "t/a.c").symlink_to(victim)
+    assert plan_rebuild.restore(tmp_path, [r"^t/"], make_tar({"t/a.c": b"x"})) == []
+    assert not (tmp_path / "t/ln").is_symlink()
+    assert not (tmp_path / "t/a.c").is_symlink()
+    assert (tmp_path / "t/a.c").read_bytes() == b"x"
+    assert victim.read_text() == "keep"
     (tmp_path / "t/sub/.git").mkdir(parents=True)
     assert any(".git" in p for p in plan_rebuild.restore(tmp_path, [r"^t/"], make_tar({"t/a.c": b"x"})))
 
