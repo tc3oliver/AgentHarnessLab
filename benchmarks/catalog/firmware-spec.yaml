@@ -1,0 +1,39 @@
+name: firmware-spec
+title: Spec-driven BMC firmware tasks (libpldm FRU codec from DMTF DSP0257)
+domain: bmc
+coverage: direct
+level: agent
+status: available
+verification: Hidden upstream unit tests of the module (gtest, meson) plus all other libpldm suites in a Harbor verifier; network closed
+dataset: configs/datasets/firmware-spec.yaml
+license: Apache-2.0 OR GPL-2.0-or-later
+notes: >-
+  Spec-driven: src/dsp/fru.c of libpldm is stubbed, the agent implements it from DMTF DSP0257 2.0.0 excerpts
+  (in the task, with attribution) and the 13 `testGood*` unit tests of the module; the other 22 graded ones are hidden. One task.
+  One test (`GetFruRecordByOption.badArgs`) is not graded under a fixed rule: a test needing a convention found
+  neither in DSP0257 nor in the instruction's general rules is dropped; single-function rules do not count.
+  The conventions paragraph of the instruction (return-value rules) is written by this project, not DSP0257 text.
+  Contamination risk is HIGH: libpldm and its tests are public, so a model may recall the implementation
+  rather than derive it; treat scores as an upper bound. Not the same as the history-derived firmware-bmc tasks.
+  Excludes src/dsp/fru.c and src/dsp/bios.c from any synthetic benchmark on libpldm. Tasks are generated, not
+  committed: `agentlab benchmark prepare --suite bmc` (needs docker for the pinned pdftotext image).
+  Why coverage is `direct` while history-derived or synthetic tasks on the same repositories (firmware-bmc, a
+  synthetic libpldm set) are `proxy`: those measure repository-maintenance skill (reading code, fixing an injected or
+  historical bug) in a BMC library. This task measures what BMC firmware has to do on the wire: implementing a DMTF
+  PLDM message codec, the management protocol OpenBMC uses toward platform devices, from the specification text, and
+  being checked against conformance-style tests. It is narrow, though: one module of one protocol.
+  Visible tests are a fixed rule (every `testGood*` test), not a per-test choice; hidden tests were each checked to be
+  derivable from the excerpt plus the instruction (table in the README). Agent traces contain the specification
+  excerpt: mind the DMTF attribution when publishing them.
+profiles:
+  smoke: [ahl-fwspec-libpldm-fru]
+  quick: [ahl-fwspec-libpldm-fru]
+  full: all
+hashes:
+  smoke: sha256:b29cd68d6a5606459ce9c47e536f377e4d01a40ae4cb69687a1bd56d2d23dc8d
+  quick: sha256:b29cd68d6a5606459ce9c47e536f377e4d01a40ae4cb69687a1bd56d2d23dc8d
+  full: sha256:b29cd68d6a5606459ce9c47e536f377e4d01a40ae4cb69687a1bd56d2d23dc8d
+prepare:
+  - repo: https://github.com/openbmc/libpldm
+    generator: benchmarks/firmware/spec/tools/make_task.py
+    tasks: benchmarks/firmware/spec/tasks/libpldm-*

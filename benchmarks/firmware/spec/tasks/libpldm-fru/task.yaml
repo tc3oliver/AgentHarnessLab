@@ -1,0 +1,63 @@
+# Spec-driven firmware task: implement a libpldm codec module from the DMTF spec text and a few visible tests.
+id: libpldm-fru
+source:
+  repo: openbmc/libpldm
+  commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  commit_date: "2026-12-17"
+  tree_sha256: 5dd08e4bca336b20c1041d5734f78fbd51a897835ab871867e20f9179b8d407e
+  license: Apache-2.0 OR GPL-2.0-or-later
+spec:
+  id: DSP0257
+  title: Platform Level Data Model (PLDM) for FRU Data Specification
+  version: 2.0.0
+  date: "2025-05-19"
+  url: https://www.dmtf.org/sites/default/files/standards/documents/DSP0257_2.0.0.pdf
+  sha256: ffe1b3b4e3229546fcb8e1595ac8939cc853ce622c6146f82f603be614d0f1a1
+  excerpt_sha256: d5683b9d47ae6a88c0df53b6595ee98dc0a11e01bb238c53552e001494607fec  # text from tools/pdftotext.Dockerfile
+  # excerpt boundaries: regexes on pdftotext -layout lines, searched after the table of contents
+  sections:
+    - {title: "10 FRU Record Table", start: '^\s+10 FRU Record Table', end: '^\s+11 FRU Data Item'}
+    - {title: "13 PLDM Commands for FRU Data, 13.1-13.4", start: '^\s+13 PLDM Commands for FRU Data', end: '^\d+\s+13\.5 ReadFRUDataItem'}
+    - {title: "Annex A 14.1-14.2 examples", start: '^\d+\s+14\.1 FRU Record Table Transfer', end: '^\d+\s+14\.3 Accessing Nested'}
+module: src/dsp/fru.c
+test_file: tests/unit/dsp/fru.cpp
+# Fixed rule, set before any model run: every test of the file whose name (after the suite name) matches this
+# regex is visible, all other tests are hidden.
+visible_rule: '^testGood'
+# meson suites that must run and pass (the verifier requires exactly this set)
+expected_suites:
+  - dsp/bios_table_iter
+  - firmware-update-test
+  - firmware-update-test-v1-1-0
+  - firmware-update-test-v1-3-0
+  - firmware-update-test-descriptors
+  - firmware-update-test-package-header-information
+  - bcd
+  - edac
+  - instance-id
+  - msgbuf
+  - responder
+  - utils
+  - dsp/base
+  - dsp/bios_table
+  - dsp/bios
+  - dsp/file
+  - dsp/firmware_update
+  - dsp/fru
+  - dsp/pdr
+  - dsp/platform
+  - transport/af-mctp
+  - transport/transport
+  - transport/send_recv_one
+  - transport/send_recv_timeout
+  - transport/send_recv_unwanted
+  - transport/send_recv_wrong_command_code
+  - transport/send_recv_wrong_pldm_type
+  - oem/ibm/fileio
+  - oem/ibm/host
+  - oem/meta/fileio
+  - msgbuf_generic
+# tests of the file that are not graded: they need a convention that is in neither DSP0257 nor the instruction's
+# general rules (single-function rules do not count)
+exclude_tests:
+  - GetFruRecordByOption.badArgs
