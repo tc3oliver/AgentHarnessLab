@@ -1,0 +1,38 @@
+id: zephyrproject-rtos__zephyr-109b5e65
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 5be66c65c23c854a9df36ce043c8d684d62e5e59
+  gold_commit: 109b5e65bbe41c2ebbeaca12defd1a79221dc226
+  archive_sha256: 9b1badb42dc5e7cd993c1512a8bb13b78de93b21c79332d7902357fe055df773
+  author_date: '2026-11-03'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/bluetooth/audio/aics_client
+  fail_to_pass:
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.description_set
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.mute_counter_retry_state_empty
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_gain_setting
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_gain_setting_empty
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_gain_setting_short
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_state
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_state_empty
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_state_short
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_status_empty
+  - bluetooth.audio.aics_client.test_default.aics_client_test_suite.read_type_empty
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

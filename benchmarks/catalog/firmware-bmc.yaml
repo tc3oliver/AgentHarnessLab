@@ -1,8 +1,28 @@
 name: firmware-bmc
 title: BMC / OpenBMC repository tasks
 domain: bmc
-coverage: direct
+coverage: proxy
 level: agent
-status: planned
+status: available
+dataset: configs/datasets/firmware-bmc.yaml
+license: Apache-2.0
 verification: Per-repository unit tests (meson/gtest) in a container; fail-to-pass and pass-to-pass
-notes: Built from public OpenBMC history. See docs/reports/firmware-benchmark-feasibility.md.
+notes: 'Proxy for BMC firmware work: 24 tasks from public OpenBMC history in three repositories (sdbusplus, bmcweb, dbus-sensors), easy/medium/hard by the gold patch. Unit tests, not hardware. See docs/reports/firmware-benchmark-feasibility.md.'
+profiles:
+  smoke: [openbmc__dbus-sensors-6f8b760f, openbmc__bmcweb-31dbec71, openbmc__bmcweb-1bda4f73]
+  quick: [openbmc__dbus-sensors-6f8b760f, openbmc__bmcweb-31dbec71, openbmc__bmcweb-1bda4f73, openbmc__bmcweb-50887eb9, openbmc__bmcweb-4d7aaa03, openbmc__bmcweb-af44b2bd, openbmc__bmcweb-33371025, openbmc__bmcweb-27e0930b, openbmc__dbus-sensors-57637408, openbmc__sdbusplus-3b20e0a9, openbmc__bmcweb-82570f3f, openbmc__sdbusplus-54d3b98e, openbmc__bmcweb-86a6fab2, openbmc__bmcweb-e8e392ff, openbmc__bmcweb-5ba81b8e, openbmc__bmcweb-ab423209, openbmc__bmcweb-8790bfdb, openbmc__sdbusplus-2af34c3f, openbmc__sdbusplus-a84a0c50, openbmc__sdbusplus-2419ea22]
+  full: all
+hashes:
+  smoke: sha256:efcb8641e1a4d18b0179177f9280588e5b7a937dee2dbff6c88e95099b4d71d9
+  quick: sha256:331c34378840873e3d3981a67d15534755e9882a5f6d4651fdcb73ccc39a8483
+  full: sha256:c76a4af01dc570eefa830a5eb8ac001f2ab499148e891efe2dd228172f4fb44d
+prepare:
+  - repo: https://github.com/openbmc/sdbusplus
+    generator: benchmarks/firmware/tools/make_task.py
+    tasks: benchmarks/firmware/tasks/openbmc__sdbusplus-*
+  - repo: https://github.com/openbmc/bmcweb
+    generator: benchmarks/firmware/tools/make_task.py
+    tasks: benchmarks/firmware/tasks/openbmc__bmcweb-*
+  - repo: https://github.com/openbmc/dbus-sensors
+    generator: benchmarks/firmware/tools/make_task.py
+    tasks: benchmarks/firmware/tasks/openbmc__dbus-sensors-*

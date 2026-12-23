@@ -1,0 +1,127 @@
+id: synth-libpldm-medium-ad056820
+benchmark: firmware-synthetic-libpldm
+tier: medium
+knobs:
+  n_functions: 2
+  removed_exec_lines: 34
+  n_test_binaries: 9
+  n_fail_to_pass: 74
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/firmware_update.c::encode_query_downstream_identifiers_req
+  name: encode_query_downstream_identifiers_req
+  file: src/dsp/firmware_update.c
+  start: 1642
+  end: 1682
+  ret: int
+  params:
+  - instance_id
+  - params_req
+  - msg
+  - payload_length
+- id: src/dsp/base.c::pack_pldm_header_errno
+  name: pack_pldm_header_errno
+  file: src/dsp/base.c
+  start: 17
+  end: 53
+  ret: int
+  params:
+  - hdr
+  - msg
+tests:
+  binaries:
+  - dsp/base
+  - dsp/bios
+  - dsp/file
+  - dsp/firmware_update
+  - dsp/fru
+  - dsp/platform
+  - oem/ibm/fileio
+  - oem/ibm/host
+  - oem/meta/fileio
+  fail_to_pass:
+  - dsp/base::CcOnlyResponse.testEncode
+  - dsp/base::EncodeMultipartSendRequest.GoodTest
+  - dsp/base::NegotiateTransferParams.TestEncodeNegotiateTransferParamsRespPass
+  - dsp/base::PackPLDMMessage.BadPathTest
+  - dsp/base::PackPLDMMessage.RequestMessageGoodPath
+  - dsp/base::PackPLDMMessage.ResponseMessageGoodPath
+  - dsp/base::SetTID.testGoodEncodeRequest
+  - dsp/firmware_update::ActivateFirmware.goodPathEncodeRequest
+  - dsp/firmware_update::ApplyComplete.goodPathEncodeResponse
+  - dsp/firmware_update::CancelUpdate.goodPathEncodeRequest
+  - dsp/firmware_update::CancelUpdateComponent.goodPathEncodeRequest
+  - dsp/firmware_update::GetDownstreamFirmwareParameters.goodPathEncodeRequest
+  - dsp/firmware_update::GetFirmwareParameters.goodPathEncodeRequest
+  - dsp/firmware_update::GetFirmwareParameters.goodPathEncodeResponse
+  - dsp/firmware_update::GetFirmwareParameters.goodPathEncodeResponseNoPending
+  - dsp/firmware_update::GetStatus.goodPathDecodeResponse
+  - dsp/firmware_update::GetStatus.goodPathEncodeRequest
+  - dsp/firmware_update::PassComponentTable.goodPathEncodeRequest
+  - dsp/firmware_update::QueryDeviceIdentifiers.goodPathEncodeRequest
+  - dsp/firmware_update::QueryDeviceIdentifiers.goodPathEncodeResponse
+  - dsp/firmware_update::QueryDownstreamDevices.goodPathEncodeRequest
+  - dsp/firmware_update::QueryDownstreamIdentifiers.encodeRequestInvalidErrorPaths
+  - dsp/firmware_update::QueryDownstreamIdentifiers.goodPathEncodeRequest
+  - dsp/firmware_update::RequestDownstreamDeviceUpdate.encodeErrorResponse
+  - dsp/firmware_update::RequestDownstreamDeviceUpdate.encodeResponseWithTransferLimit
+  - dsp/firmware_update::RequestDownstreamDeviceUpdate.encodeResponseWithoutTransferLimit
+  - dsp/firmware_update::RequestDownstreamDeviceUpdate.goodPathEncodeRequest
+  - dsp/firmware_update::RequestFirmwareData.goodPathEncodeResponse
+  - dsp/firmware_update::RequestUpdate.goodPathDecodeResponse
+  - dsp/firmware_update::RequestUpdate.goodPathEncodeRequest
+  - dsp/firmware_update::TransferComplete.goodPathEncodeResponse
+  - dsp/firmware_update::UpdateComponent.goodPathEncodeRequest
+  - dsp/firmware_update::VerifyComplete.goodPathEncodeResponse
+  - dsp/fru::GetFRURecordByOption.testGoodEncodeRequest
+  - dsp/fru::GetFruRecordTable.testBadEncodeResponse
+  - dsp/fru::GetFruRecordTable.testGoodEncodeRequest
+  - dsp/fru::GetFruRecordTable.testGoodEncodeResponse
+  - dsp/fru::GetFruRecordTableMetadata.testGoodEncodeRequest
+  - dsp/platform::EncodeSetNumericEffecterEnableResp.testGoodEncode
+  - dsp/platform::GetStateEffecterStates.testEncodeAndDecodeRequest
+  - dsp/platform::GetStateEffecterStates.testEncodeAndDecodeResponse
+  - dsp/platform::SetNumericEffecterEnable.testGoodEncodeRequest
+  - dsp/platform::SetNumericSensorEnable.testGoodEncodeRequest
+  - oem/ibm/fileio::FileAck.testBadEncodeResponse
+  - oem/ibm/fileio::FileAck.testGoodEncodeRequest
+  - oem/ibm/fileio::FileAck.testGoodEncodeResponse
+  - oem/ibm/fileio::FileAckWithMetadata.testBadEncodeResponse
+  - oem/ibm/fileio::FileAckWithMetadata.testGoodEncodeRequest
+  - oem/ibm/fileio::FileAckWithMetadata.testGoodEncodeResponse
+  - oem/ibm/fileio::GetFileTable.BadEncodeResponse
+  - oem/ibm/fileio::GetFileTable.GoodEncodeResponse
+  - oem/ibm/fileio::NewFile.testBadEncodeResponse
+  - oem/ibm/fileio::NewFile.testGoodEncodeRequest
+  - oem/ibm/fileio::NewFile.testGoodEncodeResponse
+  - oem/ibm/fileio::NewFileAvailableWithMetaData.testBadEncodeResponse
+  - oem/ibm/fileio::NewFileAvailableWithMetaData.testGoodEncodeRequest
+  - oem/ibm/fileio::NewFileAvailableWithMetaData.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadFile.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadFile.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFile.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByType.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByType.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileByType.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByTypeMemory.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByTypeMemory.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileByTypeMemory.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileIntoMemory.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileMemory.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileMemory.testGoodEncodeResponse
+  - oem/ibm/fileio::WriteFile.testGoodEncodeRequest
+  - oem/ibm/fileio::WriteFile.testGoodEncodeResponse
+  - oem/ibm/host::GetAlertStatus.testGoodEncodeResponse
+  - oem/meta/fileio::EncodeOemMetaFileIoReadResp.testGoodEncodeReadAttrResponse
+  - oem/meta/fileio::EncodeOemMetaFileIoReadResp.testGoodEncodeReadDataResponse
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

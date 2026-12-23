@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/net/ip/tcp.c` implements TCP. When `CONFIG_NET_TCP_MAX_RECV_WINDOW_SIZE` and `CONFIG_NET_TCP_MAX_SEND_WINDOW_SIZE` are not set, the receive and send windows are derived from the size of the network buffer pools.
+
+The window field of a TCP header is 16 bits wide. With a buffer configuration whose derived window comes to 65536 or more, the stack advertises a receive window of zero, as if the connection were closed, and the connection stalls. A derived window must never exceed the largest value the header can carry (65535), for both directions and for both buffer-pool layouts (fixed-size data buffers and the packet data pools); smaller derived windows and explicitly configured windows stay as they are.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

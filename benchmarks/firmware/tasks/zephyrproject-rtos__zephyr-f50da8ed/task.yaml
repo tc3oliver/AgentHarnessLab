@@ -1,0 +1,40 @@
+id: zephyrproject-rtos__zephyr-f50da8ed
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 87e55bdaea16896eda4005661b1fb3df0feb0a98
+  gold_commit: f50da8ed946f4891f2554c0f9edbe96e5e5e7b06
+  archive_sha256: 7844516732f496d12bc1832cffc8d392c7ecbb6d0ae6d9126455c6f563894616
+  author_date: '2026-11-28'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/net/tcp
+  fail_to_pass:
+  - net.tcp.max_window.net_tcp.client_sack_recv_block
+  - net.tcp.no_fast_retransmit.net_tcp.client_ipv4
+  - net.tcp.no_fast_retransmit.net_tcp.client_ipv6
+  - net.tcp.no_fast_retransmit.net_tcp.client_rst_on_unexpected_ack_on_syn
+  - net.tcp.no_socket_buffer_options.net_tcp.client_sack_recv_block
+  - net.tcp.sack_recv_only.net_tcp.client_ipv4
+  - net.tcp.sack_recv_only.net_tcp.client_ipv6
+  - net.tcp.sack_recv_only.net_tcp.client_rst_on_unexpected_ack_on_syn
+  - net.tcp.sack_scoreboard_1.net_tcp.client_sack_recv_block
+  - net.tcp.simple.net_tcp.client_sack_recv_block
+  - net.tcp.variable_buf_size.net_tcp.client_sack_recv_block
+  - net.tcp.window_scale.net_tcp.client_sack_recv_block
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/portability/cmsis_rtos_v2/thread.c` is the CMSIS-RTOS v2 thread API on top of Zephyr; a thread can be created with a caller-provided control block (`osThreadAttr_t.cb_mem`), and terminated threads stay known so `osThreadJoin()` and `osThreadGetState()` still recognise them.
+
+If an application creates a thread in the control block of a thread that has terminated, and another thread was created after that one, the later thread is no longer recognised by the CMSIS API: `osThreadGetState()`, `osThreadJoin()` and the other calls on its id stop working. Reusing the control block of a terminated thread must leave all other threads, running or terminated, recognised and usable, whichever position in creation order the reused one had.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

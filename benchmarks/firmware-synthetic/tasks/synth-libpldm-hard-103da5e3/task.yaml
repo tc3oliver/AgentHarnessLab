@@ -1,0 +1,73 @@
+id: synth-libpldm-hard-103da5e3
+benchmark: firmware-synthetic-libpldm
+tier: hard
+knobs:
+  n_functions: 4
+  removed_exec_lines: 67
+  n_test_binaries: 1
+  n_fail_to_pass: 6
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/platform.c::decode_get_state_effecter_states_req
+  name: decode_get_state_effecter_states_req
+  file: src/dsp/platform.c
+  start: 3195
+  end: 3216
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - effecter_id
+- id: src/dsp/platform.c::decode_get_state_effecter_states_resp
+  name: decode_get_state_effecter_states_resp
+  file: src/dsp/platform.c
+  start: 3219
+  end: 3268
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - resp
+- id: src/dsp/platform.c::encode_get_state_effecter_states_req
+  name: encode_get_state_effecter_states_req
+  file: src/dsp/platform.c
+  start: 3159
+  end: 3192
+  ret: int
+  params:
+  - instance_id
+  - effecter_id
+  - msg
+  - payload_length
+- id: src/dsp/platform.c::encode_get_state_effecter_states_resp
+  name: encode_get_state_effecter_states_resp
+  file: src/dsp/platform.c
+  start: 3271
+  end: 3320
+  ret: int
+  params:
+  - instance_id
+  - resp
+  - msg
+  - payload_length
+tests:
+  binaries:
+  - dsp/platform
+  fail_to_pass:
+  - dsp/platform::GetStateEffecterStates.testBadDecodeRequest
+  - dsp/platform::GetStateEffecterStates.testBadDecodeResponse
+  - dsp/platform::GetStateEffecterStates.testBadEncodeRequest
+  - dsp/platform::GetStateEffecterStates.testBadEncodeResponse
+  - dsp/platform::GetStateEffecterStates.testEncodeAndDecodeRequest
+  - dsp/platform::GetStateEffecterStates.testEncodeAndDecodeResponse
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

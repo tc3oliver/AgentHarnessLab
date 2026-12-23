@@ -1,0 +1,32 @@
+id: edk2__edk2-c7b27944
+stack: edk2-host
+domain: bios
+category: bugfix
+language: [c]
+difficulty_estimate: medium
+source:
+  repo: tianocore/edk2
+  base_commit: 1ddcb9fc6b4164e882687b031e8beacfcf7df29e
+  gold_commit: c7b27944218130cca3bbb20314ba5b88b5de4aa4
+  archive_sha256: 201c730a537b3c73c3b85a50e8531e6dbd71be8c995768ef05c2e1d275266d63
+  author_date: "2024-01-12"
+  license: BSD-2-Clause-Patent
+submodules:
+  - UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+  - UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+  - UnitTestFrameworkPkg/Library/SubhookLib/subhook
+  - BaseTools/Source/C/BrotliCompress/brotli
+  - MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+  - MdePkg/Library/MipiSysTLib/mipisyst
+  - CryptoPkg/Library/OpensslLib/openssl
+  - CryptoPkg/Library/MbedTlsLib/mbedtls
+submodule_urls:
+  UnitTestFrameworkPkg/Library/SubhookLib/subhook: https://github.com/tianocore/edk2-subhook.git
+test_paths: ["/InternalUnitTest/", "HostTest\\.dsc$"]
+tests:
+  runner: cmocka-edk2
+  no_werror: true
+  dsc: [SecurityPkg/Test/SecurityPkgHostTest.dsc]
+  fail_to_pass:
+    - "DxeTpm2MeasuredBootLibTest::Tests PE Image and FileSize checks for overflow"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 1800}

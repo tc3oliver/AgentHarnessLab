@@ -69,6 +69,8 @@ class BenchmarkInfo(BaseModel):
     profile: str
     benchmarks: list[str]
     skipped: dict[str, str] = {}
+    synthetic: list[str] = []
+    """Benchmarks among `benchmarks` whose tasks are made from real code by a rule (not upstream tasks)."""
     base_images: dict[str, str] = {}
     """Task id to the digest of the base image the run was checked against (`benchmark run`, from the
     benchmark's image lock). Tasks without a lock entry are absent: their base image is not pinned."""

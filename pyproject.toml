@@ -61,6 +61,13 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "PTH", "S", "C4"]
 # Benchmark tooling runs fixed git/docker/pytest commands; hidden tests are plain pytest/unittest files.
 "benchmarks/devbench/tools/*" = ["S101", "S603", "S607"]
 "benchmarks/devbench/tools/fetch_source.py" = ["E501"]  # copied into every task image; editing it changes all image tags
+"benchmarks/firmware/tools/*" = ["S101", "S603", "S607", "S602"]
+"benchmarks/firmware/tools/fetch_source.py" = ["E501"]
+"benchmarks/firmware/tools/make_task.py" = ["E501"]  # Dockerfile template lines
+"benchmarks/firmware/spec/tools/*" = ["S101", "S603", "S607", "S602", "E501", "E402", "PTH123", "RUF005"]
+"benchmarks/firmware-synthetic/tools/*" = ["S101", "S603", "S607", "S602", "E402", "E501", "PTH", "S108", "RUF005", "C416"]
+"benchmarks/firmware-synthetic/tools/fetch_source.py" = ["E501"]
+"benchmarks/firmware-synthetic/tools/make_task.py" = ["E501", "E402"]  # Dockerfile template lines
 "benchmarks/frontend/tools/*" = ["S101", "S603", "S607"]
 "benchmarks/frontend/tools/make_tasks.py" = ["E501"]  # Dockerfile and instruction templates
 "benchmarks/devbench/hidden/*" = ["S101", "S102", "SIM102", "RUF015"]

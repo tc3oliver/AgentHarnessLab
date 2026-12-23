@@ -1,0 +1,26 @@
+name: firmware-coreboot
+title: Boot firmware repository tasks (coreboot)
+domain: bios
+coverage: proxy
+level: agent
+status: available
+dataset: configs/datasets/firmware-coreboot.yaml
+license: GPL-2.0-only
+verification: coreboot host cmocka unit tests (make build-unit-tests) in a container; fail-to-pass and pass-to-pass per test
+notes: >-
+  5 tasks from public coreboot history (EFI variable store lookups, SPD cache region check, strnlen overflow, AMD
+  MADT disabled domains, fw_config override mask refactor across lib, coreboot table and mainboards), commit dates 2024-08 to 2026-11. Covered: source-level fixes that a host cmocka test
+  can observe. Not covered: real boards, romstage/ramstage boot, payloads, QEMU boot. Source is GPL-2.0-only and
+  is fetched by sha256 at image build, never committed.
+prepare:
+  - repo: https://github.com/coreboot/coreboot
+    generator: benchmarks/firmware/tools/make_edk2_task.py
+    tasks: benchmarks/firmware/tasks/coreboot__coreboot-*
+profiles:
+  smoke: [coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763]
+  quick: [coreboot__coreboot-d34d28b2, coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763, coreboot__coreboot-6a803d8d]
+  full: all
+hashes:
+  smoke: sha256:4fb51e9376e56c080941afbbe8c046ed1c3fdfeebd7fad74001028ae18a27a14
+  quick: sha256:542a826ffea18a8122f850e6565882f39f5947df447fe9386f36043876eedf06
+  full: sha256:3e3e70030a3fb092fa75db0115464ad04b0d36e215cddab1ad2558f39e9df5d6

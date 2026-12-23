@@ -1,0 +1,6 @@
+# Image for the offline steps (coverage, discovery): the same toolchain as the task images, plus ctags and gcov.
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gcc g++ meson ninja-build pkg-config git ca-certificates python3 libgtest-dev libgmock-dev universal-ctags python3-yaml \
+    && rm -rf /var/lib/apt/lists/*

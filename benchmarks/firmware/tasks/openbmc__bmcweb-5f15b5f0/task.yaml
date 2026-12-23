@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-5f15b5f0
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/bmcweb
+  base_commit: 9fa02b0013a5bfe2a68221bc53af888eba484ffe
+  gold_commit: 5f15b5f014bf778f22431935db4fa486e18efe96
+  archive_sha256: 6f9d718bfd7d16b25ad20c230ace7eaf315742a9a3e5226b35f48efc9726e6dd
+  author_date: '2026-05-21'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 106641591627337d60d8cd1d8863f00f0b6d439a
+    sha256: 4ff2d756c6a7bd089f6eb6395d6df52eba9561db9b032fa0253376116bd7bac4
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - http_response_test::HttpResponse.ZstdHandleEncodingDoesNotCloseFileFd
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800
