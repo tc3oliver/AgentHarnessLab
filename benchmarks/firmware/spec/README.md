@@ -41,7 +41,7 @@ Fixed rules, set before any model was run on this task:
 - Hidden (in `tests/` only): the other 22 graded tests of `fru.cpp`.
 - Grading: `tests/restore.tar` holds the pristine tree (build files, headers, every source file except
   `src/dsp/fru.c`, all tests with the full `fru.cpp`). The verifier first checks that `/tests` holds exactly the
-  shipped files (`manifest.json`; Harbor's upload merges, so the agent may have planted a file there), then deletes
+  shipped files (the `MANIFEST` sealed into `verify.py`; Harbor's upload merges, so the agent may have planted a file there), then deletes
   every top-level entry of the agent's `/app` except `.git` (symlinks included), unpacks the tarball, keeps only the
   agent's `src/dsp/fru.c`, builds with meson and runs the suites. Reward 1.0 only if exactly the 31 suites listed in
   `task.yaml` (`expected_suites`) ran and all passed; a missing or extra suite is a failure. Committing changed tests

@@ -503,7 +503,7 @@ def main() -> None:
             f2p_bad.append(spec)
             details.setdefault("f2p_output", {})[spec] = f"xml_ok={xml_ok} exit={status} " + tail[-600:]
     integrity("fail-to-pass run")
-    solved = not p2p_bad and not f2p_bad
+    solved = bool(config["fail_to_pass"]) and not p2p_bad and not f2p_bad  # nothing to grade is never a pass
     finish(1.0 if solved else 0.0, "graded", fail_to_pass_failed=f2p_bad, pass_to_pass_failed=p2p_bad)
 
 

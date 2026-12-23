@@ -1,6 +1,7 @@
 """The compile and link allow-list, the symlink-safe restore and the config-free clean of plan_rebuild.py."""
 
 import io
+import os
 import subprocess
 import sys
 import tarfile
@@ -122,3 +123,84 @@ def test_clean_ignores_the_agents_git_config(tmp_path):
     assert not (tmp_path / "out").exists()
     assert (tmp_path / "keep.c").exists()
     assert (other / "out/o.o").exists()
+
+
+# Root steps with paths from the build user: no symlink is ever followed.
+def _own() -> int:
+    return os.getuid()
+
+
+def test_write_file_replaces_and_refuses_links(tmp_path: Path) -> None:
+    root = tmp_path / "build"
+    (root / "test").mkdir(parents=True)
+    plan_rebuild.write_file(root, "test/a.S", "one\n", _own())
+    plan_rebuild.write_file(root, "test/a.S", "two\n", _own())
+    assert (root / "test/a.S").read_text() == "two\n"
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (root / "test/link").symlink_to(victim)
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.write_file(root, "test/link/payload", "x", _own())
+    assert not (victim / "payload").exists()
+    (root / "test/leaf").symlink_to(victim / "target")
+    plan_rebuild.write_file(root, "test/leaf", "y", _own())  # the link itself is replaced, not followed
+    assert not (victim / "target").exists()
+    assert not (root / "test/leaf").is_symlink()
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.write_file(root, "../escape", "x", _own())
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.write_file(root, "/etc/passwd", "x", _own())
+
+
+def test_unlink_file_keeps_what_a_link_points_to(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    victim = tmp_path / "bin"
+    victim.mkdir()
+    (victim / "chown").write_text("real")
+    root.mkdir()
+    (root / "link").symlink_to(victim)
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.unlink_file(root, "link/chown")
+    assert (victim / "chown").exists()
+    (root / "leaf").symlink_to(victim / "chown")
+    plan_rebuild.unlink_file(root, "leaf")
+    assert not (root / "leaf").is_symlink()
+    assert (victim / "chown").exists()
+    plan_rebuild.unlink_file(root, "missing/dir/file")  # nothing there: fine
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.unlink_file(root, "../bin/chown")
+
+
+def test_make_dirs_creates_below_the_root_only(tmp_path: Path) -> None:
+    root = tmp_path / "Build"
+    root.mkdir()
+    plan_rebuild.make_dirs(root, "X64/Pkg/OUTPUT", _own())
+    assert (root / "X64/Pkg/OUTPUT").is_dir()
+    plan_rebuild.make_dirs(root, "X64/Pkg/OUTPUT", _own())  # again: fine
+    victim = tmp_path / "usr"
+    victim.mkdir()
+    (root / "up").symlink_to(victim)
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.make_dirs(root, "up/evil", _own())
+    assert not (victim / "evil").exists()
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.make_dirs(root, "../outside", _own())
+
+
+def test_read_file_refuses_links(tmp_path: Path) -> None:
+    (tmp_path / "ok").write_text("hi")
+    assert plan_rebuild.read_file(tmp_path, "ok") == "hi"
+    (tmp_path / "ln").symlink_to(tmp_path / "ok")
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.read_file(tmp_path, "ln")
+
+
+def test_chown_tree_refuses_links_and_hardlinks(tmp_path: Path) -> None:
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d/f").write_text("x")
+    assert plan_rebuild.chown_tree(tmp_path / "d", _own()) == []
+    (tmp_path / "d/l").symlink_to("/usr/bin")
+    assert plan_rebuild.chown_tree(tmp_path / "d", _own()) == [str(tmp_path / "d/l")]
+    (tmp_path / "d/l").unlink()
+    os.link(tmp_path / "d/f", tmp_path / "d/h")
+    assert len(plan_rebuild.chown_tree(tmp_path / "d", _own())) == 2

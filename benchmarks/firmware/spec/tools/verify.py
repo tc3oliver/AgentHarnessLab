@@ -448,4 +448,6 @@ bad += [f"{n} (unexpected)" for n in sorted(ran - expected)]
 if untrusted:
     details["untrusted"] = {Path(k).name: v[:3] for k, v in sorted(untrusted.items())[:20]}
 fru_detail = failures.get("dsp/fru", "")[:3000]
-finish(1.0 if not bad else 0.0, "graded", suites=suites, failed_suites=bad, fru_summary=fru_detail)
+finish(
+    1.0 if expected and not bad else 0.0, "graded", suites=suites, failed_suites=bad, fru_summary=fru_detail
+)

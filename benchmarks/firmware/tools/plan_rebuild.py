@@ -9,11 +9,13 @@ or a header search path outside the tree and the system."""
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import re
 import shlex
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -185,6 +187,131 @@ def run_argvs(
     done = run_user(cmd, timeout)
     plan.unlink(missing_ok=True)
     return None if done.returncode == 0 else (done.stdout + done.stderr)[-800:]
+
+
+# Root steps whose paths come from the build user (a make log, a JSON file, a plan) go through these. Each
+# walks the path one component at a time from "/" with O_NOFOLLOW, so a symlink the build user planted on it
+# is refused, never followed. The build user's processes are killed before a root step, so nothing races.
+class UnsafePath(Exception):
+    """A path that escapes its root, or has a symlink on it."""
+
+
+def _parts(root: Path | str, path: Path | str) -> tuple[list[str], list[str]]:
+    base = os.path.normpath(str(root))
+    full = os.path.normpath(f"{base}/{path}" if not str(path).startswith("/") else str(path))
+    if full != base and not full.startswith(base.rstrip("/") + "/"):
+        raise UnsafePath(f"{path} is outside {root}")
+    return [p for p in base.split("/") if p], [p for p in full[len(base) :].split("/") if p]
+
+
+def _open_dir(root: Path | str, path: Path | str, make: int | None = None) -> tuple[int, str]:
+    """An fd for the parent directory of `path` below `root`, and the last name. With `make` (a uid) missing
+    directories are created and handed to that uid (and its group)."""
+    base, rest = _parts(root, path)
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for i, part in enumerate(base + rest[:-1]):
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                if make is None or i < len(base):
+                    raise
+                os.mkdir(part, 0o755, dir_fd=fd)
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                os.fchown(nxt, make, make)
+            except OSError as exc:
+                raise UnsafePath(f"{path}: {part} is a link or not a directory ({exc.strerror})") from exc
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, rest[-1] if rest else ""
+
+
+def build_uid() -> int:
+    import protected  # the verifier loaded it by path
+
+    return int(protected.BUILD_ID)
+
+
+def write_file(root: Path | str, path: Path | str, data: str, owner: int | None = None) -> None:
+    """Write `data` to root/path, replacing a regular file, refusing any symlink on the way."""
+    fd, name = _open_dir(root, path)
+    try:
+        if not name:
+            raise UnsafePath(f"{path} names the root")
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=fd)
+        out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+        with os.fdopen(out, "w") as handle:
+            handle.write(data)
+            if owner is not None:
+                os.fchown(handle.fileno(), owner, owner)
+    finally:
+        os.close(fd)
+
+
+def read_file(root: Path | str, path: Path | str, limit: int = 1 << 20) -> str:
+    """The text of a regular file at root/path, refusing any symlink on the way."""
+    fd, name = _open_dir(root, path)
+    try:
+        out = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        with os.fdopen(out, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise UnsafePath(f"{path} is not a regular file")
+            return handle.read(limit).decode(errors="replace")
+    except OSError as exc:
+        raise UnsafePath(f"{path}: {exc.strerror}") from exc
+    finally:
+        os.close(fd)
+
+
+def unlink_file(root: Path | str, path: Path | str) -> None:
+    """Remove root/path if it exists (a symlink at the end is removed itself, never followed)."""
+    try:
+        fd, name = _open_dir(root, path)
+    except FileNotFoundError:
+        return
+    try:
+        if name:
+            os.unlink(name, dir_fd=fd)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def make_dirs(root: Path | str, path: Path | str, owner: int) -> None:
+    """`mkdir -p` root/path with every directory made handed to `owner`, refusing any symlink on the way."""
+    fd, _ = _open_dir(root, Path(path) / "x", make=owner)  # the parents of a dummy leaf: the whole path
+    os.close(fd)
+
+
+def tree_links(root: Path | str) -> list[str]:
+    """Everything under `root` that a root-run chown or write must not meet: symlinks, hard-linked files,
+    and anything that is not a plain file or directory. Nothing is followed."""
+    found: list[str] = []
+    for dirpath, dirs, files in os.walk(root, followlinks=False):
+        for name in [*dirs, *files]:
+            full = f"{dirpath}/{name}"
+            mode = os.lstat(full)
+            plain = stat.S_ISDIR(mode.st_mode) or (stat.S_ISREG(mode.st_mode) and mode.st_nlink == 1)
+            if not plain:
+                found.append(full)
+    return found
+
+
+def chown_tree(root: Path | str, owner: int) -> list[str]:
+    """Hand everything below `root` to `owner` without following a link. Returns the links found (nothing is
+    changed then); [] on success."""
+    if bad := tree_links(root):
+        return bad
+    os.lchown(root, owner, owner)
+    for dirpath, dirs, files in os.walk(root, followlinks=False):
+        for name in [*dirs, *files]:
+            os.lchown(f"{dirpath}/{name}", owner, owner)
+    return []
 
 
 MAX_REPORT = 8_000_000

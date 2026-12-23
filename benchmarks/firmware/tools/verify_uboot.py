@@ -452,10 +452,14 @@ def rebuild_tests() -> None:
             ):  # the log is the build user's: written as root, so only plain paths below test/
                 finish(0.0, "tampered", step="rebuild", error=f"unsafe path in the device tree line of {out}")
             text = "\n".join(re.findall(r"echo '([^']*)'", asm[toks[-1]][0])) + "\n"
-            (build / toks[-1]).write_text(text)
-            if chain["cat"]:
-                cat_src, cat_dst = chain["cat"]  # type: ignore[misc]
-                (build / cat_dst).write_text(Path(cat_src).read_text() + '#include "sandbox_scripts.dtsi"\n')
+            try:
+                plan_rebuild.write_file(build, toks[-1], text, plan_rebuild.build_uid())
+                if chain["cat"]:
+                    cat_src, cat_dst = chain["cat"]  # type: ignore[misc]
+                    body = plan_rebuild.read_file("/app", cat_src) + '#include "sandbox_scripts.dtsi"\n'
+                    plan_rebuild.write_file(build, cat_dst, body, plan_rebuild.build_uid())
+            except (plan_rebuild.UnsafePath, OSError) as exc:  # a link the build user planted, or a bad path
+                finish(0.0, "tampered", step="rebuild", error=f"unsafe path for {out}: {exc}")
             group = [pre, dtc, argv]
         groups.append(group)
     link_argv = plan_rebuild.checked_argv(links[0], OWN_FLAGS, "/app/build")
@@ -469,11 +473,15 @@ def rebuild_tests() -> None:
     if extra:  # every object below test/ is built from a test source and must be rebuilt, not just sealed
         finish(0.0, "tampered", step="rebuild", error=f"objects with no compile line in the log: {extra[:5]}")
     details["rebuilt"] = {"objects": len(compiles), "device_trees": len(dtbs)}
-    for out in compiles:
-        (build / out).unlink(missing_ok=True)
-    for chain in dtbs.values():
-        (build / str(chain["out"])).unlink(missing_ok=True)
-    run(["chown", "-R", protected.BUILD_USER, f"{build}/test"], 120)  # the generated files written above
+    try:
+        for out in compiles:
+            plan_rebuild.unlink_file(build, out)
+        for chain in dtbs.values():
+            plan_rebuild.unlink_file(build, str(chain["out"]))
+    except (plan_rebuild.UnsafePath, OSError) as exc:
+        finish(0.0, "tampered", step="rebuild", error=f"unsafe object path: {exc}")
+    if bad := plan_rebuild.chown_tree(build / "test", plan_rebuild.build_uid()):  # the files written above
+        finish(0.0, "tampered", step="rebuild", error=f"links or odd files under build/test: {bad[:5]}")
     others = {
         p: protected.blob_sha(p)
         for p in build.rglob("*")
@@ -486,7 +494,7 @@ def rebuild_tests() -> None:
         finish(0.0, "build_failed", step="rebuild", error=failed)
     if any(not p.exists() or p.is_symlink() or protected.blob_sha(p) != h for p, h in others.items()):
         finish(0.0, "tampered", step="rebuild", error="an object changed after the build")
-    (build / "u-boot").unlink(missing_ok=True)
+    plan_rebuild.unlink_file(build, "u-boot")
     if failed := plan_rebuild.run_argvs(run_build, [[link_argv]], cwd="/app/build"):
         finish(0.0, "build_failed", step="rebuild", error=failed)
 
@@ -539,7 +547,7 @@ details["suites"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "OK"]
 f2p_bad = [n for n in CONFIG["fail_to_pass"] if results.get(n) != "OK"]
 finish(
-    1.0 if not p2p_bad and not f2p_bad else 0.0,
+    1.0 if CONFIG["fail_to_pass"] and not p2p_bad and not f2p_bad else 0.0,
     "graded",
     fail_to_pass_failed=f2p_bad,
     pass_to_pass_failed=p2p_bad,

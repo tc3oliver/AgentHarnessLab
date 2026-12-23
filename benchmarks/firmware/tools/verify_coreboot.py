@@ -402,8 +402,11 @@ def rebuild_tests() -> None:
         if argv is None:
             finish(0.0, "tampered", step="rebuild", error=f"unsafe link command for {out}")
         link_groups.append([argv])
-    for path in [*links, *rebuilt, *(f"{o}.orig" for o in rebuilt)]:
-        (APP / path).unlink(missing_ok=True)
+    try:
+        for path in [*links, *rebuilt, *(f"{o}.orig" for o in rebuilt)]:
+            plan_rebuild.unlink_file(APP, path)
+    except (plan_rebuild.UnsafePath, OSError) as exc:  # a path from the make plan, or a planted link
+        finish(0.0, "tampered", step="rebuild", error=f"unsafe object path: {exc}")
     if failed := plan_rebuild.run_argvs(run_build, compile_groups):
         finish(0.0, "build_failed", step="rebuild", error=failed)
     if any(protected.blob_sha(APP / o) != h for o, h in seal.items() if (APP / o).exists()) or any(
@@ -482,7 +485,7 @@ details["suites"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "OK"]
 f2p_bad = [n for n in CONFIG["fail_to_pass"] if results.get(n) != "OK"]
 finish(
-    1.0 if not p2p_bad and not f2p_bad else 0.0,
+    1.0 if CONFIG["fail_to_pass"] and not p2p_bad and not f2p_bad else 0.0,
     "graded",
     fail_to_pass_failed=f2p_bad,
     pass_to_pass_failed=p2p_bad,

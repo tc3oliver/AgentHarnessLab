@@ -426,8 +426,11 @@ def rebuild_tests() -> None:
             }
         )
     details["rebuilt"] = {"objects": n_objs, "configurations": len(bdirs)}
-    for p in stale:
-        p.unlink(missing_ok=True)
+    try:
+        for p in stale:
+            plan_rebuild.unlink_file("/app", p)
+    except (plan_rebuild.UnsafePath, OSError) as exc:  # a path from compile_commands.json, or a planted link
+        finish(0.0, "tampered", step="rebuild", error=f"unsafe object path: {exc}")
     for d, dgroups in groups.items():
         if failed := plan_rebuild.run_argvs(run_build, dgroups, cwd=str(d)):
             finish(0.0, "build_failed", step="rebuild", error=failed)
@@ -482,7 +485,7 @@ details["cases"] = dict(sorted(results.items()))
 p2p_bad = [n for n in CONFIG["pass_to_pass"] if results.get(n) != "passed"]
 f2p_bad = [n for n in CONFIG["fail_to_pass"] if results.get(n) != "passed"]
 finish(
-    1.0 if not p2p_bad and not f2p_bad else 0.0,
+    1.0 if CONFIG["fail_to_pass"] and not p2p_bad and not f2p_bad else 0.0,
     "graded",
     fail_to_pass_failed=f2p_bad,
     pass_to_pass_failed=p2p_bad,

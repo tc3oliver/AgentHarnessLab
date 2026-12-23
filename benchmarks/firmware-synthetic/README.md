@@ -74,7 +74,7 @@ Doxygen comment of the prototype in `include/libpldm/*.h` (when there is one), a
 
 ## The grader and what it does not defend against
 
-The verifier first checks that `/tests` holds exactly the shipped files (`manifest.json`; Harbor's upload merges, so the
+The verifier first checks that `/tests` holds exactly the shipped files (the `MANIFEST` sealed into `verify.py`; Harbor's upload merges, so the
 agent may have planted a file there), then deletes everything except the `.c` and `.h` files under `src/` and the `.h`
 files under `include/` (symlinks included), extracts the pristine tree (`tests/base_tree.tar.gz`, uploaded after the
 agent finished), configures, builds, runs every test and requires every F2P and P2P case to pass. Edited tests, build

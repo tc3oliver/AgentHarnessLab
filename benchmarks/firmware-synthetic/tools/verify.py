@@ -470,7 +470,7 @@ p2p_bad = [c for c in CONFIG["pass_to_pass"] if cases.get(c) is not True]
 details["n_cases"] = len(cases)
 if untrusted:
     details["untrusted"] = {Path(k).name: v[:3] for k, v in sorted(untrusted.items())[:20]}
-solved = not f2p_bad and not p2p_bad
+solved = bool(CONFIG["fail_to_pass"]) and not f2p_bad and not p2p_bad  # nothing to grade is never a pass
 finish(
     1.0 if solved else 0.0,
     "graded",
