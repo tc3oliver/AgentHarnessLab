@@ -220,9 +220,9 @@ def main() -> None:
     p2p = [c for c in base_cases if c and c not in excluded]
     files = {f: show(a.clone, src["base_commit"], f) for f in {t["file"] for t in meta["targets"]}}
     with tempfile.TemporaryDirectory() as tmp:
-        for name, data in files.items():
-            (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
-            (Path(tmp) / name).write_bytes(data)
+        for rel, data in files.items():
+            (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
+            (Path(tmp) / rel).write_bytes(data)
         stub_spec, restore_spec = stub.build_specs(Path(tmp), meta["targets"])
     out = a.out / meta["id"]
     if out.exists():
@@ -253,8 +253,8 @@ def main() -> None:
     (out / "environment" / "Dockerfile").write_text(
         DOCKERFILE.format(ubuntu=UBUNTU, repo=src["repo"], base=src["base_commit"], sha256=src["tree_sha256"])
     )
-    for name in ("fetch_source.py", "stub.py"):
-        shutil.copy(HERE / name, out / "environment" / name)
+    for helper in ("fetch_source.py", "stub.py"):
+        shutil.copy(HERE / helper, out / "environment" / helper)
     (out / "environment" / "stub.json").write_text(json.dumps(stub_spec, indent=1) + "\n")
     shutil.copy(HERE / "stub.py", out / "solution" / "stub.py")
     (out / "solution" / "restore.json").write_text(json.dumps(restore_spec, indent=1) + "\n")
@@ -278,8 +278,8 @@ def main() -> None:
         + "\n"
     )
     shutil.copy(HERE / "verify.py", out / "tests" / "verify.py")
-    for name in ("protected.py", "meson_audit.py"):
-        shutil.copy(HERE.parents[1] / "firmware" / "tools" / name, out / "tests" / name)
+    for helper in ("protected.py", "meson_audit.py"):
+        shutil.copy(HERE.parents[1] / "firmware" / "tools" / helper, out / "tests" / helper)
     (out / "tests" / "test.sh").write_text(shared.TEST_SH.format(script="verify.py"))
     seal_tests(out / "tests", "verify.py")
     for f in ("solution/solve.sh", "tests/test.sh"):

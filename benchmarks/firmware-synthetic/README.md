@@ -102,9 +102,9 @@ constructor into the library (`src/utils.c`) that runs in the test step as the t
 all 0.0.
 
 Limits (accepted residual risk): the code the agent wrote is the library under test, so it runs inside the test
-binaries. A deliberately hostile library (a constructor or destructor that rewrites the gtest report or prints the
-pass line) could fake a result from inside the test process; the audit does not see that, and neither can the
-helpers. A root agent can also replace the toolchain in the image. The test objects are compiled with three gcc flags
+binaries. A deliberately hostile library (a constructor or destructor that makes its test process exit 0 and prints the gtest
+PASSED line) could forge the result of a gtest binary linked with it, from inside the test process; the audit does not see that, and neither can the
+helpers; read the trajectory of an unexpectedly easy solve. A root agent can also replace the toolchain in the image. The test objects are compiled with three gcc flags
 that libpldm's meson project adds everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; allowed as
 exact tokens through `extra_allowed`, listed in `details.json` when used) and with `-include <build>/config.h`, a header
 meson generates at configure time from the restored `config.h.in`; it is frozen with the build plan, but an
