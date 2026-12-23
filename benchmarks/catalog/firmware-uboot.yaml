@@ -21,6 +21,6 @@ profiles:
   quick: [u-boot__u-boot-c1958b5f, u-boot__u-boot-fa836529, u-boot__u-boot-fc4faedf, u-boot__u-boot-f3c13366, u-boot__u-boot-0ba7fd7e]
   full: all
 hashes:
-  smoke: sha256:721c7520fb4fdda20e5cf4869aa1bd296b19febfc81f71b43ef85ded777da488
-  quick: sha256:e5619771a35fa125ba3a3541baea083a9118d3e1afa97a12f756690c8b3f9f28
-  full: sha256:e5619771a35fa125ba3a3541baea083a9118d3e1afa97a12f756690c8b3f9f28
+  smoke: sha256:254e2da4ddcd2789f58d9624d3248b9b1300e564457962fdb6d80bbee274c0b2
+  quick: sha256:a643ed1ad29eddaf48ebb1391148340a7f97a580f939ca8510ef5b06621dbfb6
+  full: sha256:a643ed1ad29eddaf48ebb1391148340a7f97a580f939ca8510ef5b06621dbfb6

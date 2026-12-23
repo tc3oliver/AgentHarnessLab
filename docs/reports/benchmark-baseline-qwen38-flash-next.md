@@ -2,6 +2,10 @@
 
 Status: the first formal baseline of the benchmark framework. It covers the BMC and BIOS suites only.
 
+Update 2026-12-23: these runs used an earlier task set and verifiers that ran in the agent's own container. Tasks
+are now graded in a fresh container with new pinned hashes, and `da76b1d5` is no longer in the suite. The numbers
+below stay as a record; do not compare them with runs on the current suites. A new baseline has not been run.
+
 General Coding and Frontend have no valid baseline yet, for the reasons under "What is not covered".
 
 ## What was run

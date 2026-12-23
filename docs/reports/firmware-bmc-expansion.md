@@ -4,6 +4,12 @@ Date: 2026-12-17. CPU/Docker only. Adds 16 bmcweb and 2 dbus-sensors repository 
 (25 tasks in `firmware-bmc`). Task format, tooling and the difficulty rule are in
 [benchmarks/firmware/README.md](../../benchmarks/firmware/README.md).
 
+Update 2026-12-23: `firmware-bmc` has 24 tasks. `sdbusplus-da76b1d5` was removed: its gold patch changes five
+`meson.build` files, so the verifier has to accept agent changes there, and a `meson.build` can run any command while
+the build is configured. Such a task cannot be verified. The choice does not depend on a model result. Grading also
+moved to a fresh container (see [the README](../../benchmarks/firmware/README.md)); the tables below are the controls of
+2026-12-17 and earlier verifiers.
+
 ## What changed in the environment
 
 - bmcweb: the old link failure (undefined `boost::asio::error::get_netdb_category`) was not a Boost problem. meson
