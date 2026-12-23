@@ -68,6 +68,9 @@ EXTRA_ALLOWED = [["-fdelete-null-pointer-checks"], ["-ftree-vrp"], ["-fdump-lang
 
 TASK_TOML = """\
 schema_version = "1.4"
+# Graded in a fresh container of the same image: only the files under /app reach it, no process, tool or config
+# of the agent container does.
+artifacts = [{{ source = "/app" }}]
 
 [task]
 name = "ahl-firmware/{name}"
@@ -88,6 +91,7 @@ visible_tests = {n_visible}
 hidden_tests_count = {n_hidden}
 
 [verifier]
+environment_mode = "separate"
 timeout_sec = 1200.0
 
 [agent]

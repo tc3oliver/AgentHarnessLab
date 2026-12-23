@@ -56,9 +56,9 @@ profiles:
   - synth-libpldm-hard-103da5e3
   full: all
 hashes:
-  smoke: sha256:fe58ebd8104b1de8979370ff3955242e9006f079e486deb35a54eeaf5c276a04
-  quick: sha256:7e231b545900c80f3e29e1d21cf3847f43d68e0ca884bcc7aed4fe4b6130c2b0
-  full: sha256:d1f57ccb04fd81e89377793796e7ce6c8094d24f4934d58e63406d230df2e1c6
+  smoke: sha256:002fdd38cee06a85444496e2347462fc022479bc4d2ef81273dd4a8e358045bb
+  quick: sha256:156c6126f72a6b893408911d07d9b0995ea865b2d09ed42f13cf0f1491a14312
+  full: sha256:2a7fe76fdcd83ffd51dc29bd3dd80efe5c424a52cd1c2015930c8fc673aecdf6
 prepare:
 - repo: https://github.com/openbmc/libpldm
   generator: benchmarks/firmware-synthetic/tools/make_task.py

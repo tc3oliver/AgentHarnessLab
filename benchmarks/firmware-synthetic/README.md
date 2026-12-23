@@ -104,12 +104,13 @@ all 0.0.
 Limits (accepted residual risk): the code the agent wrote is the library under test, so it runs inside the test
 binaries. A deliberately hostile library (a constructor or destructor that makes its test process exit 0 and prints the gtest
 PASSED line) could forge the result of a gtest binary linked with it, from inside the test process; the audit does not see that, and neither can the
-helpers; read the trajectory of an unexpectedly easy solve. A root agent can also replace the toolchain in the image. The test objects are compiled with three gcc flags
+helpers; read the trajectory of an unexpectedly easy solve. Grading runs in a fresh container that receives only `/app`
+(`environment_mode = "separate"`, see `benchmarks/firmware/README.md`), so a toolchain the agent changed is not used. The test objects are compiled with three gcc flags
 that libpldm's meson project adds everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; allowed as
 exact tokens through `extra_allowed`, listed in `details.json` when used) and with `-include <build>/config.h`, a header
 meson generates at configure time from the restored `config.h.in`; it is frozen with the build plan, but an
 agent-influenced header redefining macros stays in the accepted residual class. Treat a solved task with a tiny diff or a
-trajectory that touches the system tools as suspect. Sibling
+trajectory that ends processes from library code as suspect. Sibling
 functions of one family have the same shape (49 of the 286 pool functions have a same-shaped sibling among the 588 covered functions): an agent
 may copy the pattern of a neighbour; that is part of the task and is not removed. The F2P of a medium task is large
 (median 53 cases): the removed functions are shared by many tests.

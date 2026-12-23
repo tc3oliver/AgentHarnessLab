@@ -204,3 +204,12 @@ def test_chown_tree_refuses_links_and_hardlinks(tmp_path: Path) -> None:
     (tmp_path / "d/l").unlink()
     os.link(tmp_path / "d/f", tmp_path / "d/h")
     assert len(plan_rebuild.chown_tree(tmp_path / "d", _own())) == 2
+
+
+def test_chown_tree_refuses_a_linked_root_and_read_file_a_fifo(tmp_path: Path) -> None:
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    assert plan_rebuild.chown_tree(tmp_path / "link", os.getuid()) == [str(tmp_path / "link")]
+    os.mkfifo(tmp_path / "fifo")
+    with pytest.raises(plan_rebuild.UnsafePath):
+        plan_rebuild.read_file(tmp_path, "fifo")

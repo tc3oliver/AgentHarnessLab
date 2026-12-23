@@ -130,8 +130,14 @@ def compute(patterns: list[str], gold_patch: str, upstream_files: dict[str, list
 
 def blob_sha(path: Path) -> str:
     """Git's blob id of the raw bytes (a symlink hashes its target text), no filters involved."""
-    data = path.readlink().as_posix().encode() if path.is_symlink() else path.read_bytes()
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 (git object id)
+    if path.is_symlink():
+        data = path.readlink().as_posix().encode()
+        return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 (git object id)
+    with path.open("rb") as handle:  # in chunks: a huge file must not exhaust the verifier's memory
+        digest = hashlib.sha1(b"blob %d\0" % os.fstat(handle.fileno()).st_size)  # noqa: S324
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _mode(path: Path) -> str:

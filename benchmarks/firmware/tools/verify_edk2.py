@@ -341,7 +341,7 @@ if (
 ).returncode != 0:
     finish(0.0, "basetools_failed", error=(r.stdout + r.stderr)[-1500:])
 # Old trees trip warnings of newer compilers; `no_werror` drops -Werror from the toolchain flags only.
-setup = [["mkdir", "-p", "Conf"], [*CLEAN, "bash", "-c", "source edksetup.sh >/dev/null"]]
+setup = [["mkdir", "-p", "Conf"], [*CLEAN, "bash", "-c", "source ./edksetup.sh >/dev/null"]]
 if CONFIG.get("no_werror"):
     setup.append(["sed", "-i", "s/ -Werror//g", "Conf/tools_def.txt"])
 for step in setup:
@@ -438,7 +438,7 @@ def plan_argv(line: str) -> list[str] | None:
 
 def build_with_plan(dsc: str) -> None:
     gen = run_build(
-        f"{ENVS}source edksetup.sh >/dev/null && build -p {dsc} -a X64 -t GCC -b NOOPT -n 8 genmake", 900
+        f"{ENVS}source ./edksetup.sh >/dev/null && build -p {dsc} -a X64 -t GCC -b NOOPT -n 8 genmake", 900
     )
     if gen.returncode != 0:
         finish(0.0, "build_failed", dsc=dsc, error=(gen.stdout + gen.stderr)[-1800:])

@@ -1,6 +1,7 @@
 """A generated task.toml names the task after its directory (a loop variable once overwrote it)."""
 
 import ast
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -44,3 +45,16 @@ def test_generated_task_names_match_their_directory() -> None:
         if line != f'name = "ahl-firmware/{toml.parent.name}"':
             wrong[str(toml.parent.relative_to(ROOT))] = line
     assert not wrong
+
+
+@pytest.mark.parametrize("path", GENERATORS, ids=lambda p: p.parent.parent.name + "/" + p.name)
+def test_every_generator_grades_in_a_fresh_container(path: Path) -> None:
+    """A root agent can leave a process that kills or outruns a verifier in its own container, so tasks are
+    graded in a new one that receives only /app."""
+    text = path.read_text()
+    if "from make_task import TASK_TOML" in text:
+        text = (path.parent / "make_task.py").read_text()
+    template = text.split('TASK_TOML = """\\\n', 1)[1].split('"""', 1)[0]
+    head = template.split("[task]", 1)[0].replace("{{", "{").replace("}}", "}")
+    assert tomllib.loads(head)["artifacts"] == [{"source": "/app"}]
+    assert '[verifier]\nenvironment_mode = "separate"\n' in template

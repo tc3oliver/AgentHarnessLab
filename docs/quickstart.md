@@ -23,8 +23,8 @@ uv run agentlab benchmark info --suite general-coding
 `prepare` clones the pinned sources and generates the tasks (they are gitignored; frontend has its own generator, see `benchmarks/frontend/README.md`), and a run refuses a task set
 whose hash differs from the catalog pin. Run it once per checkout: `uv run agentlab benchmark prepare --suite bmc`
 (add `--cache DIR` to reuse existing clones). The `firmware` suite is `bmc` and `bios` together; their scores stay
-separate per benchmark and there is no composite score. Firmware verifiers run as root in the container after the
-agent's phase and fail closed: a missing config, a changed protected file or a symlink gives 0.0 with a stage in
+separate per benchmark and there is no composite score. Firmware tasks are graded in a fresh container that receives only
+the agent's `/app` (Harbor keeps that copy under the trial's `artifacts/`, so plan disk space), and fail closed: a missing config, a changed protected file or a symlink gives 0.0 with a stage in
 `details.json`. Residual risk is listed in `benchmarks/firmware/README.md`.
 
 ## 2. Run

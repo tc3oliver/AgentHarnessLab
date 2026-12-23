@@ -30,9 +30,9 @@ profiles:
   quick: [ahl-fwspec-libpldm-fru]
   full: all
 hashes:
-  smoke: sha256:f084f9d73b0fe5bed2f143b414d122e1f1c1be73c82c895ff21805b2e8ba6b18
-  quick: sha256:f084f9d73b0fe5bed2f143b414d122e1f1c1be73c82c895ff21805b2e8ba6b18
-  full: sha256:f084f9d73b0fe5bed2f143b414d122e1f1c1be73c82c895ff21805b2e8ba6b18
+  smoke: sha256:6af2bbf24d19fe0bae0e2c6843989f6be50709abbbfe50bf0ecada19d289474b
+  quick: sha256:6af2bbf24d19fe0bae0e2c6843989f6be50709abbbfe50bf0ecada19d289474b
+  full: sha256:6af2bbf24d19fe0bae0e2c6843989f6be50709abbbfe50bf0ecada19d289474b
 prepare:
   - repo: https://github.com/openbmc/libpldm
     generator: benchmarks/firmware/spec/tools/make_task.py

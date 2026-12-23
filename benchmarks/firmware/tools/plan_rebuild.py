@@ -256,7 +256,7 @@ def read_file(root: Path | str, path: Path | str, limit: int = 1 << 20) -> str:
     """The text of a regular file at root/path, refusing any symlink on the way."""
     fd, name = _open_dir(root, path)
     try:
-        out = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        out = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
         with os.fdopen(out, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise UnsafePath(f"{path} is not a regular file")
@@ -291,6 +291,8 @@ def make_dirs(root: Path | str, path: Path | str, owner: int) -> None:
 def tree_links(root: Path | str) -> list[str]:
     """Everything under `root` that a root-run chown or write must not meet: symlinks, hard-linked files,
     and anything that is not a plain file or directory. Nothing is followed."""
+    if Path(root).is_symlink():
+        return [str(root)]
     found: list[str] = []
     for dirpath, dirs, files in os.walk(root, followlinks=False):
         for name in [*dirs, *files]:

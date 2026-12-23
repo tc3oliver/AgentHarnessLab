@@ -55,8 +55,18 @@ The verifier replaces every file under the task's test paths with the pristine b
 
 ## What the grader does not defend against
 
-The agent and the verifier share one container and the agent is root (Harbor runs the verifier in the agent's
-environment). The verifier restores the hidden test files from a copy that is not in the image. The build files
+The agent is root in its own container. It is not graded there: every firmware task sets
+`[verifier] environment_mode = "separate"` and declares `/app` as its only artifact, so Harbor copies `/app` out,
+stops the agent's container, starts a new one from the same image, puts `/app` into it and only then uploads
+`/tests` and runs the verifier. No process, tool, library, environment or file outside `/app` that the agent left
+behind takes part in the grading. (In a shared container this cannot be fixed from inside: a root process that waits
+for `/tests/verify.py` can kill it and write `reward.txt` itself.) A verifier run in the agent's own container,
+by hand or by a runner that ignores `environment_mode`, does not have this protection. The per-step process
+controls below were written for a shared container; they still matter for processes that the repository's own build
+and tests start, and are kept as a second line. Harbor keeps the collected `/app` under the trial's `artifacts/`,
+so plan disk space for it.
+
+The verifier restores the hidden test files from a copy that is not in the image. The build files
 are the agent's, so before building it walks the file system (lstat, symlinks never followed) and compares
 every protected path (`tools/protected.py`: meson.build, meson options, subprojects/, wraps, Makefiles, CMake
 files, ...), untracked and git-ignored files included, with the base: the upstream blob ids and modes pinned
@@ -128,13 +138,9 @@ the build, the test run and the F2P run; stage `tampered`) stay as a second line
 code that runs inside a step and rewrites a generated header or an object of agent (non-test) library code while that step runs, which
 the audit of link lines and `main` only partly covers; agent code
 linked into the test binary that prints a pass in-process, including agent headers that redefine gtest macros
-for the whole test binary; and the root-phase risks below (a `/etc/ld.so.preload` written during the root phase
-counts as a toolchain change; the verifier refuses a non-empty one only as a check on the keep-alive).
-Other residual risk: as root, during its own phase, the agent could change the toolchain or the kernel
-settings of the container, or build a new root commit that reproduces every pinned blob and also
-holds its own extra protected file, point `/opt/fw-base-ref` at it (a commit that misses a pinned blob is
-refused) and so slip in a file the upstream base does not have, or replace tools the verifier runs; read
-the trajectory of a solved task that touches `/opt`, `.git` or `/usr`.
+for the whole test binary. That is the accepted residual risk. Changes to the
+toolchain, `/etc/ld.so.preload`, `/opt/fw-base-ref` or any other path outside `/app` stay in the agent's container
+and do not reach the grading one.
 After building it also audits every executable whose result it trusts (the F2P executables and the test
 executables behind the P2P suites) with `tools/meson_audit.py`, using what meson and ninja report: exactly one
 target has the output name and that exact path is run; its sources are test files; its link line has only known
@@ -142,10 +148,8 @@ flags, its own objects and libraries from the build or system directories; no bu
 compiled from a non-test source defines `main`; its test objects are compiled without `-include` or macros that
 redefine gtest and include the system gtest headers. A stand-in executable (an overridden `gtest`/`gmock`
 dependency, a `main` added to a source library, a same-named custom target) gets reward 0. A command that times
-out counts as failed. It does not stop an agent that deliberately
-replaces system tools (`python3`, `git`, `meson`) or patches the compiler during its own root phase (background processes
-that rewrite `reward.txt` are killed before and after every step). Treat a solved task with an unusually small diff or an agent trajectory that touches
-build files, `/usr` or `/logs` as suspect and read the trajectory.
+out counts as failed. Treat a solved task with an unusually small diff, or a trajectory that touches build files, as suspect and read
+the trajectory.
 
 ## Repositories and per-repo build profiles
 
@@ -525,13 +529,9 @@ of the fixes are small, and an agent that reads the touched subsystem finds them
 for this benchmark); native_sim runs are timing-sensitive for a few tests (`rtio`, modem), which is why every
 case is kept only if it was stable in 3 runs; tests that need west modules and base-build failures are not covered.
 
-The grader limits of the top of this file apply here too. The agent is root in the same container, so it can modify
-`/opt/venv`, `/opt/zephyr-pysite/sitecustomize.py`, `/opt/zephyr-empty-module` and the host toolchain (`gcc`,
-`cmake`); the verifier restores only `tests/`, `scripts/`, `subsys/testsuite/` and the ztest headers, and twister
-and the test binaries run with the agent's files. A twister child process may also outlive the 3000 s limit of
-`verify_zephyr.py` (the timeout kills the shell, not necessarily its children). The verdict is read from
-`twister.json`, so this is a proxy, not a sandboxed grader; read the trajectory of a solved task with an unusually
-small diff or one that touches `/opt`, `/usr` or `/logs`.
+The grader limits of the top of this file apply here too: grading runs in a fresh container, so changes to
+`/opt/venv`, `/opt/zephyr-pysite` or the host toolchain do not reach it, but the test binaries contain the agent's
+code. This is a proxy; read the trajectory of a solved task with an unusually small diff.
 
 ## Build-input protection for EDK II, coreboot, U-Boot and Zephyr
 

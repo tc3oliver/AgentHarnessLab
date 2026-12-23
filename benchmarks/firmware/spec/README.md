@@ -46,6 +46,8 @@ Fixed rules, set before any model was run on this task:
   agent's `src/dsp/fru.c`, builds with meson and runs the suites. Reward 1.0 only if exactly the 31 suites listed in
   `task.yaml` (`expected_suites`) ran and all passed; a missing or extra suite is a failure. Committing changed tests
   or build files, or deleting a suite, therefore has no effect.
+- Grading runs in a fresh container that receives only `/app` (`environment_mode = "separate"`, see
+  `benchmarks/firmware/README.md`).
 - Build and run follow the firmware verifier (`benchmarks/firmware/tools`, helpers `protected.py` and
   `meson_audit.py`): every process the agent left running is killed first and after every step; configure, build and
   tests run as the unprivileged `fwbuild` user in a fresh `build/` (everything else is root-owned); the build plan is
@@ -60,8 +62,8 @@ Fixed rules, set before any model was run on this task:
   executable and library, `objects` empties objects and archives, `plan` edits `build.ninja`, `latedaemon` starts a
   daemon that rewrites `reward.txt` in a loop and `setuid` calls a setuid-root shell planted by the agent (no-new-privs): all 0.0.
   Accepted residual risk: the agent's `fru.c` is the library under test and runs inside the test binaries, so a
-  hostile library (a constructor or destructor) could make its test process exit 0 and print the gtest PASSED line: the gtest binary is linked with agent library code, and the verdict is only the exit status of each meson test, run by the verifier as the separate test user `fwtest`. Nothing the audit or the helpers do can see that; read the trajectory of an unexpectedly easy solve; a root agent can also replace the
-  toolchain in the image. The test objects are compiled with three gcc flags that libpldm's meson project adds
+  hostile library (a constructor or destructor) could make its test process exit 0 and print the gtest PASSED line: the gtest binary is linked with agent library code, and the verdict is only the exit status of each meson test, run by the verifier as the separate test user `fwtest`. Nothing the audit or the helpers do can see that; read the trajectory of an unexpectedly easy solve. Grading runs in a
+  fresh container that receives only `/app`, so a toolchain the agent changed is not used. The test objects are compiled with three gcc flags that libpldm's meson project adds
   everywhere (`-fdelete-null-pointer-checks`, `-ftree-vrp`, `-fdump-lang-class`; exact tokens through `extra_allowed`,
   listed in `details.json` when used) and with `-include <build>/config.h`, generated at configure time from the
   restored `config.h.in` and frozen with the build plan; an agent-influenced header redefining macros stays in the
