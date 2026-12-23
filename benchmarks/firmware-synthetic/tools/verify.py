@@ -179,26 +179,29 @@ def boot_load(name: str) -> Any:
     return module
 
 
-if __name__ == "__main__":
-    sys.excepthook = _boot_crash
-    if not boot_kill():
-        boot_write(0.0, "env_error", error="cannot clear the container before grading")
-        raise SystemExit(0)
-# --- boot:end
-
-
 def tests_problems() -> list[str]:
-    """Standard library only. Harbor merges its upload into /tests instead of replacing it, so the agent can
-    leave extra files there (a json.py, a __pycache__, a .pth): /tests must hold exactly the shipped files."""
-    problems = []
+    """Why /tests is not exactly the shipped files (empty: it is). Harbor merges its upload into /tests, so
+    the agent can leave things there: extra files (a json.py, a __pycache__, a .pth), links, FIFOs, sockets,
+    devices, extra or empty directories. Standard library only; nothing in /tests is trusted before this."""
+    import stat
+
+    problems: list[str] = []
     seen = set()
-    for dirpath, dirnames, filenames in os.walk(TESTS):
+    wanted = {"/".join(rel.split("/")[:i]) for rel in MANIFEST for i in range(1, rel.count("/") + 1)}
+    walk = os.walk(TESTS, onerror=lambda exc: problems.append(f"cannot read {exc.filename}"))
+    for dirpath, dirnames, filenames in walk:
         for name in [*dirnames, *filenames]:
             path = Path(dirpath) / name
             rel = path.relative_to(TESTS).as_posix()
-            if path.is_symlink():
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
                 problems.append(f"{rel} is a symlink")
-            elif path.is_file() and rel != EXPECTED_SELF:
+            elif stat.S_ISDIR(mode):
+                if rel not in wanted:
+                    problems.append(f"{rel} is not a shipped directory")
+            elif not stat.S_ISREG(mode):
+                problems.append(f"{rel} is not a regular file")
+            elif rel != EXPECTED_SELF:
                 seen.add(rel)
                 if rel not in MANIFEST:
                     problems.append(f"{rel} is not a shipped file")
@@ -206,6 +209,14 @@ def tests_problems() -> list[str]:
                     problems.append(f"{rel} was changed")
     problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
     return problems
+
+
+if __name__ == "__main__":
+    sys.excepthook = _boot_crash
+    if not boot_kill():
+        boot_write(0.0, "env_error", error="cannot clear the container before grading")
+        raise SystemExit(0)
+# --- boot:end
 
 
 if bad_tests := tests_problems():  # nothing from /tests is imported or trusted before this passes

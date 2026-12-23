@@ -42,7 +42,8 @@ def test_every_verifier_carries_the_same_boot_block_and_uses_it():
         assert text.count(BLOCK) == 1, f"{path.relative_to(ROOT)}: run tools/sync_boot.py"
         assert "importlib" not in text, f"{path.name} imports helpers through the import system"
         assert text.count("boot_load(") >= 3 and "boot_read(" in text and "boot_write(" in text
-        assert text.index("boot:begin") < text.index("def tests_problems")  # killed before anything else
+        assert text.count("def tests_problems") == 1  # the block's own, not a per-verifier copy
+        assert text.index("boot:begin") < text.index("tests_problems()")  # killed before anything else
         assert '(TESTS / "config.json").read_text' not in text
 
 
@@ -174,3 +175,36 @@ def test_every_path_ends_with_a_root_written_result_after_a_kill(tmp_path):
     b["boot_write"](1.0, "graded")
     assert (tmp_path / "log/reward.txt").read_text() == "0.0\n"
     assert len(kills) == 3
+
+
+def test_tests_dir_must_be_exactly_the_shipped_files(tmp_path):
+    b = boot(tmp_path)
+    tests = tmp_path / "tests"
+    (tests / "sub").mkdir()
+    for rel, data in {"a.txt": b"a", "sub/b.txt": b"b", "verify.py": b"self"}.items():
+        (tests / rel).write_bytes(data)
+    b["MANIFEST"].update(
+        {r: hashlib.sha256(d).hexdigest() for r, d in {"a.txt": b"a", "sub/b.txt": b"b"}.items()}
+    )
+    b["EXPECTED_SELF"] = "verify.py"
+    assert b["tests_problems"]() == []
+    import socket
+
+    os.mkfifo(tests / "fifo")
+    (tests / "emptydir").mkdir()
+    (tests / "sub/extra").mkdir()
+    (tests / "link").symlink_to("a.txt")
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(tests / "sock"))
+    (tests / "a.txt").write_bytes(b"changed")
+    (tests / "planted.pyc").write_bytes(b"x")
+    problems = " ".join(b["tests_problems"]())
+    sock.close()
+    for needle in (
+        "fifo is not a regular file", "sock is not a regular file", "emptydir is not a shipped directory",
+        "sub/extra is not a shipped directory", "link is a symlink", "a.txt was changed",
+        "planted.pyc is not a shipped file",
+    ):  # fmt: skip
+        assert needle in problems, needle
+    (tests / "sub/b.txt").unlink()
+    assert "sub/b.txt is missing" in " ".join(b["tests_problems"]())

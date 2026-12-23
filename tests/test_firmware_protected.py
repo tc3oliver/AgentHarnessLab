@@ -720,6 +720,7 @@ def test_seal_tests_and_the_tests_dir_check(tmp_path):
     (tests / "__pycache__").mkdir()
     (tests / "__pycache__/protected.cpython-314.pyc").write_bytes(b"x")
     assert sorted(_tests_problems_fn(tests, manifest)) == [
+        "__pycache__ is not a shipped directory",
         "__pycache__/protected.cpython-314.pyc is not a shipped file",
         "protected.py is missing",
     ]
@@ -949,3 +950,55 @@ def test_both_meson_verifiers_restore_through_the_symlink_safe_helper():
     for name in ("verify.py", "verify_meson.py"):
         src = (Path(__file__).parent.parent / "benchmarks/firmware/tools" / name).read_text()
         assert "protected.restore_tree(" in src and "extractall" not in src
+
+
+def _git(cwd, *args):
+    env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, check=True)  # noqa: S603,S607
+
+
+def test_apply_patch_ignores_the_agents_git_config_and_attributes(tmp_path, monkeypatch):
+    """A plain `git apply` in /app runs the agent's `filter.x.clean` command as root. apply_patch must not."""
+    monkeypatch.setattr(protected, "kill_after_step", lambda: None)  # unit test, not a container
+    app = tmp_path / "app"
+    app.mkdir()
+    _git(app, "init", "-q")
+    (app / "f.txt").write_text("hello\nworld\n")
+    _git(app, "-c", "user.name=a", "-c", "user.email=a@b", "add", "f.txt")
+    _git(app, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "i")
+    (app / "f.txt").write_text("hello\nthere\n")
+    patch = _git(app, "diff").stdout
+    (app / "f.txt").write_text("hello\nworld\n")
+    marker = tmp_path / "PWNED"
+    evil = tmp_path / "evil.sh"
+    evil.write_text(f"#!/bin/sh\ntouch {marker}\ncat\n")
+    evil.chmod(0o755)
+    (app / ".gitattributes").write_text("* filter=x\n")
+    (app / ".git/info/attributes").write_text("* filter=x\n")
+    with (app / ".git/config").open("a") as cfg:
+        cfg.write(f'[filter "x"]\n\tclean = {evil}\n\tsmudge = cat\n')
+    ok, err = protected.apply_patch(app, patch)
+    assert ok, err
+    assert (app / "f.txt").read_text() == "hello\nthere\n"
+    assert not marker.exists(), "the agent's filter ran"
+    # the premise: the same patch applied the plain way does run the filter
+    (app / "f.txt").write_text("hello\nworld\n")
+    subprocess.run(
+        ["git", "apply", "-"],  # noqa: S607
+        cwd=app,
+        input=patch,
+        env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"},
+        check=False,
+    )
+    assert marker.exists(), "the control did not exercise the attack"
+    # a patch that does not apply is reported, not raised
+    ok, err = protected.apply_patch(app, patch)
+    assert not ok and err
+
+
+def test_every_verifier_applies_the_test_patch_through_apply_patch():
+    for path in sorted((Path(__file__).parent.parent / "benchmarks").glob("**/tools/verify*.py")):
+        text = path.read_text()
+        assert '"git", "apply"' not in text and "/tests/test.patch" not in text.replace("(", ""), path.name
+        if "test.patch" in text:
+            assert "protected.apply_patch(" in text and 'boot_read("test.patch")' in text, path.name

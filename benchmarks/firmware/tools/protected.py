@@ -74,6 +74,8 @@ GIT_FLAGS = [
     "core.attributesFile=/dev/null",
     "-c",
     "safe.directory=*",
+    "-c",
+    "protocol.allow=never",  # a lazy fetch of a missing object must not start a transport
 ]
 SYMLINK_MODE = "120000"
 
@@ -94,6 +96,7 @@ def _git(git_dir: Path, *args: str) -> bytes:
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_DIR": str(git_dir),
         "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_NO_LAZY_FETCH": "1",
     }
     proc = subprocess.run(["git", *GIT_FLAGS, *args], env=env, capture_output=True, check=False)
     if proc.returncode != 0:
@@ -579,6 +582,40 @@ def run_meson_test(entry: dict[str, object], budget: float) -> tuple[bool, str]:
     status, tail = run_tester(cmd, env, limit)
     passed = status != 0 and status != 124 if entry.get("should_fail") else status == 0
     return passed, f"exit {status}: {tail[-600:]}"
+
+
+def apply_patch(app: Path, patch: bytes) -> tuple[bool, str]:
+    """Apply a unified diff (the bytes read from /tests, on stdin) to the files under `app`. The agent owns
+    /app/.git/config, .git/info/attributes and .gitattributes, and `git apply` run in /app would obey them: a
+    `filter.x.clean` command runs as root while the preimage is read. So git runs against an empty bare
+    repository of its own (a fresh GIT_DIR, no global or system config, no attributes file, no template, no
+    hooks), where nothing from /app configures it, and every process is killed afterwards.
+    Returns (applied, error); RuntimeError if the sandbox cannot be set up or cleaned."""
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/nonexistent",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+    }
+    with tempfile.TemporaryDirectory(prefix="fw-git-") as empty:
+        init = subprocess.run(
+            ["git", "init", "-q", "--bare", "--template=", empty], env=env, capture_output=True, check=False
+        )
+        if init.returncode != 0:
+            raise RuntimeError(f"cannot create the empty repository: {init.stderr[-200:]!r}")
+        cmd = ["git", "--git-dir", empty, *GIT_FLAGS, "apply", "-"]
+        try:
+            done = subprocess.run(
+                cmd, input=patch, cwd=app, env=env, capture_output=True, timeout=120, check=False
+            )
+            ok, err = done.returncode == 0, done.stderr.decode(errors="replace")[-800:]
+        except subprocess.TimeoutExpired:
+            ok, err = False, "git apply timed out"
+        kill_after_step()
+    return ok, err
 
 
 def _strict_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
