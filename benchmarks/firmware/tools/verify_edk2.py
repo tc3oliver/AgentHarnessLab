@@ -376,9 +376,19 @@ def plan_argv(line: str) -> list[str] | None:
         for i, t in enumerate(argv)
         if not (t == "-x" or (i and argv[i - 1] == "-x" and t == "assembler-with-cpp"))
     ]
-    return (
-        None if plan_rebuild.flag_problems(probe) or any(t.startswith("@") for t in argv) else argv + redirect
-    )
+    if toks[0] in PYTOOLS:  # a fixed script of the restored BaseTools: plain option names and plain paths
+        bad = [
+            t
+            for t in probe[2:]
+            if not (re.fullmatch(r"-{1,2}[\w-]+(?:=[\w.-]+)?", t) or plan_rebuild.path_ok(t))
+        ]
+        problems = [f"unexpected argument {t!r}" for t in bad]
+    else:
+        problems = plan_rebuild.flag_problems(probe)
+    if problems:
+        print(f"refused {probe[0]}: {problems[:8]}", file=sys.stderr)  # for the verifier log
+        return None
+    return None if any(t.startswith("@") for t in argv) else argv + redirect
 
 
 def build_with_plan(dsc: str) -> None:

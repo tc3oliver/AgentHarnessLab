@@ -355,7 +355,7 @@ def rebuild_tests() -> None:
             obj = Path(os.path.normpath(Path(entry["directory"]) / out))
             if entry["directory"] != str(d) or obj in tests:
                 finish(0.0, "tampered", step="rebuild", error=f"two compile commands for {out}")
-            argv = plan_rebuild.checked_argv(toks, ("-imacros", autoconf))
+            argv = plan_rebuild.checked_argv(toks, ("-imacros", autoconf), str(d))
             i = toks.index("-imacros") if "-imacros" in toks else -1
             if argv is None or i < 0 or toks[i + 1] != autoconf or toks.count("-imacros") != 1:
                 finish(0.0, "tampered", step="rebuild", error=f"unsafe compile command for {out}")

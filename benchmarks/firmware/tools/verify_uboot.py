@@ -377,7 +377,7 @@ def rebuild_tests() -> None:
         )
     groups = []
     for out, toks in compiles.items():
-        argv = plan_rebuild.checked_argv(toks, OWN_FLAGS)
+        argv = plan_rebuild.checked_argv(toks, OWN_FLAGS, "/app/build")
         if argv is None:
             finish(0.0, "tampered", step="rebuild", error=f"unsafe compile command for {out}")
         group = [argv]
@@ -390,6 +390,7 @@ def rebuild_tests() -> None:
             pre = plan_rebuild.checked_argv(
                 ["cc", "-E", *flags, *DTB_FLAGS, "-o", str(chain["cpp_out"]), str(chain["cpp_in"])],
                 (*OWN_FLAGS, *DTB_FLAGS),
+                "/app/build",
             )
             dtc = ["/usr/bin/dtc", *map(str, chain["dtc"])]  # type: ignore[call-overload]
             if pre is None or any(t.startswith("/") and not t.startswith(("/app/", "/usr/")) for t in dtc):
@@ -412,7 +413,7 @@ def rebuild_tests() -> None:
                 (build / cat_dst).write_text(Path(cat_src).read_text() + '#include "sandbox_scripts.dtsi"\n')
             group = [pre, dtc, argv]
         groups.append(group)
-    link_argv = plan_rebuild.checked_argv(links[0], OWN_FLAGS)
+    link_argv = plan_rebuild.checked_argv(links[0], OWN_FLAGS, "/app/build")
     if link_argv is None:
         finish(0.0, "tampered", step="rebuild", error="unsafe link command")
     extra = sorted(

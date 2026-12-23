@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import tarfile
 import tempfile
 from collections.abc import Callable
@@ -30,9 +31,9 @@ PATH_FLAGS = ("-o", "-MF", "-MT", "-MQ", "-T", "-L", "-I", "-isystem", "-iquote"
 BAD_MACRO = re.compile(r"^(?:main|assert|static_assert|__FILE__|__LINE__|NDEBUG)(?![\w])")
 PLAIN_FLAG = re.compile(
     r"^(?:-c|-E|-S|-w|-pipe|-pthread|-pedantic|-static|-shared|-pie|-no-pie|-rdynamic|-nostdinc|-nostdlib"
-    r"|-nodefaultlibs|-nostartfiles|-MD|-MMD|-MP|-ansi|-trigraphs|-fno-\w[\w-]*|-fPIC|-fPIE|-fpic|-fpie"
-    r"|-O[0-3sgz]?|-g\w*|-std=[\w+:.]+|-m[\w=.,+-]+|-W(?![alp],)[\w+=.-]+"
-    r"|-f[\w-]+(?:=[\w,./:+-]*)?|-l[\w+.-]+|-print-\w+)$"
+    r"|-nodefaultlibs|-nostartfiles|--coverage|-undef|-MD|-MMD|-MP|-ansi|-trigraphs|-fno-\w[\w-]*|-fPIC|-fPIE|-fpic|-fpie"
+    r"|-O[0-3sgz]?|-g[\w-]*|-std=[\w+:.]+|-m[\w=.,+-]+|-W(?![alp],)[\w+=.-]+"
+    r"|-f[\w-]+(?:=[\w,./:+-]*)?|-f(?:file|macro|debug)-prefix-map=[\w./+-]+=[\w./+-]*|--param=[\w-]+=\d+|-Wp,-M?MD,[\w./+-]+|-l[\w+.-]+|-print-\w+)$"
 )
 # Even among those: loading code, another linker or tool, a wrapper, a start script, a sysroot.
 BAD_WORDS = re.compile(
@@ -41,24 +42,31 @@ BAD_WORDS = re.compile(
     r"|^-Xlinker|^-Xassembler|^-Xpreprocessor"
 )
 SAFE_WL_PLAIN = re.compile(
-    r"^-Wl,(?:--(?:as-needed|no-as-needed|no-undefined|start-group|end-group|fatal-warnings|gc-sections"
+    r"^-Wl,(?:-rpath,/opt/cmocka/src|-T,tests/[\w./+-]+\.ld|--(?:enable-new-dtags|disable-new-dtags|as-needed|no-as-needed|no-undefined|start-group|end-group|fatal-warnings|gc-sections"
     r"|no-gc-sections|whole-archive|no-whole-archive|sort-common(?:=\w+)?|sort-section=\w+|build-id(?:=\w+)?"
     r"|unresolved-symbols=ignore-all|allow-multiple-definition|print-memory-usage|warn-common|no-warn-rwx-segments)"
     r"|-[Ou]|-O\d|-z,[\w-]+|-u,\w+|-Map=[\w./+-]+|-Bstatic|-Bdynamic|-Bsymbolic)$"
 )
 
 
-def _path_ok(value: str) -> bool:
+WL_PAIRS = {
+    "-Wl,-T": re.compile(r"^[\w./+-]+\.lds$"),
+    "-Wl,-Map": re.compile(r"^[\w./+-]+\.map$"),
+    "-Wl,-z": re.compile(r"^(?:noexecstack|norelro|relro|now|execstack|text|notext)$"),
+}
+
+
+def path_ok(value: str, cwd: str = "/app") -> bool:
     """A plain path: below the tree, the system or the root-built cmocka, or relative and not above its
     base."""
     if not SAFE_PATH.match(value):
         return False
     if value.startswith("/"):
         return value.startswith(SAFE_ROOTS)
-    return ".." not in value.split("/")
+    return os.path.normpath(os.path.join(cwd, value)).startswith("/app/")  # noqa: PTH118
 
 
-def flag_problems(argv: list[str], allow: tuple[str, ...] = ()) -> list[str]:
+def flag_problems(argv: list[str], allow: tuple[str, ...] = (), cwd: str = "/app") -> list[str]:
     """What an argument vector may not contain: an ALLOW-list, token by token. Anything not named here is a
     problem. Allowed: plain compile and link flags (`PLAIN_FLAG`, none of the words in `BAD_WORDS`), `-Wl,`
     options
@@ -80,7 +88,7 @@ def flag_problems(argv: list[str], allow: tuple[str, ...] = ()) -> list[str]:
             value = toks[i] if tok == flag and i < len(toks) else tok[len(flag) :]
             if tok == flag:
                 i += 1
-            if not _path_ok(value):
+            if not path_ok(value, cwd):
                 problems.append(f"{flag} value outside the tree and the system: {value!r}")
         elif tok == "-D" or tok.startswith("-D"):
             value = toks[i] if tok == "-D" and i < len(toks) else tok[2:]
@@ -92,18 +100,41 @@ def flag_problems(argv: list[str], allow: tuple[str, ...] = ()) -> list[str]:
                 or any(c in value for c in "`$;|&<>\n")
             ):
                 problems.append(f"forbidden macro definition -D{value}")
+        elif tok in ("-f", "-F"):  # nasm: the object format and the debug format
+            if i >= len(toks) or not re.fullmatch(r"[\w.]+", toks[i]):
+                problems.append(f"forbidden value of {tok}")
+            i += 1
+        elif tok in WL_PAIRS:  # `-Wl,-T -Wl,file`: the option and its value as two arguments
+            value = toks[i] if i < len(toks) else ""
+            i += 1
+            name = value[4:] if value.startswith("-Wl,") else value
+            fine = WL_PAIRS[tok].match(name) and (tok == "-Wl,-z" or path_ok(name, cwd))
+            if not fine:
+                problems.append(f"forbidden value of {tok}: {value}")
+        elif tok == "-z":
+            if i >= len(toks) or not WL_PAIRS["-Wl,-z"].match(toks[i]):
+                problems.append("forbidden value of -z")
+            i += 1
+        elif tok.startswith("-Wl,--start-group,"):  # a comma-joined archive list
+            parts = tok.split(",")[2:]
+            if parts and parts[-1] == "--end-group":
+                parts = parts[:-1]
+            if not parts or not all(p.endswith((".lib", ".a", ".o")) and path_ok(p, cwd) for p in parts):
+                problems.append(f"forbidden archive list {tok[:80]}")
         elif tok.startswith("-Wl,"):
             if not SAFE_WL_PLAIN.match(tok):
                 problems.append(f"forbidden linker option {tok}")
         elif tok.startswith("-"):
+            if tok in ("-fuse-linker-plugin", "-fno-use-linker-plugin"):
+                continue
             if not PLAIN_FLAG.match(tok) or BAD_WORDS.search(tok):
                 problems.append(f"forbidden flag {tok}")
-        elif not _path_ok(tok):
+        elif not path_ok(tok, cwd):
             problems.append(f"input outside the tree and the system: {tok!r}")
     return problems
 
 
-def checked_argv(tokens: list[str] | str, allow: tuple[str, ...] = ()) -> list[str] | None:
+def checked_argv(tokens: list[str] | str, allow: tuple[str, ...] = (), cwd: str = "/app") -> list[str] | None:
     """The command as an argument vector if it is a plain compiler, linker, archiver or objcopy call with
     allowed flags, else None."""
     line = tokens if isinstance(tokens, str) else shlex.join(tokens)
@@ -119,7 +150,10 @@ def checked_argv(tokens: list[str] | str, allow: tuple[str, ...] = ()) -> list[s
         if any(meson_audit.SHELL_CHARS.search(t) for t in parts):
             return None
         argv = [tool, *parts[1:]]
-    return None if flag_problems(argv, allow) else argv
+    if problems := flag_problems(argv, allow, cwd):
+        print(f"refused {argv[0]}: {problems[:8]}", file=sys.stderr)  # for the verifier log
+        return None
+    return argv
 
 
 def render(argv: list[str]) -> str:
