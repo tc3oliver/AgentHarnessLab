@@ -22,7 +22,7 @@ Each trial maps to exactly one outcome (`evaluation/harbor_results.py`; the vers
 | `AgentTimeoutError` (R) and not solved | `timeout` | yes |
 | Context or output limit error and not solved | `budget_exhausted` | yes |
 | `NonZeroAgentExitCodeError` (R on 0.27.0) and not solved | `agent_error` | yes |
-| Verifier timeout (R), missing (R), empty or unparsable (R) reward, or missing reward key | `verifier_error` | **no** |
+| Verifier timeout (R), missing (R), empty or unparsable (R) reward, missing reward key, or an incomplete copy of the agent's work to a separate verifier | `verifier_error` | **no** |
 | Sandbox (R), setup timeout (R on 0.25.0), provider, cancelled or unknown exception; no result; harness version differs from the pin | `infra_error` | **no** |
 
 Rules:
@@ -32,6 +32,7 @@ Rules:
 - Unknown exceptions are `infra_error`. Harbor 0.25.0 does the same; 0.27.0 would accept their reward. This can drop hard tasks, so a run with more than 5% ungraded trials must not be reported as a result. The automatic check is Planned.
 - When an agent command exits non-zero, Harbor picks the exception type by searching the whole output, including what tools and the model wrote, for phrases such as "rate limit". If the harness itself recorded a normal end of its last turn (OpenCode: `step_finish` with reason `stop` and no error event; Pi: stop reason `stop`), such a type counts as `agent_error` when unsolved, never as `infra_error`.
 - A policy could in principle avoid a failure by making the verifier hang. Verifier errors need a manual look before a run is reported.
+- With a separate verifier, Harbor grades whatever it could copy and only notes `failed` in `artifacts/manifest.json`. We read that note: such a trial is `verifier_error`, not graded, and the strict rate counts it as a failure, because an agent can cause it.
 - Harbor retries are off (`max_retries: 0`): a retry would hide the cost and failure of the first try.
 - A Pi run stopped by `max_turns` has no exception in Harbor and shows up as `failed`.
 - The endpoint is probed before each run and after each job, so an endpoint that is still down at the end of a job fails the run. A shorter outage does not.
@@ -50,6 +51,8 @@ Rules:
 | Latency | Agent-phase wall clock from Harbor timings; excludes sandbox setup and verifier |
 | Cost per solved task | Sum of `cost_usd` over **all** trials / solved trials; null if any trial lacks cost. `cost_usd` uses only the prices in the config, because harnesses report 0 for models they have no price for. GPU-hour pricing is Planned (issue 008) |
 | Ungraded rate | (infra_error + verifier_error) / all trials |
+
+The monitoring tools (`monitoring/perf.py`, `agentlab analyze --monitor`) follow the same rule: a token total is n/a when a request has no usage record, and the number of such requests is shown. A request the server refused (4xx) counts as 0 tokens.
 
 **Missing values stay null, never 0.** If a harness does not report tokens, tool calls or cost for a trial, the field is null. The mean of any metric with a missing value is reported as n/a (code: `evaluation/metrics.py`, `compare.py`), because averaging over a partly known column is biased; a null is never averaged as zero. Paired ratios (tool calls, output tokens, latency) are candidate/base totals over tasks both solved, and are n/a if any value is missing.
 

@@ -57,14 +57,37 @@ class TrialPerf:
     """Agent execution time not covered by a model request: tool execution and harness overhead."""
     setup_s: float | None = None
     verifier_s: float | None = None
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    cached_tokens: int = 0
-    max_prompt_tokens: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cached_tokens: int | None = None
+    max_prompt_tokens: int | None = None
+    """Unknown (null) when no request was matched or a request has no count, see `token_counts`."""
+    requests_without_usage: int = 0
     errors: int = 0
     unparsed_requests: int = 0
     """Requests to /responses or /messages: counted in model time, but their tokens are not parsed."""
     request_rows: list[dict[str, Any]] = field(default_factory=list)
+
+
+def token_counts(requests: Iterable[dict[str, Any]], key: str) -> list[int] | None:
+    """The count of every request, or None when one is missing: a sum over the rest would be too low.
+
+    A request the server refused (4xx) used no tokens. Any other request without a count, such as a stream
+    that was cut off before its usage chunk, may have used some, but how many is unknown.
+    """
+    counts = [
+        0 if r.get(key) is None and 400 <= (r.get("status") or 200) < 500 else r.get(key) for r in requests
+    ]
+    known = [c for c in counts if c is not None]
+    return known if len(known) == len(counts) else None
+
+
+def without_usage(requests: Iterable[dict[str, Any]]) -> int:
+    """Requests whose prompt or completion tokens are unknown."""
+    return sum(
+        any(token_counts([r], key) is None for key in ("prompt_tokens", "completion_tokens"))
+        for r in requests
+    )
 
 
 def load_trials(run_dir: Path) -> list[Trial]:
@@ -190,6 +213,7 @@ def analyse(run_dir: Path, requests_log: Path, samples_log: Path, slack: float =
         for t in trials
     }
     intervals: dict[str, list[tuple[float, float]]] = {name: [] for name in perf}
+    matched: dict[str, list[dict[str, Any]]] = {name: [] for name in perf}
     for request in _jsonl(requests_log):
         path = request.get("path", "").rstrip("/")
         if not path.endswith(("/completions", "/responses", "/messages")):
@@ -203,15 +227,21 @@ def analyse(run_dir: Path, requests_log: Path, samples_log: Path, slack: float =
         p.requests += 1
         p.unparsed_requests += not path.endswith("/completions")  # timing only; token shape not parsed
         p.errors += bool(request.get("error")) or (request.get("status") or 200) >= 400
-        p.prompt_tokens += request.get("prompt_tokens") or 0
-        p.completion_tokens += request.get("completion_tokens") or 0
-        p.cached_tokens += request.get("cached_tokens") or 0
-        p.max_prompt_tokens = max(p.max_prompt_tokens, request.get("prompt_tokens") or 0)
+        matched[trial.trial_name].append(request)
         intervals[trial.trial_name].append((request["start"], request["end"]))
         p.request_rows.append(request_row(request, engine))
     for trial in trials:
         p = perf[trial.trial_name]
         p.model_s = _union(intervals[trial.trial_name])
+        if requests := matched[trial.trial_name]:
+            prompt = token_counts(requests, "prompt_tokens")
+            completion = token_counts(requests, "completion_tokens")
+            cached = token_counts(requests, "cached_tokens")
+            p.prompt_tokens = None if prompt is None else sum(prompt)
+            p.max_prompt_tokens = None if prompt is None else max(prompt)
+            p.completion_tokens = None if completion is None else sum(completion)
+            p.cached_tokens = None if cached is None else sum(cached)
+            p.requests_without_usage = without_usage(requests)
         if trial.agent_started is not None and trial.agent_finished is not None:
             p.agent_s = trial.agent_finished - trial.agent_started
             p.harness_s = max(0.0, p.agent_s - p.model_s)

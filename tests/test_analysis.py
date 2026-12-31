@@ -195,6 +195,14 @@ def test_monitor_windows_count_requests_started_inside_the_run(config: EvalConfi
     (window,) = an.analyze([make_run(config, "base", [real("a")], 0, 100)], monitor=path).windows
     assert (window.n_requests, window.prompt_tokens, window.completion_tokens) == (2, 150, 15)
     assert window.request_median_s == 7.0 and window.in_flight_median == 4.0
+    assert window.n_without_usage == 0
+
+    cut_off = {"path": "/v1/chat/completions", "start": start + 50, "end": start + 51, "status": 200}
+    path.write_text("\n".join(json.dumps(r) for r in [*rows, cut_off]))
+    analysis = an.analyze([make_run(config, "base", [real("a")], 0, 100)], monitor=path)
+    (window,) = analysis.windows
+    assert (window.n_requests, window.n_without_usage) == (3, 1)
+    assert window.prompt_tokens is None and window.completion_tokens is None
 
 
 def test_the_command_reads_run_directories_and_writes_text_and_json(

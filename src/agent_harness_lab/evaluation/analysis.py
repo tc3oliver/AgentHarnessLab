@@ -34,6 +34,7 @@ from agent_harness_lab.core.manifest import Manifest
 from agent_harness_lab.core.results import Outcome, TrialResult
 from agent_harness_lab.errors import ComparisonError
 from agent_harness_lab.evaluation.compare import sign_test
+from agent_harness_lab.monitoring.perf import token_counts, without_usage
 
 RESAMPLES = 10_000
 SEED = 0
@@ -158,8 +159,10 @@ class Window(BaseModel):
 
     run: str
     n_requests: int
-    prompt_tokens: int
-    completion_tokens: int
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    """Unknown when a request in the window has no count (`n_without_usage` says how many)."""
+    n_without_usage: int = 0
     request_median_s: float | None
     request_p95_s: float | None
     in_flight_median: float | None
@@ -377,12 +380,15 @@ def read_monitor(path: Path, runs: Sequence[Run]) -> list[Window]:
         if end is None:
             continue
         inside = [r for r in requests if start <= r["start"] <= end]
+        prompt = token_counts(inside, "prompt_tokens")
+        completion = token_counts(inside, "completion_tokens")
         windows.append(
             Window(
                 run=f"{run.label}:{run.manifest.name}",
                 n_requests=len(inside),
-                prompt_tokens=sum(r.get("prompt_tokens") or 0 for r in inside),
-                completion_tokens=sum(r.get("completion_tokens") or 0 for r in inside),
+                prompt_tokens=None if prompt is None else sum(prompt),
+                completion_tokens=None if completion is None else sum(completion),
+                n_without_usage=without_usage(inside),
                 request_median_s=_median(r["end"] - r["start"] for r in inside),
                 request_p95_s=percentile([r["end"] - r["start"] for r in inside], 0.95),
                 in_flight_median=_median(r.get("in_flight_at_start") for r in inside),

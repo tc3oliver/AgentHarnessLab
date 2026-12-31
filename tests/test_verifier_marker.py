@@ -17,7 +17,13 @@ MARKER = "SWEBench Multilingual results starts here"
 
 
 def convert(
-    tmp_path: Path, tasks: Path, reward: float, stdout: str | None, marker: str | None = MARKER
+    tmp_path: Path,
+    tasks: Path,
+    reward: float,
+    stdout: str | None,
+    marker: str | None = MARKER,
+    artifacts: str | None = None,
+    mode: str = "shared",
 ) -> Any:
     data = json.loads((FIXTURES / "0.27.0-nop" / "result.json").read_text())
     data["verifier_result"] = {"rewards": {"reward": reward}}
@@ -40,9 +46,15 @@ def convert(
     (trial_dir / "verifier").mkdir(parents=True)
     if stdout is not None:
         (trial_dir / "verifier" / "test-stdout.txt").write_text(stdout)
+    if artifacts is not None:
+        (trial_dir / "artifacts").mkdir()
+        (trial_dir / "artifacts" / "manifest.json").write_text(artifacts)
+    task = make_task(tasks, f"x{tmp_path.name}")
+    with (task / "task.toml").open("a") as toml:
+        toml.write(f'\n[verifier]\nenvironment_mode = "{mode}"\n')
     spec = TrialSpec(
         "d",
-        _task_ref(make_task(tasks, f"x{tmp_path.name}")),
+        _task_ref(task),
         HarnessConfig(name="nop", version="1.0.0"),
         1,
         0,
@@ -69,6 +81,39 @@ def test_a_parsed_result_keeps_the_reward(
 def test_a_missing_output_file_or_no_marker_configured(tmp_path: Path, tasks: Path) -> None:
     assert convert(tmp_path, tasks, 1.0, None).outcome is Outcome.VERIFIER_ERROR
     assert convert(tmp_path / "b", tasks, 0.0, "anything", marker=None).outcome is Outcome.FAILED
+
+
+def _manifest(app: str, logs: str = "ok") -> str:
+    return json.dumps([{"source": "/logs/artifacts", "status": logs}, {"source": "/app", "status": app}])
+
+
+@pytest.mark.parametrize("reward", [0.0, 1.0])
+def test_a_partial_copy_of_the_agents_work_is_not_graded(tmp_path: Path, tasks: Path, reward: float) -> None:
+    result = convert(
+        tmp_path, tasks, reward, None, marker=None, artifacts=_manifest("failed"), mode="separate"
+    )
+    assert result.outcome is Outcome.VERIFIER_ERROR and "/app not fully copied" in (result.error or "")
+
+
+def test_an_unreadable_artifacts_manifest_is_not_graded(tmp_path: Path, tasks: Path) -> None:
+    result = convert(tmp_path, tasks, 1.0, None, marker=None, artifacts="[{", mode="separate")
+    assert result.outcome is Outcome.VERIFIER_ERROR
+
+
+@pytest.mark.parametrize(
+    ("artifacts", "mode"),
+    [
+        (_manifest("ok"), "separate"),
+        (_manifest("ok", logs="failed"), "separate"),  # Harbor's own optional directory
+        (None, "separate"),
+        (_manifest("failed"), "shared"),  # graded in place, the copy is not used
+    ],
+)
+def test_a_complete_or_unused_copy_keeps_the_reward(
+    tmp_path: Path, tasks: Path, artifacts: str | None, mode: str
+) -> None:
+    result = convert(tmp_path, tasks, 1.0, None, marker=None, artifacts=artifacts, mode=mode)
+    assert result.outcome is Outcome.SOLVED
 
 
 def test_a_trajectory_that_mentions_the_benchmarks_sources_is_invalid_not_solved(
