@@ -189,7 +189,15 @@ STACKS = {
         "apt": "build-essential gcc g++ gcc-multilib g++-multilib make git ca-certificates cmake ninja-build gperf ccache device-tree-compiler python3 python3-dev python3-venv xz-utils file libmagic1 libsdl2-dev",
         "pre": ZEPHYR_PRE,
         "submodules": [],
-        "trusted": [r"^scripts/", r"^subsys/testsuite/", r"^include/zephyr/(ztest[^/]*|tc_util\.h)$"],
+        "trusted": [
+            r"^scripts/",
+            r"^subsys/testsuite/",
+            r"^include/zephyr/(ztest[^/]*|tc_util\.h)$",
+            # code that would run during the build, before the build files are fixed: the devicetree library
+            # loads bindings with a yaml loader that builds python objects
+            r"(^|/)dts/bindings/",
+            r"\.(py|pyc|pth|so|sh|pl|awk)$",
+        ],
         "verify": "verify_zephyr.py",
     },
 }

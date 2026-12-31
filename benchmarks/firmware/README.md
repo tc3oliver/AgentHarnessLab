@@ -577,5 +577,10 @@ source-like files, because the helper refuses a tracked symlinked directory unde
 (`arch/sandbox/dts/include/dt-bindings`). A U-Boot host tool compiled from agent sources (`lib/`, `tools/*.c`) runs as
 `fwbuild` during the build and cannot write tests, `/tests` or `/logs`; the test objects are then rebuilt, and the
 link must contain them (coreboot: every test executable links a rebuilt test object). EDK II
-and Zephyr have no unprotected path that executes repository code during the build. Still open: a compiled
+has no unprotected path that executes repository code during the build. In Zephyr two kinds of file outside
+`scripts/` could: devicetree bindings (`dts/bindings/`, loaded with a yaml loader that builds python objects) and
+scripts anywhere in the tree. Both are restored from the image's version before the build, so an edit to them has no
+effect on the grade (attack: `tools/attacks/zephyr_bindings.sh`). twister couples configure and build, so
+`build.ninja` can only be fixed after both: a further kind of file that runs code while building would have to be
+added to that list. Still open: a compiled
 executable that forges its own verdict (the build step's output) and root-phase tampering, as above.

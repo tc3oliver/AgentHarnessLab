@@ -79,3 +79,20 @@ def test_a_failing_ut_run_counts_only_when_complete_and_consistent():
     assert not counted_failures(124, log)  # timed out
     assert not counted_failures(1, log.replace("failures: 3", "failures: 4"))
     assert not counted_failures(1, log.split("Tests run")[0])  # cut off
+
+
+@pytest.mark.parametrize(
+    ("path", "restored"),
+    [
+        ("dts/bindings/cpu/zephyr,native-sim-cpu.yaml", True),
+        ("boards/vendor/board/dts/bindings/new.yaml", True),
+        ("yaml.py", True),
+        ("soc/vendor/common/gen_image.py", True),
+        ("drivers/i2s/i2s_sdl.c", False),
+        ("boards/vendor/board/board.dts", False),
+        ("samples/drivers/i2s/output/tests.yaml", False),
+    ],
+)
+def test_zephyr_files_that_run_during_the_build_are_restored(path, restored):
+    trusted = make_edk2_task.STACKS["zephyr-native-sim"]["trusted"]
+    assert any(re.search(p, path) for p in trusted) == restored
