@@ -1,0 +1,83 @@
+id: synth-libpldm-hard-9698011a
+benchmark: firmware-synthetic-libpldm
+tier: hard
+knobs:
+  n_functions: 4
+  removed_exec_lines: 43
+  n_test_binaries: 1
+  n_fail_to_pass: 8
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/oem/ibm/file_io.c::decode_rw_file_memory_req
+  name: decode_rw_file_memory_req
+  file: src/oem/ibm/file_io.c
+  start: 9
+  end: 31
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - file_handle
+  - offset
+  - length
+  - address
+- id: src/oem/ibm/file_io.c::decode_rw_file_memory_resp
+  name: decode_rw_file_memory_resp
+  file: src/oem/ibm/file_io.c
+  start: 92
+  end: 112
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - completion_code
+  - length
+- id: src/oem/ibm/file_io.c::encode_rw_file_memory_req
+  name: encode_rw_file_memory_req
+  file: src/oem/ibm/file_io.c
+  start: 63
+  end: 89
+  ret: int
+  params:
+  - instance_id
+  - command
+  - file_handle
+  - offset
+  - length
+  - address
+  - msg
+- id: src/oem/ibm/file_io.c::encode_rw_file_memory_resp
+  name: encode_rw_file_memory_resp
+  file: src/oem/ibm/file_io.c
+  start: 34
+  end: 60
+  ret: int
+  params:
+  - instance_id
+  - command
+  - completion_code
+  - length
+  - msg
+tests:
+  binaries:
+  - oem/ibm/fileio
+  fail_to_pass:
+  - oem/ibm/fileio::ReadWriteFileIntoMemory.testBadDecodeResponse
+  - oem/ibm/fileio::ReadWriteFileIntoMemory.testBadEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileIntoMemory.testGoodDecodeResponse
+  - oem/ibm/fileio::ReadWriteFileIntoMemory.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileMemory.testBadDecodeRequest
+  - oem/ibm/fileio::ReadWriteFileMemory.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileMemory.testGoodDecodeRequest
+  - oem/ibm/fileio::ReadWriteFileMemory.testGoodEncodeResponse
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

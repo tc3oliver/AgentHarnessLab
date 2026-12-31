@@ -1,0 +1,30 @@
+id: zephyrproject-rtos__zephyr-41e5c949
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 6d86020305373f4b6b615dcd52aef403c5def4e3
+  gold_commit: 41e5c949c11b34b3452e9c876ff6a427b55f21d5
+  archive_sha256: 3d29c3fb18630c754b986d626d539359c26507655a11a5124da0f7633f069f25
+  author_date: '2026-10-08'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/subsys/mgmt/ec_host_cmd/spi_stm32
+  fail_to_pass:
+  - mgmt.ec_host_cmd.spi_stm32.core.ec_host_cmd_spi_stm32.spi_unexpected_cs_toggles_during_processing
+  - mgmt.ec_host_cmd.spi_stm32.core.ec_host_cmd_spi_stm32.spi_unexpected_cs_toggles_during_sending
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

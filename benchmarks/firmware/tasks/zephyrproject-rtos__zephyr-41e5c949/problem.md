@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/mgmt/ec_host_cmd/backends/ec_host_cmd_backend_spi_stm32.c` is the SPI backend of the EC host command subsystem for STM32; the host selects the device with the chip-select (NSS) line, and the backend handles it in the GPIO callback of that line.
+
+If the host asserts chip select unexpectedly while a command is being processed, or while the response is being transmitted, the backend must ignore that assertion: it must keep the state it is in, keep reporting the status of the command in progress to the host, and not disturb the hardware transmit registers. When chip select is released afterwards, the backend must not re-arm reception while the command is still being processed or the response is still being sent; reception is prepared again only after the response has been sent. Behaviour when chip select toggles in the idle or receiving states must not change.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

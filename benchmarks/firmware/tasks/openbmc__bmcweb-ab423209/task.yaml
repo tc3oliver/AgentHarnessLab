@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-ab423209
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/bmcweb
+  base_commit: 45b86809f0b05f9260e1bdf9218f86869b672fbf
+  gold_commit: ab4232093264b4811695849851bc27137841f03d
+  archive_sha256: 98c82da3fc89846447c0f2f97dcd516a8bd9bfbc1f635028c62f1c8cf539d58d
+  author_date: '2026-06-23'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 542f199ca2afb2096d9f7035c1a6c0d7c2203e99
+    sha256: cc7b91ef0ca271607e7ce2c839b08bd089883c7691522124345d6f38be3283d8
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - event_log_test::RedfishEventLog.GetUniqueEntryIDWithLogContents
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

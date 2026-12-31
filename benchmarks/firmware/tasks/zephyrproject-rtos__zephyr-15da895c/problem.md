@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/rtio/` implements RTIO; a multishot RX submission reads into blocks of a memory pool and each completion queue entry (CQE) it produces names the block it filled, so that a consumer can call `rtio_cqe_get_mempool_buffer()` and later `rtio_release_buffer()`.
+
+When a multishot submission is canceled, or fails, the executor releases the pool blocks it had read into and still submits the final CQE (the one with the error or cancellation result). That CQE must not offer a buffer: `rtio_cqe_get_mempool_buffer()` on it must return `-EINVAL` and give no buffer, because the memory is already back in the pool and a consumer that releases it would release it twice. CQEs that do carry data keep reporting their buffer as before.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

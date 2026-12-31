@@ -44,5 +44,13 @@ credentials*.json
 /docs/local/
 *.local.md
 
+# Generated firmware tasks (benchmarks/firmware/tools/make_task.py)
+/benchmarks/firmware/generated/
+/benchmarks/firmware-synthetic/generated/
+/.cache/
+
+# Generated spec-driven firmware tasks (benchmarks/firmware/spec/tools/make_task.py)
+/benchmarks/firmware/generated-spec/
+
 # Generated Web-Bench tasks (benchmarks/frontend/tools/make_tasks.py)
 /benchmarks/frontend/generated/

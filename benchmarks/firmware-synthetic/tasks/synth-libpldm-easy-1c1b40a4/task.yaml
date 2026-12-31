@@ -1,0 +1,71 @@
+id: synth-libpldm-easy-1c1b40a4
+benchmark: firmware-synthetic-libpldm
+tier: easy
+knobs:
+  n_functions: 1
+  removed_exec_lines: 7
+  n_test_binaries: 1
+  n_fail_to_pass: 37
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/pdr.c::find_insertion_at
+  name: find_insertion_at
+  file: src/dsp/pdr.c
+  start: 698
+  end: 715
+  ret: pldm_entity_node *
+  params:
+  - start
+  - entity_type
+tests:
+  binaries:
+  - dsp/pdr
+  fail_to_pass:
+  - dsp/pdr::EntityAssociationPDR.findAndAddRemotePDR
+  - dsp/pdr::EntityAssociationPDR.testAddContainedEntityNew
+  - dsp/pdr::EntityAssociationPDR.testAddContainedEntityRemotePDR
+  - dsp/pdr::EntityAssociationPDR.testBuild
+  - dsp/pdr::EntityAssociationPDR.testCopyTree
+  - dsp/pdr::EntityAssociationPDR.testDeleteNode
+  - dsp/pdr::EntityAssociationPDR.testEntityInstanceNumber
+  - dsp/pdr::EntityAssociationPDR.testExtract
+  - dsp/pdr::EntityAssociationPDR.testExtractRejectsOverlongChildren
+  - dsp/pdr::EntityAssociationPDR.testExtractValidChildren
+  - dsp/pdr::EntityAssociationPDR.testFind
+  - dsp/pdr::EntityAssociationPDR.testFindChildContainerID
+  - dsp/pdr::EntityAssociationPDR.testGetChildren
+  - dsp/pdr::EntityAssociationPDR.testInit
+  - dsp/pdr::EntityAssociationPDR.testNodeAddCheck
+  - dsp/pdr::EntityAssociationPDR.testPDR
+  - dsp/pdr::EntityAssociationPDR.testPDRWithRecordHandle
+  - dsp/pdr::EntityAssociationPDR.testRemoveContainedEntity
+  - dsp/pdr::EntityAssociationPDR.testSpecialTrees
+  - dsp/pdr::PDRAccess.testFindByType
+  - dsp/pdr::PDRAccess.testGet
+  - dsp/pdr::PDRAccess.testGetNext
+  - dsp/pdr::PDRAccess.testGetTerminusHandle
+  - dsp/pdr::PDRAccess.testInit
+  - dsp/pdr::PDRAccess.testRemoveByEffecterID
+  - dsp/pdr::PDRAccess.testRemoveByEffecterIDDecodeFailure
+  - dsp/pdr::PDRAccess.testRemoveByRecordHandle
+  - dsp/pdr::PDRAccess.testRemoveBySensorID
+  - dsp/pdr::PDRAccess.testRemoveBySensorIDDecodeFailure
+  - dsp/pdr::PDRRemoveByTerminus.testRemoveByTerminus
+  - dsp/pdr::PDRUpdate.tesFindtFruRecordSet
+  - dsp/pdr::PDRUpdate.testAdd
+  - dsp/pdr::PDRUpdate.testAddBufferTooSmall
+  - dsp/pdr::PDRUpdate.testAddFruRecordSet
+  - dsp/pdr::PDRUpdate.testFindLastInRange
+  - dsp/pdr::PDRUpdate.testRemove
+  - dsp/pdr::PDRUpdate.testRemoveFruRecord
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

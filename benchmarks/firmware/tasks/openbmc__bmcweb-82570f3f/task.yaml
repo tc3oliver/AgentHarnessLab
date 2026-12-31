@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-82570f3f
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/bmcweb
+  base_commit: 4d7aaa03a0638a541d74462de3b0df78dc69a6af
+  gold_commit: 82570f3f9f6e99ac4548b6f3418f69ed73df5b98
+  archive_sha256: ffc87dbb4dee5f6692d1d6f3d42c9a2d28d2049edc0f4d2ec575ce7ae6cd3453
+  author_date: '2026-09-08'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: c6176961f4a2db9a78653b990db0fad4aaecf325
+    sha256: 941396fe02b7a67707a91bcedbe42aebe52581e5872d8eb9e67b746660fe3cdd
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - update_service_test::UpdateService.MalformedUpdateParametersReturnsBadRequest
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

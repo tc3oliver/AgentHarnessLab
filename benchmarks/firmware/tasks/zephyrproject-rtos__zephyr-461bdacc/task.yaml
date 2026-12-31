@@ -1,0 +1,77 @@
+id: zephyrproject-rtos__zephyr-461bdacc
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: fa7311fa6c7780315882b58cd04b302a943ee68e
+  gold_commit: 461bdacc01f034e26e60a0e9af8f7ce1ac98ad23
+  archive_sha256: e41761ba478ea1fd65d5916eb9cc3f2dd0f9e36e8f5460ad219de6d0412b89b7
+  author_date: '2026-12-04'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/boards/espressif/i2s
+  - tests/drivers/i2s/i2s_additional
+  - tests/drivers/i2s/i2s_api
+  - tests/drivers/i2s/i2s_pm
+  - tests/drivers/i2s/i2s_speed
+  fail_to_pass:
+  - drivers.i2s.i2s_dir_both_loopback.i2s_dir_both_transfer_long
+  - drivers.i2s.i2s_dir_both_loopback.i2s_dir_both_transfer_restart
+  - drivers.i2s.i2s_dir_both_loopback.i2s_dir_both_transfer_rx_overrun
+  - drivers.i2s.i2s_dir_both_loopback.i2s_dir_both_transfer_short
+  - drivers.i2s.i2s_dir_both_loopback.i2s_dir_both_transfer_tx_underrun
+  - drivers.i2s.i2s_dir_both_loopback.i2s_dir_both_tx_underrun_immediate_prepare_tx
+  - drivers.i2s.i2s_dir_both_states.i2s_dir_both_state_error_neg
+  - drivers.i2s.i2s_dir_both_states.i2s_dir_both_state_running_neg
+  - drivers.i2s.i2s_dir_both_states.i2s_dir_both_state_stopping_neg
+  - drivers.i2s.i2s_errors.i2s_config_attempt_in_wrong_state
+  - drivers.i2s.i2s_errors.i2s_improper_block_size_write
+  - drivers.i2s.i2s_errors.i2s_improper_configuration
+  - drivers.i2s.i2s_errors.i2s_incorrect_trigger
+  - drivers.i2s.i2s_errors.i2s_unconfigured_access
+  - drivers.i2s.i2s_errors.i2s_write_exhausted_slab_no_wait
+  - drivers.i2s.i2s_errors.i2s_write_exhausted_slab_timeout
+  - drivers.i2s.i2s_loopback.i2s_rx_empty_timeout
+  - drivers.i2s.i2s_loopback.i2s_rx_sync_start
+  - drivers.i2s.i2s_loopback.i2s_transfer_long
+  - drivers.i2s.i2s_loopback.i2s_transfer_restart
+  - drivers.i2s.i2s_loopback.i2s_transfer_rx_overrun
+  - drivers.i2s.i2s_loopback.i2s_transfer_short
+  - drivers.i2s.i2s_loopback.i2s_transfer_tx_underrun
+  - drivers.i2s.i2s_states.i2s_state_error_neg
+  - drivers.i2s.i2s_states.i2s_state_get_not_ready_ready
+  - drivers.i2s.i2s_states.i2s_state_not_ready_neg
+  - drivers.i2s.i2s_states.i2s_state_ready_neg
+  - drivers.i2s.i2s_states.i2s_state_running_neg
+  - drivers.i2s.i2s_states.i2s_state_stopping_neg
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_long_44100
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_08000
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_16000
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_32000
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_44100
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_48000
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_88200
+  - drivers.i2s.speed.drivers_i2s_speed.i2s_transfer_short_96000
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_long_44100
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_08000
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_16000
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_32000
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_44100
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_48000
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_88200
+  - drivers.i2s.speed.legacy.drivers_i2s_speed.i2s_transfer_short_96000
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

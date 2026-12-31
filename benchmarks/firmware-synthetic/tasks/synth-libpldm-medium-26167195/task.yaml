@@ -1,0 +1,105 @@
+id: synth-libpldm-medium-26167195
+benchmark: firmware-synthetic-libpldm
+tier: medium
+knobs:
+  n_functions: 2
+  removed_exec_lines: 23
+  n_test_binaries: 7
+  n_fail_to_pass: 53
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/oem/ibm/file_io.c::encode_write_file_req
+  name: encode_write_file_req
+  file: src/oem/ibm/file_io.c
+  start: 380
+  end: 410
+  ret: int
+  params:
+  - instance_id
+  - file_handle
+  - offset
+  - length
+  - msg
+- id: src/dsp/base.c::pack_pldm_header
+  name: pack_pldm_header
+  file: src/dsp/base.c
+  start: 77
+  end: 96
+  ret: uint8_t
+  params:
+  - hdr
+  - msg
+tests:
+  binaries:
+  - dsp/base
+  - dsp/bios
+  - dsp/firmware_update
+  - dsp/fru
+  - dsp/platform
+  - oem/ibm/fileio
+  - oem/ibm/host
+  fail_to_pass:
+  - dsp/base::CcOnlyResponse.testEncode
+  - dsp/base::PackPLDMMessage.BadPathTest
+  - dsp/base::PackPLDMMessage.RequestMessageGoodPath
+  - dsp/base::PackPLDMMessage.ResponseMessageGoodPath
+  - dsp/base::SetTID.testGoodEncodeRequest
+  - dsp/firmware_update::ActivateFirmware.goodPathEncodeRequest
+  - dsp/firmware_update::ApplyComplete.goodPathEncodeResponse
+  - dsp/firmware_update::CancelUpdate.goodPathEncodeRequest
+  - dsp/firmware_update::CancelUpdateComponent.goodPathEncodeRequest
+  - dsp/firmware_update::GetStatus.goodPathEncodeRequest
+  - dsp/firmware_update::PassComponentTable.goodPathEncodeRequest
+  - dsp/firmware_update::RequestFirmwareData.goodPathEncodeResponse
+  - dsp/firmware_update::RequestUpdate.goodPathDecodeResponse
+  - dsp/firmware_update::RequestUpdate.goodPathEncodeRequest
+  - dsp/firmware_update::TransferComplete.goodPathEncodeResponse
+  - dsp/firmware_update::UpdateComponent.goodPathEncodeRequest
+  - dsp/firmware_update::VerifyComplete.goodPathEncodeResponse
+  - dsp/fru::GetFRURecordByOption.testGoodEncodeRequest
+  - dsp/fru::GetFruRecordTable.testBadEncodeResponse
+  - dsp/fru::GetFruRecordTable.testGoodEncodeRequest
+  - dsp/fru::GetFruRecordTable.testGoodEncodeResponse
+  - dsp/fru::GetFruRecordTableMetadata.testGoodEncodeRequest
+  - dsp/platform::EncodeSetNumericEffecterEnableResp.testGoodEncode
+  - oem/ibm/fileio::FileAck.testBadEncodeResponse
+  - oem/ibm/fileio::FileAck.testGoodEncodeRequest
+  - oem/ibm/fileio::FileAck.testGoodEncodeResponse
+  - oem/ibm/fileio::FileAckWithMetadata.testBadEncodeResponse
+  - oem/ibm/fileio::FileAckWithMetadata.testGoodEncodeRequest
+  - oem/ibm/fileio::FileAckWithMetadata.testGoodEncodeResponse
+  - oem/ibm/fileio::GetFileTable.BadEncodeResponse
+  - oem/ibm/fileio::GetFileTable.GoodEncodeResponse
+  - oem/ibm/fileio::NewFile.testBadEncodeResponse
+  - oem/ibm/fileio::NewFile.testGoodEncodeRequest
+  - oem/ibm/fileio::NewFile.testGoodEncodeResponse
+  - oem/ibm/fileio::NewFileAvailableWithMetaData.testBadEncodeResponse
+  - oem/ibm/fileio::NewFileAvailableWithMetaData.testGoodEncodeRequest
+  - oem/ibm/fileio::NewFileAvailableWithMetaData.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadFile.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadFile.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFile.testBadEncodeRequest
+  - oem/ibm/fileio::ReadWriteFile.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByType.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByType.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileByType.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByTypeMemory.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileByTypeMemory.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileByTypeMemory.testGoodEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileIntoMemory.testGoodEncodeRequest
+  - oem/ibm/fileio::ReadWriteFileMemory.testBadEncodeResponse
+  - oem/ibm/fileio::ReadWriteFileMemory.testGoodEncodeResponse
+  - oem/ibm/fileio::WriteFile.testGoodEncodeRequest
+  - oem/ibm/fileio::WriteFile.testGoodEncodeResponse
+  - oem/ibm/host::GetAlertStatus.testGoodEncodeResponse
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

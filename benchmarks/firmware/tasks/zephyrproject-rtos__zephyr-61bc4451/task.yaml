@@ -1,0 +1,29 @@
+id: zephyrproject-rtos__zephyr-61bc4451
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 7d8315574f9724c478f2953e8dfeaaba6c705244
+  gold_commit: 61bc4451f6f51f83107ea523ea0d0b4c495912bd
+  archive_sha256: 60b6ec083c4ae91cbd81a8507c1d842400272aa8b98ec2513efca31ace4e95b6
+  author_date: '2025-10-01'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/kernel/workq/work_queue
+  fail_to_pass:
+  - workqueue_api.k_work_queue_stop_sys_thread
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

@@ -1,0 +1,214 @@
+# --- boot:begin (stdlib only; the same text is in every verifier: run tools/sync_boot.py after editing it)
+class BootTampered(Exception):
+    """/tests holds something other than what was shipped."""
+
+
+BOOT_KTHREAD = 0x00200000  # PF_KTHREAD in /proc/<pid>/stat
+BOOT_LOG = Path("/logs/verifier")
+
+
+def _boot_fields(proc: Path, pid: int) -> list[str]:
+    return (proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+
+
+def _boot_keep(proc: Path) -> set[int]:
+    """This process, its ancestors and pid 1."""
+    pid = os.getpid()
+    keep = {1, pid}
+    while pid > 1:
+        try:
+            pid = int(_boot_fields(proc, pid)[1])
+        except (OSError, IndexError, ValueError):
+            break
+        keep.add(pid)
+    return keep
+
+
+def _boot_keepalive(proc: Path) -> int | None:
+    """When pid 1 is `sh -c "sleep infinity"` the container lives on its child `sleep infinity`: the oldest
+    such child of pid 1 that started within 2 s of pid 1 (a lookalike the agent starts later is younger)."""
+    try:
+        args = (proc / "1/cmdline").read_bytes().split(b"\0")
+        start1 = int(_boot_fields(proc, 1)[19])
+    except (OSError, IndexError, ValueError):
+        return None
+    if args[:2] != [b"sh", b"-c"] or len(args) < 3:
+        return None
+    found = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            same = (entry / "cmdline").read_bytes().rstrip(b"\0").replace(b"\0", b" ") == args[2]
+            exe = (entry / "exe").readlink().as_posix()
+            fields = _boot_fields(proc, int(entry.name))
+            ppid, start = int(fields[1]), int(fields[19])
+        except (OSError, IndexError, ValueError):
+            continue
+        slack = 2 * os.sysconf("SC_CLK_TCK")
+        is_sleep = exe.rsplit("/", 1)[-1] == "sleep" and exe.startswith(("/usr/", "/bin/"))
+        if same and is_sleep and ppid == 1 and abs(start - start1) <= slack:
+            found.append((start, int(entry.name)))
+    return min(found)[1] if found else None
+
+
+def _boot_victims(proc: Path, keep: set[int]) -> list[int]:
+    """Every process not in `keep` except kernel threads (PF_KTHREAD, never an empty command line: a zombie
+    leader with live threads has none either) and lone zombies (a zombie whose threads all exited)."""
+    victims = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) in keep:
+            continue
+        try:
+            fields = _boot_fields(proc, int(entry.name))
+            if int(fields[6]) & BOOT_KTHREAD:
+                continue
+            if fields[0] == "Z" and [t.name for t in (entry / "task").iterdir()] in ([], [entry.name]):
+                continue
+        except (OSError, IndexError, ValueError):
+            continue
+        victims.append(int(entry.name))
+    return sorted(victims)
+
+
+def _boot_kill_loop(select, rounds: int = 100, pause: float = 0.02) -> bool:
+    import signal
+    import time
+
+    for _ in range(rounds):
+        victims = select()
+        if not victims:
+            return True
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in victims:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    continue
+        time.sleep(pause)
+    return not select()
+
+
+def boot_kill(proc: Path = Path("/proc")) -> bool:
+    """Kill everything in the container except this process, its ancestors, pid 1 and the keep-alive (which is
+    frozen with SIGSTOP). False outside a container or if something survives. Runs before anything else: a
+    root daemon the agent left must not outlive the first line of the verifier, whatever path it takes."""
+    import contextlib
+    import signal
+
+    if not (
+        Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or "FW_ALLOW_HOST" in os.environ
+    ):
+        return False
+    keep = _boot_keep(proc)
+    if (alive := _boot_keepalive(proc)) is not None:
+        keep.add(alive)
+        with contextlib.suppress(OSError):
+            os.kill(alive, signal.SIGSTOP)
+    return _boot_kill_loop(lambda: _boot_victims(proc, keep))
+
+
+def boot_clear_rewards() -> bool:
+    """Remove everything named reward* in the log directory, whatever it is (file, directory, link), without
+    following links. Harbor reads reward.json first and reward.txt only if there is none, and it deletes both
+    only before it uploads /tests: a root daemon of the agent can have (re)written reward.json after that."""
+    import shutil
+
+    ok = True
+    try:
+        names = [e for e in BOOT_LOG.iterdir() if e.name.startswith("reward")]
+    except OSError:
+        return not BOOT_LOG.exists()  # no directory: nothing to read
+    for entry in names:
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError:
+            ok = False
+    return ok and not any(e.name.startswith("reward") for e in BOOT_LOG.iterdir())
+
+
+def boot_publish(reward: float, details: dict[str, Any]) -> None:
+    """Write the result as root, last: first every reward* file is removed (a reward.json would win over
+    reward.txt), and if one cannot be removed the result is 0.0, whatever was asked."""
+    if not boot_clear_rewards():
+        failed = {"stage": "env_error", "reward": 0.0, "error": "cannot clear rewards"}
+        reward, details = 0.0, {**details, **failed}
+    BOOT_LOG.mkdir(parents=True, exist_ok=True)
+    (BOOT_LOG / "reward.txt").write_text(f"{reward}\n")
+    (BOOT_LOG / "details.json").write_text(json.dumps(details, indent=2))
+
+
+def boot_write(reward: float, stage: str, **extra: object) -> None:
+    """Kill everything again, then publish the result: the last thing the verifier does on any path."""
+    if not boot_kill():
+        reward, stage, extra = 0.0, "env_error", {"error": "cannot clear the container"}
+    boot_publish(reward, {"stage": stage, "reward": reward, **extra})
+
+
+def _boot_crash(kind: type[BaseException], value: BaseException, tb: object) -> None:
+    """An uncaught exception ends in 0.0 (after a kill), not in whatever reward.txt held."""
+    stage = "tampered" if issubclass(kind, BootTampered) else "crash"
+    boot_write(0.0, stage, error=f"{kind.__name__}: {value}"[-800:])
+
+
+def boot_read(rel: str) -> bytes:
+    """The bytes of a shipped file, read once and checked against the sealed MANIFEST in the same step."""
+    data = (TESTS / rel).read_bytes()
+    if hashlib.sha256(data).hexdigest() != MANIFEST.get(rel):
+        raise BootTampered(f"/tests/{rel} does not match the shipped hash")
+    return data
+
+
+def boot_load(name: str) -> Any:
+    """Run a shipped helper from the very bytes that were hashed: no import system, no __pycache__, so a file
+    swapped after the check, or a forged .pyc, is never used."""
+    import types
+
+    module = types.ModuleType(name)
+    module.__file__ = str(TESTS / f"{name}.py")
+    sys.modules[name] = module
+    exec(compile(boot_read(f"{name}.py"), module.__file__, "exec"), module.__dict__)  # noqa: S102
+    return module
+
+
+def tests_problems() -> list[str]:
+    """Why /tests is not exactly the shipped files (empty: it is). Harbor merges its upload into /tests, so
+    the agent can leave things there: extra files (a json.py, a __pycache__, a .pth), links, FIFOs, sockets,
+    devices, extra or empty directories. Standard library only; nothing in /tests is trusted before this."""
+    import stat
+
+    problems: list[str] = []
+    seen = set()
+    wanted = {"/".join(rel.split("/")[:i]) for rel in MANIFEST for i in range(1, rel.count("/") + 1)}
+    walk = os.walk(TESTS, onerror=lambda exc: problems.append(f"cannot read {exc.filename}"))
+    for dirpath, dirnames, filenames in walk:
+        for name in [*dirnames, *filenames]:
+            path = Path(dirpath) / name
+            rel = path.relative_to(TESTS).as_posix()
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                problems.append(f"{rel} is a symlink")
+            elif stat.S_ISDIR(mode):
+                if rel not in wanted:
+                    problems.append(f"{rel} is not a shipped directory")
+            elif not stat.S_ISREG(mode):
+                problems.append(f"{rel} is not a regular file")
+            elif rel != EXPECTED_SELF:
+                seen.add(rel)
+                if rel not in MANIFEST:
+                    problems.append(f"{rel} is not a shipped file")
+                elif hashlib.sha256(path.read_bytes()).hexdigest() != MANIFEST[rel]:
+                    problems.append(f"{rel} was changed")
+    problems += [f"{rel} is missing" for rel in sorted(MANIFEST.keys() - seen)]
+    return problems
+
+
+if __name__ == "__main__":
+    sys.excepthook = _boot_crash
+    if not boot_kill():
+        boot_write(0.0, "env_error", error="cannot clear the container before grading")
+        raise SystemExit(0)
+# --- boot:end

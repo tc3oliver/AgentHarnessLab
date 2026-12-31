@@ -1,0 +1,81 @@
+id: synth-libpldm-hard-4d488bb7
+benchmark: firmware-synthetic-libpldm
+tier: hard
+knobs:
+  n_functions: 4
+  removed_exec_lines: 65
+  n_test_binaries: 1
+  n_fail_to_pass: 8
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/platform.c::decode_get_state_sensor_readings_req
+  name: decode_get_state_sensor_readings_req
+  file: src/dsp/platform.c
+  start: 1023
+  end: 1053
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - sensor_id
+  - sensor_rearm
+  - reserved
+- id: src/dsp/platform.c::decode_get_state_sensor_readings_resp
+  name: decode_get_state_sensor_readings_resp
+  file: src/dsp/platform.c
+  start: 967
+  end: 1020
+  ret: int
+  params:
+  - msg
+  - payload_length
+  - completion_code
+  - comp_sensor_count
+  - field
+- id: src/dsp/platform.c::encode_get_state_sensor_readings_req
+  name: encode_get_state_sensor_readings_req
+  file: src/dsp/platform.c
+  start: 936
+  end: 964
+  ret: int
+  params:
+  - instance_id
+  - sensor_id
+  - sensor_rearm
+  - reserved
+  - msg
+- id: src/dsp/platform.c::encode_get_state_sensor_readings_resp
+  name: encode_get_state_sensor_readings_resp
+  file: src/dsp/platform.c
+  start: 899
+  end: 933
+  ret: int
+  params:
+  - instance_id
+  - completion_code
+  - comp_sensor_count
+  - field
+  - msg
+tests:
+  binaries:
+  - dsp/platform
+  fail_to_pass:
+  - dsp/platform::GetStateSensorReadings.testBadDecodeRequest
+  - dsp/platform::GetStateSensorReadings.testBadDecodeResponse
+  - dsp/platform::GetStateSensorReadings.testBadEncodeRequest
+  - dsp/platform::GetStateSensorReadings.testBadEncodeResponse
+  - dsp/platform::GetStateSensorReadings.testGoodDecodeRequest
+  - dsp/platform::GetStateSensorReadings.testGoodDecodeResponse
+  - dsp/platform::GetStateSensorReadings.testGoodEncodeRequest
+  - dsp/platform::GetStateSensorReadings.testGoodEncodeResponse
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

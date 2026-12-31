@@ -1,0 +1,30 @@
+id: zephyrproject-rtos__zephyr-0f62e16c
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 40de166dd6d78dac53189270f950c41f0c81ed2e
+  gold_commit: 0f62e16cd1396c5a666ea38aeffdc09c7c697fbc
+  archive_sha256: e25574c333cbfcd2fb0f1f6a5523222f7a2ddabf1382fb6445dc8e283f7042e3
+  author_date: '2026-09-10'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/net/tcp
+  fail_to_pass:
+  - net.tcp.max_window.net_tcp.advertised_recv_window
+  - net.tcp.max_window.net_tcp.client_closing_failure_ipv6
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

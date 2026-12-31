@@ -1,0 +1,32 @@
+id: zephyrproject-rtos__zephyr-15da895c
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 021e0e822eed3ebf6c7efd7aaf3bbdf13420316c
+  gold_commit: 15da895c55514b1221e5a4bddfbb60bb35989add
+  archive_sha256: 2d279dc2de5a21ba2b85073d641106f5a884f16e9ca6e334b4b4b689430c4aca
+  author_date: '2026-10-21'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/subsys/rtio/rtio_api
+  fail_to_pass:
+  - rtio.api.no_cqe_callback.rtio_api.rtio_multishot_are_not_resubmitted_when_failed
+  - rtio.api.no_op_delay.rtio_api.rtio_multishot_are_not_resubmitted_when_failed
+  - rtio.api.rtio_api.rtio_multishot_are_not_resubmitted_when_failed
+  - rtio.api.submit_sem.rtio_api.rtio_multishot_are_not_resubmitted_when_failed
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

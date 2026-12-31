@@ -1,0 +1,11 @@
+# Control run: needs Docker and Harbor 0.27.0 (set runner.command), no model and no GPU. oracle must give 1.0, nop 0.0.
+kind: eval
+name: firmware-synthetic-oracle
+seed: 0
+model: {id: none}
+inference: {backend: none}
+harnesses:
+  - {name: oracle, version: 1.0.0}
+datasets:
+  - {include: ../datasets/firmware-synthetic-libpldm.yaml}
+runner: {type: harbor, version: 0.27.0, n_concurrent: 4}

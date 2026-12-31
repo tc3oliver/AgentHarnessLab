@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `include/zephyr/sys/linear_range.h` describes ranges of values (a minimum, a step and a number of steps) and maps values to indices.
+
+`linear_range_get_win_index()` and `linear_range_group_get_win_index()` return the index of the smallest value of the range that lies inside the window `[val_min, val_max]`, and `-EINVAL` if no value of the range lies inside it. For ranges that contain negative values (the minimum is negative) and windows given in negative values, the result is wrong in some cases: a window that holds no value of the range can be accepted or a window that holds a value can be rejected. The functions must give the mathematically correct answer in signed arithmetic for every range and window; results for non-negative ranges must not change.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

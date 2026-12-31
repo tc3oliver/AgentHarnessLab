@@ -1,0 +1,29 @@
+id: edk2__edk2-ae61e336
+stack: edk2-host
+domain: bios
+category: feature
+language: [c]
+difficulty_estimate: medium
+source:
+  repo: tianocore/edk2
+  base_commit: bc048b5125e5e88d869793c83da4b4e552110a20
+  gold_commit: ae61e3365614c3fbedf19741fbbf6c923a3a3df5
+  archive_sha256: c210d04f5aabbe77d3549b615955d2fb7fa96d3c5aa70704d947701bb8c2ce43
+  author_date: "2026-07-28"
+  license: BSD-2-Clause-Patent
+submodules:
+  - UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+  - UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+  - UnitTestFrameworkPkg/Library/SubhookLib/subhook
+  - BaseTools/Source/C/BrotliCompress/brotli
+  - MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+  - MdePkg/Library/MipiSysTLib/mipisyst
+  - CryptoPkg/Library/OpensslLib/openssl
+  - CryptoPkg/Library/MbedTlsLib/mbedtls
+test_paths: ["/GoogleTest/", "HostTest\\.dsc$"]
+tests:
+  runner: gtest-edk2
+  dsc: [MdeModulePkg/Test/MdeModulePkgHostTest.dsc]
+  fail_to_pass:
+    - "MemoryBinGoogleTest::BaseMemoryBinLibTest.GetMemoryTypeInformationResourceHobFindsMatchingResourceDescriptor2Hob"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 1800}

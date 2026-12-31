@@ -1,0 +1,32 @@
+id: openbmc__sdbusplus-a84a0c50
+stack: openbmc-cpp
+domain: bmc
+category: feature
+language: [c++]
+difficulty_estimate: easy
+source:
+  repo: openbmc/sdbusplus
+  base_commit: 527acee7e53cc5e1e855a5d678bbd00f10acd8e5
+  gold_commit: a84a0c502fee45582e1fa0cb0b1a968f2d907702
+  archive_sha256: 99036655ec8f529ad36ba0a4b528ab7facd044adff722f4c42aa714035e47391
+  author_date: "2026-03-03"
+  license: Apache-2.0
+test_paths: ["^test/"]
+tests:
+  runner: gtest
+  fail_to_pass:
+    - "test-message_native_types::MessageNativeTypeConversions.ObjectPath"
+    - "test-message_native_types::MessageNativeTypeConversions.Signature"
+    - "test-message_native_types::MessageNativeTypeConversions.SignatureInVector"
+    - "test-message_native_types::MessageNativeTypeConversions.SignatureInMap"
+    - "test-message_native_types::MessageNativeTypeConversions.SignatureInUnorderedMap"
+    - "test-message_native_types::MessageNativeTypeConversions.WrapperReference"
+    - "test-message_native_types::MessageNativeTypeConversions.WrapperMove"
+    - "test-message_native_types::MessageFormatting.Format1ArgNoTrailingSlash"
+    - "test-message_native_types::MessageFormatting.Format1ArgTrailingSlash"
+    - "test-message_native_types::MessageFormatting.Format2Args"
+    - "test-message_native_types::MessageFormatting.EmptyFormat"
+    - "test-message_native_types::MessageFormatting.EscapesSegmentsNoTrailingSlash"
+    - "test-message_native_types::MessageFormatting.EscapesSegmentsTrailingSlash"
+    - "test-message_native_types::MessageFormatting.ConcatExistingPath"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 900}

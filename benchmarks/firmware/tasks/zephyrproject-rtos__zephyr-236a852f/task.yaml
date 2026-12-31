@@ -1,0 +1,36 @@
+id: zephyrproject-rtos__zephyr-236a852f
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: cbe0a5d46439caef15c184acd821e272cef595c6
+  gold_commit: 236a852f40a10c3f786dedba2ecc751be89f8ced
+  archive_sha256: ad967d101b9d071253043a12f20f5db53a511df42b4f76d90169f72805be6085
+  author_date: '2026-12-04'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/drivers/modem/cellular_on_demand_connect
+  - tests/drivers/modem/cellular_state_machine
+  - tests/drivers/modem/modem_cellular
+  fail_to_pass:
+  - drivers.modem.cellular.on_demand_connect.cellular_on_demand_connect.15_suspend_reports_deregistration
+  - drivers.modem.cellular.state_machine.modem_cellular_network_status.detach
+  - drivers.modem.cellular.state_machine.modem_cellular_network_status.detach_gsm_registered
+  - drivers.modem.cellular.state_machine.modem_cellular_network_status.registration_change
+  - drivers.modem.modem_cellular.modem_cellular.cereg_repeated_status_not_reported
+  - drivers.modem.modem_cellular.modem_cellular.registration_reported_across_technologies
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

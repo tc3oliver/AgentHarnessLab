@@ -1,0 +1,29 @@
+id: coreboot__coreboot-406ad763
+stack: coreboot-host
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: coreboot/coreboot
+  base_commit: a014ec80867d7db072a887bfa6cfe7b8befa6a82
+  gold_commit: 406ad76349a619a49786eb8bd005ce7492a98001
+  archive_sha256: baa9832809228cfaf25fa3a14bdf244420af962d58155055a3d051474232912f
+  author_date: '2026-10-23'
+  license: GPL-2.0-only
+submodules:
+- 3rdparty/vboot
+- 3rdparty/cmocka
+test_paths:
+- ^tests/
+tests:
+  runner: cmocka-host
+  dsc: []
+  fail_to_pass:
+    - "soc/amd/common/amd-madt-test::test_disabled_domain_not_probed"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

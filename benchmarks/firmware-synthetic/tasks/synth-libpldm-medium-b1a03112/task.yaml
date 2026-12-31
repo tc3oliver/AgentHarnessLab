@@ -1,0 +1,70 @@
+id: synth-libpldm-medium-b1a03112
+benchmark: firmware-synthetic-libpldm
+tier: medium
+knobs:
+  n_functions: 2
+  removed_exec_lines: 15
+  n_test_binaries: 1
+  n_fail_to_pass: 26
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/bios_table.c::pldm_bios_table_attr_entry_enum_decode_def_indices
+  name: pldm_bios_table_attr_entry_enum_decode_def_indices
+  file: src/dsp/bios_table.c
+  start: 282
+  end: 298
+  ret: uint8_t
+  params:
+  - entry
+  - def_indices
+  - def_num
+- id: src/dsp/bios_table.c::pldm_bios_table_attr_entry_enum_decode_def_num
+  name: pldm_bios_table_attr_entry_enum_decode_def_num
+  file: src/dsp/bios_table.c
+  start: 248
+  end: 259
+  ret: int
+  params:
+  - entry
+  - def_num
+tests:
+  binaries:
+  - dsp/bios_table
+  fail_to_pass:
+  - dsp/bios_table::AttrTable.EnumEntryDecodeTest
+  - dsp/bios_table::AttrTable.EnumEntryEncodeTest
+  - dsp/bios_table::AttrTable.FindTest
+  - dsp/bios_table::AttrTable.HeaderDecodeTest
+  - dsp/bios_table::AttrTable.ItearatorTest
+  - dsp/bios_table::AttrTable.StringEntryDecodeTest
+  - dsp/bios_table::AttrTable.StringEntryEncodeTest
+  - dsp/bios_table::AttrTable.integerEntryDecodeTest
+  - dsp/bios_table::AttrTable.integerEntryEncodeTest
+  - dsp/bios_table::AttrValTable.CopyAndUpdateTest
+  - dsp/bios_table::AttrValTable.EnumEntryDecodeTest
+  - dsp/bios_table::AttrValTable.EnumEntryEncodeTest
+  - dsp/bios_table::AttrValTable.FindTest
+  - dsp/bios_table::AttrValTable.HeaderDecodeTest
+  - dsp/bios_table::AttrValTable.IteratorTest
+  - dsp/bios_table::AttrValTable.StringEntryDecodeTest
+  - dsp/bios_table::AttrValTable.integerEntryDecodeTest
+  - dsp/bios_table::AttrValTable.integerEntryEncodeTest
+  - dsp/bios_table::AttrValTable.stringEntryEncodeTest
+  - dsp/bios_table::BIOSTableChecksum.testBIOSTableChecksum
+  - dsp/bios_table::Iterator.DeathTest
+  - dsp/bios_table::PadAndChecksum.PadAndChecksum
+  - dsp/bios_table::StringTable.EntryDecodeTest
+  - dsp/bios_table::StringTable.EntryEncodeTest
+  - dsp/bios_table::StringTable.FindTest
+  - dsp/bios_table::StringTable.IteratorTest
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

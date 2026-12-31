@@ -1,0 +1,44 @@
+id: zephyrproject-rtos__zephyr-d33aa342
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 651ca5db9ed402e9178fd9388b734a697dd3dce7
+  gold_commit: d33aa34200a7bdd3f3c77fd75addca7b0edd4714
+  archive_sha256: 9576080bdced64e0c12279dd22ba51de4ee2a2ae864411005e54c61cb93708f6
+  author_date: '2026-08-03'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/net/lib/dns_sd
+  - tests/net/lib/mdns_responder
+  fail_to_pass:
+  - net.dns.sd.dns_sd.extract_name_basic
+  - net.dns.sd.dns_sd.extract_name_enobufs_label_too_long
+  - net.dns.sd.dns_sd.extract_name_enobufs_too_many_labels
+  - net.dns.sd.dns_sd.extract_name_with_instance
+  - net.dns.sd.dns_sd.extract_service_type_enumeration
+  - net.dns.sd.no_ipv6.dns_sd.extract_name_basic
+  - net.dns.sd.no_ipv6.dns_sd.extract_name_enobufs_label_too_long
+  - net.dns.sd.no_ipv6.dns_sd.extract_name_enobufs_too_many_labels
+  - net.dns.sd.no_ipv6.dns_sd.extract_name_with_instance
+  - net.dns.sd.no_ipv6.dns_sd.extract_service_type_enumeration
+  - net.mdns.iface_allowlist.test_mdns_responder.multi_question_compressed_dns_sd_query
+  - net.mdns.iface_denylist.test_mdns_responder.multi_question_compressed_dns_sd_query
+  - net.mdns.runtime_iface.test_mdns_responder.multi_question_compressed_dns_sd_query
+  - net.mdns.runtime_iface_allowlist.test_mdns_responder.multi_question_compressed_dns_sd_query
+  - net.mdns.test_mdns_responder.multi_question_compressed_dns_sd_query
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

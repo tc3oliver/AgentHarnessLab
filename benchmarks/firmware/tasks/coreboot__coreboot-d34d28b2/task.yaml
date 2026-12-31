@@ -1,0 +1,29 @@
+id: coreboot__coreboot-d34d28b2
+stack: coreboot-host
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: medium
+source:
+  repo: coreboot/coreboot
+  base_commit: 71a32cb9f43f7d088c14f8473c2c798c0ce07bb3
+  gold_commit: d34d28b25bf8d29693824810e393a19e661ac5d0
+  archive_sha256: 4902ea3564dc9d47d101e1836c7b6a8cd1162f818b465f7f36170fa67b5bec6c
+  author_date: '2026-11-12'
+  license: GPL-2.0-only
+submodules:
+- 3rdparty/vboot
+- 3rdparty/cmocka
+test_paths:
+- ^tests/
+tests:
+  runner: cmocka-host
+  dsc: []
+  fail_to_pass:
+    - "drivers/efivars-test::efi_test_lookup_ignores_unused_space"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

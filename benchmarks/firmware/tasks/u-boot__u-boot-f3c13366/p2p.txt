@@ -1,0 +1,16 @@
+cmd::acpi
+cmd::binop_mem
+cmd::binop_ops
+cmd::cmd_bootd_test
+cmd::command_test
+cmd::config
+cmd::hash_sm3_256
+cmd::meminfo
+cmd::memsize
+cmd::net_test_wget
+cmd::net_test_wget_uri_validate
+cmd::part_number
+cmd::part_size
+cmd::part_start
+cmd::qfw_list
+cmd::test_cmd_spawn

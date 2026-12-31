@@ -1,0 +1,6 @@
+libraries.linear_range.linear_range.linear_range_get_index
+libraries.linear_range.linear_range.linear_range_get_max_value
+libraries.linear_range.linear_range.linear_range_get_value
+libraries.linear_range.linear_range.linear_range_get_win_index
+libraries.linear_range.linear_range.linear_range_init
+libraries.linear_range.linear_range.linear_range_values_count

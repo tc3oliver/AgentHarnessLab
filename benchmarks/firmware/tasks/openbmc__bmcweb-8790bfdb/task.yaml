@@ -1,0 +1,42 @@
+id: openbmc__bmcweb-8790bfdb
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: medium
+source:
+  repo: openbmc/bmcweb
+  base_commit: f465c55f6c620648f59ef297ceb27b9465f4ce25
+  gold_commit: 8790bfdbc0a5d8d8b915c9e26002523162ce74f3
+  archive_sha256: d0a76c9d03f81015a311a9c712da7aecd21f3c870ca0bdfec12761afd4982440
+  author_date: '2026-10-13'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 108194c9d1d7eb94bc34e5756ca512cb35254e9e
+    sha256: ffea5ec2ef46a496789969b0a7981867c231d6e42a1e2b7d0859f19c68b6e259
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - sensor_utils_test::GetSensorId.Success
+  - sensor_utils_test::SplitSensorNameAndType.Type
+  - sensor_utils_test::ToReadingType.Success
+  - sensor_utils_test::ToReadingUnits.Success
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

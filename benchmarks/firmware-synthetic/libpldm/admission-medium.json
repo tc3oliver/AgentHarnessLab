@@ -1,0 +1,648 @@
+[
+ {
+  "id": "synth-libpldm-medium-8c29c331",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_new_file_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-3756211a",
+  "targets": [
+   "src/dsp/platform.c::encode_get_pdr_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-6f6e8b75",
+  "targets": [
+   "src/dsp/platform.c::encode_get_state_sensor_readings_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-ba4f8b44",
+  "targets": [
+   "src/dsp/firmware_update.c::encode_apply_complete_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/firmware_update.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-bbc2ef89",
+  "targets": [
+   "src/dsp/file.c::encode_pldm_file_df_open_req",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/file.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-13347785",
+  "targets": [
+   "src/dsp/base.c::encode_get_commands_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-8d2f8577",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_read_file_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-9ba2cb0a",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_file_ack_with_meta_data_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-25deb53d",
+  "targets": [
+   "src/dsp/platform.c::encode_set_state_effecter_states_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-20c1c103",
+  "targets": [
+   "src/dsp/platform.c::encode_set_numeric_effecter_value_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-b4ad11c6",
+  "targets": [
+   "src/dsp/firmware_update.c::encode_pass_component_table_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/firmware_update.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-843da336",
+  "targets": [
+   "src/dsp/platform.c::encode_pldm_platform_set_numeric_effecter_enable_resp",
+   "src/dsp/base.c::encode_cc_only_resp"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/platform"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-26167195",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_write_file_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-09558865",
+  "targets": [
+   "src/dsp/bios_table.c::pldm_bios_table_attr_value_copy_and_update",
+   "src/dsp/bios_table.c::pldm_bios_table_append_pad_checksum"
+  ],
+  "files": [
+   "src/dsp/bios_table.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/bios_table"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-c0f6ac5e",
+  "targets": [
+   "src/dsp/base.c::encode_pldm_base_multipart_receive_req",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-06cb5d7c",
+  "targets": [
+   "src/dsp/firmware_update.c::encode_request_update_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/firmware_update.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-c3f099e1",
+  "targets": [
+   "src/dsp/firmware_update.c::encode_update_component_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/firmware_update.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-65dcd1ab",
+  "targets": [
+   "src/dsp/platform.c::encode_get_state_effecter_states_req",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-c2183d89",
+  "targets": [
+   "src/dsp/file.c::encode_pldm_file_df_heartbeat_resp",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/file.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-43094a85",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_get_file_table_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-b1a03112",
+  "targets": [
+   "src/dsp/bios_table.c::pldm_bios_table_attr_entry_enum_decode_def_indices",
+   "src/dsp/bios_table.c::pldm_bios_table_attr_entry_enum_decode_def_num"
+  ],
+  "files": [
+   "src/dsp/bios_table.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/bios_table"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-ad056820",
+  "targets": [
+   "src/dsp/firmware_update.c::encode_query_downstream_identifiers_req",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/firmware_update.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-be590dfb",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_new_file_with_metadata_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-2d19fad4",
+  "targets": [
+   "src/dsp/pdr.c::pldm_pdr_fru_record_set_find_by_rsi",
+   "src/dsp/pdr.c::pldm_pdr_find_record_by_type"
+  ],
+  "files": [
+   "src/dsp/pdr.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/pdr"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-7afa81e2",
+  "targets": [
+   "src/dsp/base.c::encode_pldm_base_multipart_send_resp",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-b5952d08",
+  "targets": [
+   "src/dsp/base.c::encode_get_commands_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-531814fa",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_rw_file_memory_req",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-b8bc157f",
+  "targets": [
+   "src/dsp/platform.c::encode_get_state_effecter_states_resp",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/platform.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-243fb3f1",
+  "targets": [
+   "src/oem/ibm/file_io.c::encode_file_ack_resp",
+   "src/dsp/base.c::pack_pldm_header"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/oem/ibm/file_io.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host"
+  ]
+ },
+ {
+  "id": "synth-libpldm-medium-d8c8fa63",
+  "targets": [
+   "src/dsp/firmware_update.c::encode_get_downstream_firmware_parameters_req",
+   "src/dsp/base.c::pack_pldm_header_errno"
+  ],
+  "files": [
+   "src/dsp/base.c",
+   "src/dsp/firmware_update.c"
+  ],
+  "status": "admitted",
+  "tier": "medium",
+  "binaries": [
+   "dsp/base",
+   "dsp/bios",
+   "dsp/file",
+   "dsp/firmware_update",
+   "dsp/fru",
+   "dsp/platform",
+   "oem/ibm/fileio",
+   "oem/ibm/host",
+   "oem/meta/fileio"
+  ]
+ }
+]

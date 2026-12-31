@@ -1,0 +1,40 @@
+id: openbmc__bmcweb-33371025
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: medium
+source:
+  repo: openbmc/bmcweb
+  base_commit: 60a0de171edf3b5ee9dc4f5af84cadb98988b690
+  gold_commit: 33371025150a2b337becf972b1706f742535f324
+  archive_sha256: 112cca2148cc4230d1a70120f6cb18fa1b357816e890a155bab7b57e1869f1cd
+  author_date: '2026-11-23'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: aff58acf9c0cb76a740f03b1c67f243065f73849
+    sha256: 7a153010be294da1bae67540b03171e91ea63be6fe3dc0228f40f398ba75d35a
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - pcie_test::AddPCIeFunctionProperties.EmptyAndInvalidEnumsAreOmitted
+  - pcie_test::AddPCIeFunctionProperties.UnknownEnumsAreOmitted
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

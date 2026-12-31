@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `subsys/net/ip/ipv6_mld.c` implements Multicast Listener Discovery (MLD) for IPv6.
+
+RFC 3810 chapter 6 says that no MLD message is ever sent for the link-scope all-nodes address `ff02::1`, nor for multicast addresses of scope 0 (reserved) or scope 1 (interface-local). At present such addresses are reported: when the interface joins one, when it leaves one, in the answer to a general or address-specific query, and in reports built from multicast routes. None of these may produce an MLD message naming those addresses (a report may still be sent for other groups at the same time). The addresses must still be joined on the interface and the join event must still be raised as today; other groups, including site-local and larger scopes, are reported exactly as before.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

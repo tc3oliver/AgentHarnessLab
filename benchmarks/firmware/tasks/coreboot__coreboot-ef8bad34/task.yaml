@@ -1,0 +1,31 @@
+id: coreboot__coreboot-ef8bad34
+stack: coreboot-host
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: coreboot/coreboot
+  base_commit: 80b63dce82d3df88039c723a9e52d74aad597aca
+  gold_commit: ef8bad342604154d96c169008d43ca1a97d0b1d2
+  archive_sha256: ab717807a01b9487785dfbeada02bf0c0eee23b8f2b0e97b5728486876e0412e
+  author_date: '2026-10-08'
+  license: GPL-2.0-only
+submodules:
+- 3rdparty/vboot
+- 3rdparty/cmocka
+test_paths:
+- ^tests/
+tests:
+  runner: cmocka-host
+  dsc: []
+  fail_to_pass:
+    - "lib/spd_cache-ddr3-test::test_update_spd_cache_region_too_small"
+    - "lib/spd_cache-ddr4-test::test_update_spd_cache_region_too_small"
+    - "lib/spd_cache-ddr5-test::test_update_spd_cache_region_too_small"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

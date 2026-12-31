@@ -1,0 +1,113 @@
+id: synth-libpldm-easy-d7f45c31
+benchmark: firmware-synthetic-libpldm
+tier: easy
+knobs:
+  n_functions: 1
+  removed_exec_lines: 49
+  n_test_binaries: 6
+  n_fail_to_pass: 73
+source:
+  repo: openbmc/libpldm
+  base_commit: be5a968e5fb67b14f63b2c39e17664d4acd23496
+  tree_sha256: f427bd19d9d0e7bc5299c7c41c65626e9023af0d9e26706683c67af31b8f0c9b
+  license: Apache-2.0 OR GPL-2.0-or-later
+  author_date: '2026-12-17'
+targets:
+- id: src/dsp/firmware_update.c::decode_pldm_package_firmware_device_id_record_errno
+  name: decode_pldm_package_firmware_device_id_record_errno
+  file: src/dsp/firmware_update.c
+  start: 733
+  end: 838
+  ret: int
+  params:
+  - hdr
+  - field
+  - rec
+tests:
+  binaries:
+  - dsp/firmware_update
+  - firmware-update-test
+  - firmware-update-test-descriptors
+  - firmware-update-test-package-header-information
+  - firmware-update-test-v1-1-0
+  - firmware-update-test-v1-3-0
+  fail_to_pass:
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.ErrorPaths
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.goodPath
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.goodPathNofwDevicePkgData
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.invalidComponentImageSetVersionStringLength
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.invalidFirmwareDevicePackageDataLength
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.recordLengthMismatch
+  - dsp/firmware_update::DecodeFirmwareDeviceIdRecord.shortBuffer
+  - dsp/firmware_update::DecodePldmFirmwareUpdatePackage.invalidDownstreamDeviceIteration
+  - dsp/firmware_update::DecodePldmFirmwareUpdatePackage.p2v1h1fd1fdd1cii
+  - dsp/firmware_update::DecodePldmFirmwareUpdatePackage.v1h1fd1fdd1cii
+  - dsp/firmware_update::DecodePldmFirmwareUpdatePackage.v2h1fd1fdd1dd1ddd2cii
+  - dsp/firmware_update::DecodePldmFirmwareUpdatePackage.v3h1fd1fdd1dd1ddd2cii
+  - dsp/firmware_update::DecodePldmFirmwareUpdatePackage.v4h1fd1fdd1dd1ddd2cii
+  - firmware-update-test-descriptors::PackageParserTest.DDDescriptorAreaFullyConsumedAccepted
+  - firmware-update-test-descriptors::PackageParserTest.DDDescriptorCountTooLargeRejected
+  - firmware-update-test-descriptors::PackageParserTest.DDDescriptorWrongLengthRejected
+  - firmware-update-test-descriptors::PackageParserTest.DDEqualityDetectsDescriptorMultiplicity
+  - firmware-update-test-descriptors::PackageParserTest.DDEqualityDetectsDescriptorPayloadChanges
+  - firmware-update-test-descriptors::PackageParserTest.DDEqualityDetectsVendorDefinedTitleChanges
+  - firmware-update-test-descriptors::PackageParserTest.DDEqualityIgnoresAdditionalDescriptorOrder
+  - firmware-update-test-descriptors::PackageParserTest.DDInitialDescriptorTypesAccepted
+  - firmware-update-test-descriptors::PackageParserTest.DDInitialDescriptorTypesRejected
+  - firmware-update-test-descriptors::PackageParserTest.DDNoDescriptorsRejected
+  - firmware-update-test-descriptors::PackageParserTest.DDPreservesDescriptorsOfSameType
+  - firmware-update-test-descriptors::PackageParserTest.DDTrailingDescriptorBytesRejected
+  - firmware-update-test-descriptors::PackageParserTest.DDUnknownDescriptorTypeRejected
+  - firmware-update-test-descriptors::PackageParserTest.DDVendorDefinedInitialDescriptorTypesAccepted
+  - firmware-update-test-descriptors::PackageParserTest.DDVendorDefinedInitialDescriptorTypesRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDAdditionalDescriptorWrongLengthRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDDescriptorAreaFullyConsumedAccepted
+  - firmware-update-test-descriptors::PackageParserTest.FDDescriptorCountTooLargeRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDDescriptorWrongLengthRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDEqualityDetectsDescriptorMultiplicity
+  - firmware-update-test-descriptors::PackageParserTest.FDEqualityDetectsDescriptorPayloadChanges
+  - firmware-update-test-descriptors::PackageParserTest.FDEqualityDetectsVendorDefinedTitleChanges
+  - firmware-update-test-descriptors::PackageParserTest.FDEqualityIgnoresAdditionalDescriptorOrder
+  - firmware-update-test-descriptors::PackageParserTest.FDInitialDescriptorTypesAccepted
+  - firmware-update-test-descriptors::PackageParserTest.FDInitialDescriptorTypesRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDPreservesDescriptorsOfSameType
+  - firmware-update-test-descriptors::PackageParserTest.FDStandardDescriptorsAccepted
+  - firmware-update-test-descriptors::PackageParserTest.FDTrailingDescriptorBytesRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDUnknownDescriptorTypeRejected
+  - firmware-update-test-descriptors::PackageParserTest.FDVendorDefinedInitialDescriptorTypesAccepted
+  - firmware-update-test-descriptors::PackageParserTest.FDVendorDefinedInitialDescriptorTypesRejected
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.CopyPreservesAllFieldsAndOwnsVersion
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.CopyPreservesEmbeddedNullInVersion
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.CopyPreservesEmptyVersion
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.DifferentFormatRevisionsCompareUnequal
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.DifferentIdentifiersCompareUnequal
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.DifferentTimestampsStillCompareEqual
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.DifferentVersionsCompareUnequal
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.IdenticalHeadersCompareEqual
+  - firmware-update-test-package-header-information::PackageHeaderInformationTest.VersionComparisonIncludesBytesAfterNull
+  - firmware-update-test-v1-1-0::PackageParserTest.ValidPkgV1_1_0_Applicable_Components
+  - firmware-update-test-v1-1-0::PackageParserTest.ValidPkgV1_1_0_DownstreamDevicePackageData
+  - firmware-update-test-v1-1-0::PackageParserTest.ValidPkgV1_1_0_DownstreamDeviceRecordDescriptors
+  - firmware-update-test-v1-1-0::PackageParserTest.ValidPkgV1_1_0_ParseSuccess
+  - firmware-update-test-v1-1-0::PackageParserTest.ValidPkgV1_1_0_SelfContainedActivation
+  - firmware-update-test-v1-3-0::PackageParserTest.InvalidPkgV1_3_0_DownstreamApplicableComponentOOB
+  - firmware-update-test-v1-3-0::PackageParserTest.ValidPkgV1_3_0_ComponentOpaqueData
+  - firmware-update-test-v1-3-0::PackageParserTest.ValidPkgV1_3_0_DownstreamDeviceReferenceManifestData
+  - firmware-update-test-v1-3-0::PackageParserTest.ValidPkgV1_3_0_FirmwareDeviceIdReferenceManifestData
+  - firmware-update-test-v1-3-0::PackageParserTest.ValidPkgV1_3_0_SingleDescriptorWithDownstreamDevices
+  - firmware-update-test::PackageHeaderTest.ComparesPackageVersion
+  - firmware-update-test::PackageHeaderTest.CopiesHeaderInformation
+  - firmware-update-test::PackageHeaderTest.PreservesEmbeddedNullInVersion
+  - firmware-update-test::PackageHeaderTest.PreservesEmptyVersion
+  - firmware-update-test::PackageHeaderTest.RejectsNonAsciiVersionEncoding
+  - firmware-update-test::PackageHeaderTest.RetainsHeaderInformation
+  - firmware-update-test::PackageParserTest.InValidPkgSingleDescriptorSingleComponentApplicableComponentOOB
+  - firmware-update-test::PackageParserTest.InvalidPkgInvalidLocationOffset
+  - firmware-update-test::PackageParserTest.ValidPkgMultipleDescriptorsMultipleComponents
+  - firmware-update-test::PackageParserTest.ValidPkgSingleDescriptorSingleComponent
+  unstable: []
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1200

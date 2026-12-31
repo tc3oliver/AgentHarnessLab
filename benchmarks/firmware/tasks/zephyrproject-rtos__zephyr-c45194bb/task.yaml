@@ -1,0 +1,37 @@
+id: zephyrproject-rtos__zephyr-c45194bb
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 5c181a6041f3478e1c09682281fd4de6f9b1989d
+  gold_commit: c45194bb349e66c80d593d7f7d98ebb63898115d
+  archive_sha256: a736164e971488e6547fe9db3a4bcdf6c6224c5474bc60406d615f8c6c833afe
+  author_date: '2026-12-09'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/subsys/mgmt/ec_host_cmd/usb
+  fail_to_pass:
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_enable_arm_rx_fail_clears_class_enabled
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_reset_dequeue_err_cancels_wakeup
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_suspend_with_enqueued_event_triggers_wakeup
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_suspend_with_pending_event_triggers_wakeup
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_trigger_event_concurrent_suspend_on_enqueue_wakes_host
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_trigger_event_shortly_after_suspend_defers_wakeup
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_trigger_event_within_twtrsm_keeps_pending_wakeup
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_wakeup_eacces_suppresses_error_log
+  - mgmt.ec_host_cmd.usb.core.ec_host_cmd_usb.usb_wakeup_non_eacces_error_logs_error
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

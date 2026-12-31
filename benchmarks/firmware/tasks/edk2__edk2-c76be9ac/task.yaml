@@ -1,0 +1,29 @@
+id: edk2__edk2-c76be9ac
+stack: edk2-host
+domain: bios
+category: bugfix
+language: [c]
+difficulty_estimate: easy
+source:
+  repo: tianocore/edk2
+  base_commit: 0aff2c011ebd376a62fb430c0a3243866352e4a7
+  gold_commit: c76be9ac2cef97bab3e20c1424c1ad90de582f70
+  archive_sha256: d6d7a25ff46ff0ba4a242588f9ebdb727010a36a0f9df57fddc594f21ce07d06
+  author_date: "2026-08-06"
+  license: BSD-2-Clause-Patent
+submodules:
+  - UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+  - UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+  - UnitTestFrameworkPkg/Library/SubhookLib/subhook
+  - BaseTools/Source/C/BrotliCompress/brotli
+  - MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+  - MdePkg/Library/MipiSysTLib/mipisyst
+  - CryptoPkg/Library/OpensslLib/openssl
+  - CryptoPkg/Library/MbedTlsLib/mbedtls
+test_paths: ["/GoogleTest/", "HostTest\\.dsc$"]
+tests:
+  runner: gtest-edk2
+  dsc: [NetworkPkg/Test/NetworkPkgHostTest.dsc]
+  fail_to_pass:
+    - "IScsiDxeGoogleTest::IScsiDhcp6ExtractRootPathTest.RejectsOverlongServerName"
+resources: {cpus: 4, memory_mb: 8192, agent_timeout_s: 1800, verifier_timeout_s: 1800}

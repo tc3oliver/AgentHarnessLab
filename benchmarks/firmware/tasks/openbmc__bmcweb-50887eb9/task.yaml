@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-50887eb9
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/bmcweb
+  base_commit: 495c7692986409797642d2a0a5f8de43b883b614
+  gold_commit: 50887eb9b59a6d1d2360c7dc18adcb3e7f1b8fec
+  archive_sha256: 6e80975d2a0b580d277002b7f2cd1662a972136bbb175e5eefb924fb78300636
+  author_date: '2026-10-28'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 108194c9d1d7eb94bc34e5756ca512cb35254e9e
+    sha256: ffea5ec2ef46a496789969b0a7981867c231d6e42a1e2b7d0859f19c68b6e259
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - time_utils_test::Utility.ProductionDateReportEmptyStringLeavesResponseClean
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

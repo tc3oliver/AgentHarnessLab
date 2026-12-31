@@ -7,6 +7,7 @@ from conftest import ROOT
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from agent_harness_lab.benchmark import build as build_module
 from agent_harness_lab.benchmark.build import build_config, dataset_data, harness_config, select
 from agent_harness_lab.benchmark.spec import PROFILES, Catalog
 from agent_harness_lab.cli import app
@@ -30,13 +31,20 @@ def test_suites_expand_without_duplicates(catalog: Catalog) -> None:
 def test_planned_benchmark_is_skipped_with_a_reason_not_dropped(catalog: Catalog) -> None:
     selection = select(catalog, "all", "quick")
     assert "firmware-bios" not in [b.name for b in selection.included]
-    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios", "firmware-bmc"}
+    assert {s.benchmark for s in selection.skipped} >= {"firmware-bios"}
     assert selection.info().skipped
 
 
-def test_nothing_runnable_is_an_error(catalog: Catalog) -> None:
+def test_nothing_runnable_is_an_error(tmp_path: Path) -> None:
+    (tmp_path / "catalog").mkdir()
+    (tmp_path / "suites").mkdir()
+    (tmp_path / "domains.yaml").write_text("domains: [{id: d, title: D}]\n")
+    (tmp_path / "catalog" / "p.yaml").write_text(
+        "name: p\ntitle: P\ndomain: d\ncoverage: proxy\nlevel: agent\nstatus: planned\nverification: x\n"
+    )
+    (tmp_path / "suites" / "s.yaml").write_text("name: s\nversion: 1\ndescription: d\nmembers: [p]\n")
     with pytest.raises(ConfigError, match="nothing to run"):
-        select(catalog, "firmware", "quick")
+        select(Catalog(tmp_path), "s", "quick")
 
 
 def test_unknown_profile_and_suite(catalog: Catalog) -> None:
@@ -107,7 +115,23 @@ def test_a_benchmark_declares_its_network_and_a_mixed_selection_is_refused(
 EXPECTED_EMPTY = {("pipeline-check", "quick"), ("pipeline-check", "full")}
 
 
-def test_every_suite_and_profile_builds_a_config(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def generated_tasks_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Generated task dirs (gitignored) are absent on an unprepared checkout. Entries with `prepare` steps
+    count as generated, and so does a missing directory under a `generated` folder (Web-Bench); every other
+    entry keeps the real check, so a missing committed dataset still fails."""
+    real = build_module._missing_local_source
+
+    def missing(entry: object, root: Path = Path()) -> str | None:
+        path = real(entry, root)  # type: ignore[arg-type]
+        return None if getattr(entry, "prepare", None) or (path and "/generated" in path) else path
+
+    monkeypatch.setattr(build_module, "_missing_local_source", missing)
+
+
+def test_every_suite_and_profile_builds_a_config(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch, generated_tasks_present: None
+) -> None:
     """A suite that cannot run (mixed networks, missing dataset, unknown task) fails here, not for a user."""
     monkeypatch.chdir(ROOT)
     built = planned_only = 0
@@ -164,9 +188,36 @@ def test_local_profiles_are_pinned_by_hash(catalog: Catalog, monkeypatch: pytest
         DATASETS.get(broken.source.type)().load(broken)
 
 
-def test_suite_goes_into_the_manifest_and_comparability(catalog: Catalog) -> None:
+def test_suite_goes_into_the_manifest_and_comparability(
+    catalog: Catalog, generated_tasks_present: None
+) -> None:
     info = select(catalog, "all", "quick").info()
-    assert info.suite == "all" and "firmware-bios" in info.skipped and "devbench" in info.benchmarks
+    assert info.suite == "all" and "devbench" in info.benchmarks
+    available = {b.name for b in catalog.expand("all") if b.status == "available" and "quick" in b.profiles}
+    assert available <= set(info.benchmarks) | set(info.skipped)  # nothing dropped silently
+    assert all(info.skipped.values())  # every skip has a reason
+
+
+def test_local_dataset_not_generated_is_skipped_with_a_reason(tmp_path, monkeypatch):
+    (tmp_path / "configs/datasets").mkdir(parents=True)
+    (tmp_path / "benchmarks/catalog").mkdir(parents=True)
+    (tmp_path / "benchmarks/suites").mkdir(parents=True)
+    (tmp_path / "benchmarks/domains.yaml").write_text((Path("benchmarks/domains.yaml")).read_text())
+    (tmp_path / "configs/datasets/gen.yaml").write_text(
+        "name: gen\nversion: '1'\nsource: {type: local, path: generated/tasks}\n"
+        "split: validation\nlicense: MIT\n"
+    )
+    (tmp_path / "benchmarks/catalog/gen.yaml").write_text(
+        "name: gen\ntitle: g\ndomain: bmc\ncoverage: direct\nlevel: agent\n"
+        "status: available\nverification: v\n"
+        "dataset: configs/datasets/gen.yaml\nlicense: MIT\nprofiles: {quick: all}\n"
+    )
+    suite = "name: s\nversion: 1\ndescription: d\nmembers: [gen]\n"
+    (tmp_path / "benchmarks/suites/s.yaml").write_text(suite)
+    monkeypatch.chdir(tmp_path)
+    catalog = Catalog(Path("benchmarks"))
+    with pytest.raises(ConfigError, match="tasks not generated"):
+        select(catalog, "s", "quick")
 
 
 def _manifest_for(config: EvalConfig, **over: object) -> Manifest:
@@ -218,3 +269,31 @@ def test_dry_run_prints_the_plan_and_a_model_path_gives_a_valid_name() -> None:
     )  # fmt: skip
     assert result.exit_code == 0, result.output
     assert "pipeline-check v1, profile smoke: smoke-tasks" in result.output
+
+
+def test_missing_generated_tasks_are_looked_up_from_the_repository_root_not_the_cwd(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "configs/datasets").mkdir(parents=True)
+    (repo / "benchmarks/catalog").mkdir(parents=True)
+    (repo / "benchmarks/suites").mkdir(parents=True)
+    (repo / "benchmarks/domains.yaml").write_text(Path("benchmarks/domains.yaml").read_text())
+    (repo / "configs/datasets/gen.yaml").write_text(
+        "name: gen\nversion: '1'\nsource: {type: local, path: generated/tasks}\n"
+        "split: validation\nlicense: MIT\n"
+    )
+    (repo / "benchmarks/catalog/gen.yaml").write_text(
+        "name: gen\ntitle: g\ndomain: bmc\ncoverage: direct\nlevel: agent\n"
+        "status: available\nverification: v\ndataset: configs/datasets/gen.yaml\n"
+        "license: MIT\nprofiles: {quick: all}\n"
+    )
+    (repo / "benchmarks/suites/s.yaml").write_text("name: s\nversion: 1\ndescription: d\nmembers: [gen]\n")
+    catalog = Catalog(repo / "benchmarks")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "generated/tasks").mkdir(
+        parents=True
+    )  # a directory of the same name under the cwd must not count
+    monkeypatch.chdir(elsewhere)
+    with pytest.raises(ConfigError, match="tasks not generated"):
+        select(catalog, "s", "quick")
+    (repo / "generated/tasks").mkdir(parents=True)
+    assert [b.name for b in select(catalog, "s", "quick").included] == ["gen"]

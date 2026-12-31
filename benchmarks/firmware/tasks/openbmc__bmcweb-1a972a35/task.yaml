@@ -1,0 +1,39 @@
+id: openbmc__bmcweb-1a972a35
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/bmcweb
+  base_commit: d1c098fa12fb332fdd1adf06cf6a7c89a59284aa
+  gold_commit: 1a972a358c0b5b7affd46ad9db683d40511a293c
+  archive_sha256: 1f9e7418f36d46118c9b7b2fe0f1eaccfa498319d7b5893815da27968d746ac4
+  author_date: '2026-06-22'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libnghttp2-dev
+  - libzstd-dev
+  - libtinyxml2-dev
+  - libcli11-dev
+  - libpam0g-dev
+  setup: meson setup build -Dtests=enabled -Dwarning_level=1 -Dwerror=false -Db_lto=false
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 378b339d77514b2859c6bbc2b92e940603f5260f
+    sha256: e590c4b89140fad7ea358537f250ca2490144152215057d614b822f2e5004225
+    dest: subprojects/sdbusplus
+test_paths:
+- ^test/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - update_service_test::UpdateService.MissingPurposeIsToleratedAndSkipsDescription
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800

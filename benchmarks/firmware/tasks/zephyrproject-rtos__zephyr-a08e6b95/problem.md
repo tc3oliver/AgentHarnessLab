@@ -1,0 +1,5 @@
+The repository in `/app` is the Zephyr RTOS. `kernel/sem.c` implements semaphores; `k_sem_reset()` sets the count to zero and wakes the threads blocked in `k_sem_take()` with `-EAGAIN`.
+
+Threads that wait on the semaphore through `k_poll()` are also woken by a reset, with `K_POLL_STATE_SEM_AVAILABLE`, although no token is available. A reset must not wake poll waiters: they stay pending, so that `k_poll()` times out with `-EAGAIN` and the event state stays `K_POLL_STATE_NOT_READY` if nothing else happens, and a later `k_sem_give()` wakes them normally with the semaphore available. This holds for one waiter and for several. Threads blocked in `k_sem_take()` are still woken with `-EAGAIN` by a reset. Document this for `k_sem_reset()` in `include/zephyr/kernel.h` and in the migration guide.
+
+Tests run with twister on the `native_sim` board: `ZEPHYR_BASE=/app python3 scripts/twister -T <test dir> -p native_sim`. The `tests/` directory is provided and is restored by the verifier. Do not edit the tests, `scripts/` or the ztest framework.

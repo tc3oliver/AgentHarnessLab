@@ -1,0 +1,43 @@
+id: zephyrproject-rtos__zephyr-cf574798
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 2a30fddadb2e5dcb11fd3f0c8cca95110c38552d
+  gold_commit: cf5747986d37353b8b3001454c518ed86c24c8ee
+  archive_sha256: 74a263273a4db24b72fec1d35b1f303bf948a98ccc3134e30b9882054d55d92f
+  author_date: '2026-10-07'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/net/mld
+  fail_to_pass:
+  - net.mld.mcast_routes.net_mld_test_suite.allnodes_after_carrier_toggle
+  - net.mld.mcast_routes.net_mld_test_suite.allnodes_after_iface_up
+  - net.mld.mcast_routes.net_mld_test_suite.allnodes_after_iface_up_carrier_delayed
+  - net.mld.mcast_routes.net_mld_test_suite.mcast_routes_in_mld
+  - net.mld.mcast_routes.net_mld_test_suite.verify_join_leave
+  - net.mld.net_mld_test_suite.allnodes_after_carrier_toggle
+  - net.mld.net_mld_test_suite.allnodes_after_iface_up
+  - net.mld.net_mld_test_suite.allnodes_after_iface_up_carrier_delayed
+  - net.mld.net_mld_test_suite.mcast_routes_in_mld
+  - net.mld.net_mld_test_suite.verify_join_leave
+  - net.mld.preempt.net_mld_test_suite.allnodes_after_carrier_toggle
+  - net.mld.preempt.net_mld_test_suite.allnodes_after_iface_up
+  - net.mld.preempt.net_mld_test_suite.allnodes_after_iface_up_carrier_delayed
+  - net.mld.preempt.net_mld_test_suite.mcast_routes_in_mld
+  - net.mld.preempt.net_mld_test_suite.verify_join_leave
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

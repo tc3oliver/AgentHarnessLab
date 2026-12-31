@@ -1,0 +1,39 @@
+id: edk2__edk2-046b1471
+stack: edk2-host
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: tianocore/edk2
+  base_commit: 97f4cc402a80b1964f4f97b19039205ef8b9aa52
+  gold_commit: 046b1471e1688e6c756a17fbe9c4057701a0c383
+  archive_sha256: 93caece8e44ed090a294312db06b233e5652cbd99022292f753cc891136f053f
+  author_date: '2026-08-24'
+  license: BSD-2-Clause-Patent
+submodules:
+- UnitTestFrameworkPkg/Library/GoogleTestLib/googletest
+- UnitTestFrameworkPkg/Library/CmockaLib/cmocka
+- UnitTestFrameworkPkg/Library/SubhookLib/subhook
+- BaseTools/Source/C/BrotliCompress/brotli
+- MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+- MdePkg/Library/MipiSysTLib/mipisyst
+- CryptoPkg/Library/OpensslLib/openssl
+- CryptoPkg/Library/MbedTlsLib/mbedtls
+test_paths:
+- /GoogleTest/
+- HostTest\.dsc$
+- \.ci\.yaml$
+tests:
+  runner: gtest-edk2
+  dsc:
+  - StandaloneMmPkg/Test/StandaloneMmPkgHostTest.dsc
+  fail_to_pass:
+    - "MmCommunicationDxeGoogleTest::MmCommunicationOverflowTest.V1MessageLengthOverflowWrapsToSmallValue"
+    - "MmCommunicationDxeGoogleTest::MmCommunicationOverflowTest.V1MessageLengthOverflowWrapsToZero"
+resources:
+  cpus: 4
+  memory_mb: 8192
+  agent_timeout_s: 1800
+  verifier_timeout_s: 1800

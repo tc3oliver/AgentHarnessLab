@@ -1,0 +1,29 @@
+id: zephyrproject-rtos__zephyr-670f6ff3
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 218561a9c559a7479fd782d26840c8f734518e80
+  gold_commit: 670f6ff33414f595202a2f33d70f0fb1581822ef
+  archive_sha256: 718d8d0fcb9b7330d932d29ac49bd8640a7f6dde75efafdbd776adf8d0e343a3
+  author_date: '2026-11-16'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/lib/lockfree
+  fail_to_pass:
+  - libraries.lockfree.spsc.prev
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

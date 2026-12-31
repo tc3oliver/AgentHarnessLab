@@ -1,0 +1,19 @@
+CpuPageTableLibUnitTestHost::Check if the input parameters are not supported.
+CpuPageTableLibUnitTestHost::Check if the needed size is expected
+CpuPageTableLibUnitTestHost::Check if the parent entry has different Nx attribute
+CpuPageTableLibUnitTestHost::Check if the parent entry has different ReadWrite attribute
+CpuPageTableLibUnitTestHost::Check MapMask when creating new page table or mapping not-present range
+CpuPageTableLibUnitTestHost::Check splitting a non-present large page populates small page entries
+CpuPageTableLibUnitTestHost::Check the case that modifying page table doesn't need extra buffer
+CpuPageTableLibUnitTestHost::Check the case to map [0, 1G] to [8K, 1G+8K]
+CpuPageTableLibUnitTestHost::Check won't merge entries
+MtrrLibUnitTestHost::Test GetFirmwareVariableMtrrCount
+MtrrLibUnitTestHost::Test GetVariableMtrrCount
+MtrrLibUnitTestHost::Test IsMtrrSupported
+MtrrLibUnitTestHost::Test MtrrDebugPrintAllMtrrs
+MtrrLibUnitTestHost::Test MtrrGetAllMtrrs
+MtrrLibUnitTestHost::Test MtrrGetDefaultMemoryType
+MtrrLibUnitTestHost::Test MtrrGetFixedMtrr
+MtrrLibUnitTestHost::Test MtrrGetMemoryAttribute
+MtrrLibUnitTestHost::Test MtrrGetMemoryAttributeInVariableMtrr
+MtrrLibUnitTestHost::Test MtrrSetAllMtrrs

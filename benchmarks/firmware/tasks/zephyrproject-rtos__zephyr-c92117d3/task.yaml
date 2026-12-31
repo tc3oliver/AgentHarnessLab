@@ -1,0 +1,32 @@
+id: zephyrproject-rtos__zephyr-c92117d3
+stack: zephyr-native-sim
+domain: bios
+category: bugfix
+language:
+- c
+difficulty_estimate: easy
+source:
+  repo: zephyrproject-rtos/zephyr
+  base_commit: 4fb675be7980a8e5bdd92136d792c1e51030ab7c
+  gold_commit: c92117d3d94ef176a80c94a727764280ee9fae3b
+  archive_sha256: 2d1ff7a9e973891e45c759296f0757f6e953269b3f92908b1c04cf6b3a5493ae
+  author_date: '2026-09-30'
+  license: Apache-2.0
+submodules: []
+test_paths:
+- ^tests/
+tests:
+  runner: twister-native-sim
+  dsc: []
+  test_dirs:
+  - tests/net/lib/http_server/core
+  fail_to_pass:
+  - net.http.server.core.server_function_tests.http1_dynamic_get_response_header_long_name
+  - net.http.server.core.server_function_tests.http1_dynamic_get_response_long_content_type
+  - net.http.server.core.server_function_tests.http1_dynamic_post_response_header_long_name
+  - net.http.server.core.server_function_tests.http1_dynamic_post_response_long_content_type
+resources:
+  cpus: 4
+  memory_mb: 12288
+  agent_timeout_s: 1800
+  verifier_timeout_s: 3600

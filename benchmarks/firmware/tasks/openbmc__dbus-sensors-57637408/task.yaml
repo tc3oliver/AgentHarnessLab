@@ -1,0 +1,50 @@
+id: openbmc__dbus-sensors-57637408
+stack: openbmc-cpp
+domain: bmc
+category: bugfix
+language:
+- c++
+difficulty_estimate: easy
+source:
+  repo: openbmc/dbus-sensors
+  base_commit: 85baa0e42e051c021d0858e6e969ec369646488c
+  gold_commit: 5763740811b4a6ce874f1065c4090a7ca96d9f38
+  archive_sha256: 4fe838a3233f307e9cb435ce8dfb56c9c4596bfd7ea774dfd23dfe8791d29317
+  author_date: '2026-10-30'
+  license: Apache-2.0
+build:
+  profile: openbmc-meson
+  apt_extra:
+  - libi2c-dev
+  - liburing-dev
+  setup: meson setup build -Dtests=enabled -Dwerror=false -Dwarning_level=1
+  vendored:
+  - repo: openbmc/sdbusplus
+    commit: 1ddd408f1bd80c20eb39ea15003e970185f85790
+    sha256: 1f0ed3eaa1431709c40f9855aac5a3c027e778e86c07ecf95bc012cf81940746
+    dest: subprojects/sdbusplus
+  - repo: openbmc/phosphor-dbus-interfaces
+    commit: 91608907e3f003f341de8b0ac82d79a4212a94d7
+    sha256: aecb56474bcbf0f398114977e0e3a87a609a823f986f79a637dfb231150b0b3f
+    dest: subprojects/phosphor-dbus-interfaces
+  - repo: openbmc/phosphor-logging
+    commit: 508a09f120857b76896c50df00a38d5d71f30190
+    sha256: 314b5880e0488332c75d1dbd2977ad9f00086533e9f4e3dd641113c6cdb64c99
+    dest: subprojects/phosphor-logging
+  - repo: openbmc/libpeci
+    commit: 4bf9f900bd0ad3a84b1896c6de475cc3d4742e4f
+    sha256: 1a76fcee26687e9e03ce96e295021e954aa4b6b2bd43e4423f91b2a1991fa8e2
+    dest: subprojects/libpeci
+  prepare:
+  - cd /app && meson subprojects download libgpiod
+test_paths:
+- ^src/tests/
+tests:
+  runner: gtest
+  fail_to_pass:
+  - test_MCTPEndpoint::I3CMCTPDDevice.fromIfaceByteAddress
+resources:
+  cpus: 8
+  memory_mb: 16384
+  agent_timeout_s: 3600
+  verifier_timeout_s: 1800
