@@ -159,6 +159,38 @@ def test_analyse_attributes_requests_to_trials(tmp_path):
     assert row.request_rows[0]["kv_cache_usage"] == 0.1
 
 
+def test_a_missing_token_count_is_unknown_and_not_zero():
+    known = {"status": 200, "prompt_tokens": 100, "completion_tokens": 5}
+    cut_off = {"status": 200, "prompt_tokens": None, "completion_tokens": None, "error": "CancelledError"}
+    refused = {"status": 400}
+    assert perf.token_counts([known, refused], "prompt_tokens") == [100, 0]
+    assert perf.token_counts([known, cut_off], "prompt_tokens") is None
+    assert perf.token_counts([known, {"status": 502}], "prompt_tokens") is None
+    assert perf.token_counts([], "prompt_tokens") == []
+    assert perf.without_usage([known, refused, cut_off, {"status": 502}]) == 2
+
+
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_trial_tokens_are_unknown_when_a_request_has_no_usage(tmp_path, cut_off):
+    trial = tmp_path / "run" / "harbor" / "job" / "t"
+    trial.mkdir(parents=True)
+    times = {"started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:02:00Z"}
+    (trial / "result.json").write_text(json.dumps({"trial_name": "t__a", "task_name": "x/t", **times}))
+    t0 = perf._ts("2026-01-01T00:00:00Z")
+    seen = {"kind": "container", "t": t0, "event": "seen", "id": "c", "name": "t__a-main-1", "ip": "10.0.0.5"}
+    base = {"client": "10.0.0.5", "path": "/v1/chat/completions", "status": 200}
+    rows = [{**base, "start": t0 + 1, "end": t0 + 2, "prompt_tokens": 7, "completion_tokens": 3}]
+    if cut_off:
+        rows.append({**base, "start": t0 + 3, "end": t0 + 4, "error": "CancelledError"})
+    samples, requests = _write(tmp_path / "s.jsonl", [seen]), _write(tmp_path / "r.jsonl", rows)
+    [row] = perf.analyse(tmp_path / "run", requests, samples)
+    tokens = (row.prompt_tokens, row.completion_tokens, row.max_prompt_tokens, row.requests_without_usage)
+    assert tokens == ((None, None, None, 1) if cut_off else (7, 3, 7, 0))
+    assert row.cached_tokens is None  # the engine reported none
+    [unmatched] = perf.analyse(tmp_path / "run", _write(tmp_path / "e.jsonl", []), samples)
+    assert unmatched.requests == 0 and unmatched.prompt_tokens is None
+
+
 def test_proxy_forwards_streams_and_asks_for_identity_encoding(tmp_path):
     import asyncio
 

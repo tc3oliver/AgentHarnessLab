@@ -335,10 +335,12 @@ def render_analysis(a: Analysis) -> str:
             "Monitor: completion requests started in each run window (concurrent runs on a server overlap):",
             "",
             *_table(
-                ["Run", "Requests", "Prompt tok", "Completion tok", "Request s med / p95", "In flight med"],
+                ["Run", "Requests", "No usage", "Prompt tok", "Completion tok", "Request s med / p95",
+                 "In flight med"],
                 [
                     [
-                        w.run, w.n_requests, w.prompt_tokens, w.completion_tokens,
+                        w.run, w.n_requests, w.n_without_usage,
+                        _num(w.prompt_tokens, ".0f"), _num(w.completion_tokens, ".0f"),
                         f"{_num(w.request_median_s)} / {_num(w.request_p95_s)}",
                         _num(w.in_flight_median, ".0f"),
                     ]
