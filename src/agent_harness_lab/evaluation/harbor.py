@@ -599,6 +599,13 @@ def convert(
     if marker and graded and not _printed(trial_dir / "verifier" / "test-stdout.txt", marker):
         outcome = Outcome.VERIFIER_ERROR
         error = f"verifier printed no result (no '{marker}' in test-stdout.txt)"
+    if outcome.graded and images.separate_verifier(spec.task):
+        missing = _failed_artifacts(trial_dir / "artifacts" / "manifest.json")
+        if missing:
+            # Harbor still grades what it did copy. The agent can cause this (by deleting the directory), so
+            # it is a verifier error, which the strict rate counts as a failure, not an infrastructure error.
+            outcome = Outcome.VERIFIER_ERROR
+            error = f"graded an incomplete copy of the agent's work: {', '.join(missing)} not fully copied"
     if dataset is not None and dataset.contamination_patterns and outcome.graded:
         found = _mentioned(trial_dir / "agent", dataset.contamination_patterns)
         if found is not None:
@@ -662,6 +669,21 @@ def _mentioned(agent_dir: Path, patterns: Sequence[str]) -> str | None:
         if hit := next((p for p in wanted if p in text), None):
             return hit
     return None
+
+
+def _failed_artifacts(path: Path) -> list[str]:
+    """Sources that Harbor did not copy completely to the separate verifier, from its artifacts manifest.
+
+    `/logs/artifacts` is Harbor's own optional directory, not the agent's work. No manifest: nothing was
+    collected, so there is no failed copy to report.
+    """
+    if not path.is_file():
+        return []
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        return [e["source"] for e in entries if e["status"] == "failed" and e["source"] != "/logs/artifacts"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ["(unreadable artifacts manifest)"]
 
 
 def _printed(path: Path, marker: str) -> bool:
