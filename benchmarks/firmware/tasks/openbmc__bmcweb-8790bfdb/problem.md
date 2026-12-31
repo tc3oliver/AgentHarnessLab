@@ -16,5 +16,6 @@ know it: such sensors cannot be named or described. Add support for it in the id
 
 Other types, and unknown types (empty unit, `Invalid` reading type), behave as before.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

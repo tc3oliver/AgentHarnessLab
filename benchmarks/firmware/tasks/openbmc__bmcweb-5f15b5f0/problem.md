@@ -7,5 +7,6 @@ and, as a side effect, closes the open file, so the client receives nothing. Com
 for in-memory bodies. When the body is an open file, leave the response completely unchanged: the file stays open
 and its content is still what gets sent. Bodies held in memory are compressed exactly as before.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

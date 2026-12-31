@@ -14,5 +14,6 @@ Change the handler so that:
   string followed by ` image`, for example `BMC image`);
 - a missing `Version` is still an internal server error.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

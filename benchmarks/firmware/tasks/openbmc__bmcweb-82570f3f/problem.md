@@ -7,5 +7,6 @@ Make an invalid JSON document in the update-parameters part report the standard 
 (HTTP 400 Bad Request) on the response. The function must still return "no result" in that case, and valid
 parameters behave as before.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

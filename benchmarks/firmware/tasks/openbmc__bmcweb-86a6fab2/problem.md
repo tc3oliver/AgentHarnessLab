@@ -7,5 +7,6 @@ though the client sent data. Fix the reader so that the received bytes are accum
 in order, so a handler sees exactly the bytes the client sent. Multipart parsing, the maximum body size check and the
 file-backed behaviour must not change.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

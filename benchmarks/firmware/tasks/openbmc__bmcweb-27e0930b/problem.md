@@ -9,5 +9,6 @@ Fix it so that a build date that cannot be parsed leaves `ProductionDate` out of
 an internal server error in the standard Redfish way. A valid build date must still be published, normalised to
 an ISO 8601 date-time.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

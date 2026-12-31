@@ -9,5 +9,6 @@ to the first space, must be parsed (the whole string is the timestamp when there
 the function succeeds and the ID is the timestamp in seconds since the epoch (`965185445`, with the usual `_<n>`
 suffix for repeated timestamps), exactly as it already is for lines that consist of the timestamp only.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

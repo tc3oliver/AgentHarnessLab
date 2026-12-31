@@ -16,5 +16,6 @@ ASCII case-insensitively):
 - An empty hostname never matches a UPN that has a domain.
 
 Fix the library code so that matching follows these rules and the other certificate-handling behaviour is unchanged.
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

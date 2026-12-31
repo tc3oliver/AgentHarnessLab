@@ -8,5 +8,6 @@ Raise the limit to 5000 values. A document with exactly 5000 values must parse, 
 a flat object that means 2500 members is rejected and 2499 is accepted. The depth limit and every other behaviour
 of the parser stay as they are.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.

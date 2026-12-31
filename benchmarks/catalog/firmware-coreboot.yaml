@@ -21,6 +21,6 @@ profiles:
   quick: [coreboot__coreboot-d34d28b2, coreboot__coreboot-ef8bad34, coreboot__coreboot-406ad763, coreboot__coreboot-6a803d8d]
   full: all
 hashes:
-  smoke: sha256:4fb51e9376e56c080941afbbe8c046ed1c3fdfeebd7fad74001028ae18a27a14
-  quick: sha256:542a826ffea18a8122f850e6565882f39f5947df447fe9386f36043876eedf06
-  full: sha256:3e3e70030a3fb092fa75db0115464ad04b0d36e215cddab1ad2558f39e9df5d6
+  smoke: sha256:1e93752b061d81df343da7a02f6cdc68a371da99e5361f001940c9dc024a716d
+  quick: sha256:3c120a0b602a112e8a15d504df3265f1e9410acfa52be6e6ca742608b82deed0
+  full: sha256:de5315b1b49721e7a71cc0d8750b368a0ba075e4a2bc43c56c06739a8b15ff09

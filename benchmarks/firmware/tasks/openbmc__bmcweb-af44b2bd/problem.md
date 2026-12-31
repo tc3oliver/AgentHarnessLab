@@ -7,5 +7,6 @@ The comparison of the domain labels is case-sensitive, so `user@DOMAIN.COM` does
 either direction (case differences in the UPN domain, in the host name, or both). Everything else about the matching
 rules stays as it is.
 
-Tests are built with `meson setup build -Dtests=enabled -Db_lto=false` and run with `meson test -C build`. Do not
+Tests are built with `meson setup build -Dtests=enabled -Dwerror=false -Db_lto=false` and `ninja -j 4 -C build` (more
+jobs can run out of memory), and run with `meson test -C build`. Do not
 edit existing tests to make them pass.
