@@ -184,14 +184,27 @@ def test_the_agents_git_config_and_hooks_are_gone_before_a_build(tmp_path):
     assert not protected.reset_git_config(app)
 
 
-@pytest.mark.parametrize("line", ["\tdefault $(shell,touch /tmp/x)", 'osource "evil.txt"', "source evil"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "\tdefault $(shell,touch /tmp/x)",
+        'osource "evil.txt"',
+        "source evil",
+        "\tdefault $(dt_alias_enabled,$(shell,touch /tmp/x))",
+        "\tdefault $(dt_alias_enabled,i2s-tx0) && $(shell,touch /tmp/x)",
+        '$(dt_alias_enabled,x)source "evil"',
+        "\tdefault $(dt_$(x),y)",
+        "\tdefault $(dtx,y)",
+    ],
+)
 def test_an_editable_kconfig_may_not_run_or_read_anything(tmp_path, line):
     app, _, _ = make_image(tmp_path)
     kconfig = app / "src/Kconfig"
     kconfig.write_text('source "old"\nconfig A\n')
     base = git(app, "commit-tree", git_tree(app), "-m", "image").stdout.strip()
     image, allowed = protected.ls_tree(app / ".git", base), {"src/Kconfig"}
-    kconfig.write_text('source "old"\nconfig A\n\tdefault y\n')
+    lookup = "$(dt_alias_enabled,i2s-tx0) && $(dt_nodelabel_enabled,audio_codec)"
+    kconfig.write_text(f'source "old"\nconfig A\n\tdefault y if {lookup}\n')
     assert protected.active_config_lines(app, app / ".git", image, allowed) == []
     kconfig.write_text(f'source "old"\nconfig A\n{line}\n')
     assert protected.active_config_lines(app, app / ".git", image, allowed) == ["src/Kconfig"]

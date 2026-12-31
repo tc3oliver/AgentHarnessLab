@@ -218,13 +218,15 @@ def drop_bytecode(app: Path, image: dict[str, list[str]]) -> None:
 
 CONFIG_NAME = re.compile(r"(^|/)(Kconfig[^/]*|[^/]*defconfig[^/]*)$")
 ACTIVE_LINE = re.compile(rb"\$|^\s*(?:r|o|or)?source\b")
+# Zephyr's devicetree functions with plain-text arguments: they only look a value up
+DT_CALL = re.compile(rb"\$\(dt_[a-z0-9_]+(?:,[\w@/.-]*)*\)")
 
 
 def active_config_lines(
     app: Path, git_dir: Path, image: dict[str, list[str]], allowed: set[str]
 ) -> list[str]:
     """Config files the gold patch changes may be edited, but Kconfig runs `$(shell, ...)`, a defconfig value
-    ends up in a makefile and `source` reads any file: no such line may be new."""
+    ends up in a makefile and `source` reads any file: no such line may be new, except devicetree lookups."""
     bad = []
     objects = _Objects(git_dir)
     try:
@@ -233,7 +235,11 @@ def active_config_lines(
             if not CONFIG_NAME.search(rel) or not path.is_file() or path.is_symlink():
                 continue
             old = set(objects.read(image[rel][1], "blob").splitlines()) if rel in image else set()
-            if any(ACTIVE_LINE.search(ln) for ln in path.read_bytes().splitlines() if ln not in old):
+            if any(
+                ACTIVE_LINE.search(DT_CALL.sub(b"", ln))
+                for ln in path.read_bytes().splitlines()
+                if ln not in old
+            ):
                 bad.append(rel)
     finally:
         objects.close()
