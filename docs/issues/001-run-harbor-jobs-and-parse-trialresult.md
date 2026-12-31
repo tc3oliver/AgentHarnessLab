@@ -3,8 +3,8 @@
 Milestone: **v0.1**
 Depends on: none
 
-> **Status:** runner, outcome mapping, fixtures and control runs are done. Open: one Pi and one OpenCode trial against a
-> real model endpoint ([EVALUATION_GUIDE.md](../EVALUATION_GUIDE.md)).
+> **Status:** runner, outcome mapping, fixtures and control runs are done. Pi and OpenCode v2 ran against a real
+> model endpoint on the smoke tasks and on devbench ([report](../reports/devbench-benchmark.md)).
 
 ## Context
 

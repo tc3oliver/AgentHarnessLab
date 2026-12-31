@@ -3,7 +3,7 @@
 Milestone: **v0.1**
 Depends on: none
 
-> **Status:** instruction and task version (1.1.0) are changed, the README has a Changes section and `configs/datasets/smoke.yaml` declares dataset `version: "2"`. The reference solution passes `tests/verify.py` when run directly; the Docker runs (oracle 12/12, nop 0/12) are not repeated for this change.
+> **Status:** instruction and task version (1.1.0) are changed, the README has a Changes section and `configs/datasets/smoke.yaml` declares dataset `version: "2"`. The reference solution passes `tests/verify.py` when run directly. The Docker runs were repeated on 2026-12-31: oracle 12/12, nop 0/12.
 
 ## Context
 

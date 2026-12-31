@@ -19,7 +19,7 @@ Statuses: **Verified** (we ran it), **Planned**, **Unverified**. As of the date 
 - **Test method:** tiny-loop tests, then a full run; compare to Base with the paired tests in [RESEARCH.md](RESEARCH.md#statistics).
 - **Artifacts:** training config, adapter, training logs (rewards, rows, supervised tokens), validation report.
 - **Depends on:** v0.1; the TRL/OpenEnv/Harbor version combination tested together (known conflicts in [UPSTREAM.md](UPSTREAM.md#constraints)).
-- **Status:** pilot rung 1 (TRL kernel parity on MI325X) passed; the remaining rungs are listed in [RESEARCH_PROGRESS.md](reports/RESEARCH_PROGRESS.md#next).
+- **Status (2026-12-22):** GRPO and RFT with LoRA ran under Pi on Qwen3.8-27B and Qwen4-35B-A3B; results, including the null ones, are in [RESEARCH_SUMMARY.md](reports/RESEARCH_SUMMARY.md). The round is closed.
 - **Go/no-go risks:** training on ROCm unstable or too slow; the TRL example pins an old OpenEnv; no measurable gain (then report a null and stop before v0.3).
 
 ## v0.3 Multi-Harness RL
@@ -29,6 +29,7 @@ Statuses: **Verified** (we ran it), **Planned**, **Unverified**. As of the date 
 - **Test method:** unit tests for routing and group construction; a tiny joint loop; a resume test.
 - **Artifacts:** routing factory, joint config, per-harness logs, validation report for E3.
 - **Depends on:** v0.2.
+- **Status (2026-12-22):** joint runs were done on both models (`joint-g1`, stopped on its duration rule, and `q4-joint1`). Joint training was better than merging on one Pi stratum and this was not replicated on a second ([RESEARCH_SUMMARY.md](reports/RESEARCH_SUMMARY.md)). The multi-seed comparison of v0.4 has not been run; its cost is sized in [NEXT_STEPS.md](reports/NEXT_STEPS.md).
 - **Go/no-go risks:** OpenCode rollouts via OpenEnv have tools disabled (evaluation must match); compaction over-weights Pi rows; Harbor version constraints between harnesses; training instability with two harnesses.
 
 ## v0.4 Research Benchmark
