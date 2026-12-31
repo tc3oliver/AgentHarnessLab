@@ -60,7 +60,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
 RUN python3 /tmp/build/fetch_source.py {repo} {base} {sha256} /app && rm -rf /tmp/build
 {subs}WORKDIR /app
 RUN git init -q && git add -A -f \\
- && git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
+ && GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z \\
+    git -c user.name=fwbench -c user.email=fwbench@example.invalid commit -qm "Initial import" \\
  && git config --global --add safe.directory /app
 """
     + protected.FINALIZE
